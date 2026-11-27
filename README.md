@@ -127,7 +127,7 @@ Path tracing for NVIDIA RTX, with DLSS Ray Reconstruction.
 
 ## Notes
 
-- Enabling frame generation or switching it between DLSS and FSR requires a game restart. HDR turns on and off at once.
+- Enabling frame generation or switching it between DLSS and FSR requires a game restart. HDR turns on and off at once with **Switch without a restart** on (off by default).
 
 ## Uninstall
 
