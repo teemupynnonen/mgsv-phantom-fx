@@ -122,9 +122,59 @@ using VisibilityTest = void (*)(std::uintptr_t, std::uintptr_t, std::uintptr_t, 
 std::array<VisibilityTest, 2> originals{};
 std::uintptr_t base{};
 std::atomic<bool> active{};
-// The wind the game's vegetation draws last showed (noteVegetationWind).
+// A mesh as a vegetation draw drew it: its base texture (as drawn, or by path once named) and its index range.
+struct DrawnMesh
+{
+    std::uint64_t texture{};
+    std::uint32_t firstIndex{}, indexCount{};
+
+    bool operator==(const DrawnMesh&) const = default;
+};
+struct DrawnMeshHash
+{
+    std::size_t operator()(const DrawnMesh& mesh) const noexcept
+    {
+        return std::hash<std::uint64_t>{}(mesh.texture ^ (std::uint64_t{mesh.firstIndex} << 32 | mesh.indexCount) * 0x9E3779B97F4A7C15ull);
+    }
+};
+// Each material's wave as its draws last showed it (noteVegetationWind), by the mesh drawn: every material has its
+// own phase, so one wind for all left most clumps out of step with the grass on screen and swapped many times a
+// frame (61% of 15,303 draws changed it, 2026-11-29), which flickered their shadows.
 std::mutex windMutex;
-VegetationWind wind;
+struct NotedWind
+{
+    scene_description::MaterialWind wind;
+    std::uint64_t sequence{}; // Later notes are larger: a texture the game swapped for a fuller copy leaves an older key
+};
+std::unordered_map<DrawnMesh, NotedWind, DrawnMeshHash> drawnWinds;
+std::uint64_t windSequence{};
+// The wind's limit on meshes held: a draw's mesh past it is left still.
+constexpr std::size_t MaxDrawnWinds = 4096;
+
+// A brush placement the wind sways: its instance in the snapshot and its clump's own phase.
+struct Sway
+{
+    std::uint32_t instance{};
+    float phase{};
+};
+
+// Render thread: the object brush's models, for their sway: their meshes as a draw names them (base texture path,
+// index range) and their top, in their own space.
+struct VegetationModel
+{
+    std::vector<DrawnMesh> meshes;
+    float top{};
+};
+std::unordered_map<std::uint64_t, VegetationModel> vegetationModels;
+// Render thread: the path of each texture a vegetation draw drew with (0: not the manager's), named once, and forgotten
+// every NamedTexturesKept takes.
+std::unordered_map<std::uintptr_t, std::uint64_t> texturePaths;
+constexpr std::uint64_t NamedTexturesKept = 600;
+std::uint64_t swayTakes{};
+// Diagnostics: the last take's placements swayed, those whose model had no wind yet, and the meshes with a wind.
+std::atomic<std::uint32_t> lastSwayed{}, lastStill{}, lastWinds{};
+// Render thread: sways the brush's placements in `instances` with their models' winds (defined by the texture manager).
+void swayVegetation(std::vector<scene_description::ModelInstance>& instances, const std::vector<Sway>& sways);
 
 // Taking a snapshot: one job thread a frame.
 std::mutex snapshotMutex;
@@ -156,6 +206,7 @@ struct PendingFile
 std::mutex publishMutex;
 std::vector<scene_description::ModelInstance> latestInstances;
 std::vector<scene_description::CharacterInstance> latestCharacters;
+std::vector<Sway> latestSways;
 bool latestFresh{};
 
 // What the snapshots and the takes reveal (setReveal): nothing outside dev builds.
@@ -691,27 +742,18 @@ void snapshot()
             ++others;
     }
 
-    // The object brush's vegetation, a plugin's placements in a block at a time; the bush's and the
-    // fluttering grass's lean as the game leans them: its wave's phase, direction and top lean from the
-    // vegetation draws' material constants (gi_inputs.cpp), a scattered offset a clump, its feet held at
-    // the placement's base. The clone's props stand. Until the game drew vegetation, none sways.
-    const auto latestWind = vegetationWind();
+    // The object brush's vegetation, a plugin's placements in a block at a time. The bush's and the fluttering
+    // grass's sway, noted here with each clump's own phase (the placement's scale byte as radians, as the game's
+    // instance stream has it), is given at the take with their model's own wind (swayVegetation). The clone's
+    // props stand.
+    std::vector<Sway> sways;
     engine_brush::collect([&](std::uintptr_t resource, std::span<const scene_description::Transform> transforms, std::span<const std::uint8_t> scales,
                               std::uint8_t plugin) {
         if (const auto hash = modelResource(resource, ModelFile::Rigid, Source::ObjectBrush))
             for (std::size_t i = 0; i < transforms.size(); ++i)
             {
-                if (!plugin || !latestWind.seen)
-                {
-                    instances.push_back({*hash, transforms[i], 0});
-                    continue;
-                }
-
-                // The game's own per-clump phase: the placement's scale byte as radians, plus the material's
-                // wave phase; the lean's direction and size are the material's.
-                const auto phase = latestWind.phase + static_cast<float>(scales[i]) * ClumpPhasePerByte;
-                const auto lean = latestWind.base + latestWind.amplitude * std::sin(phase);
-                instances.push_back({*hash, scene_description::leanedByWind(transforms[i], lean * latestWind.directionX, lean * latestWind.directionZ), 0});
+                if (plugin) sways.push_back({static_cast<std::uint32_t>(instances.size()), static_cast<float>(scales[i]) * ClumpPhasePerByte});
+                instances.push_back({*hash, transforms[i], 0});
             }
     });
 
@@ -758,6 +800,7 @@ void snapshot()
     std::lock_guard lock(publishMutex);
     latestInstances = std::move(instances);
     latestCharacters = std::move(characters);
+    latestSways = std::move(sways);
     latestFresh = true;
 }
 
@@ -862,27 +905,23 @@ std::string hook() noexcept
     return "The visibility tests are hooked: the ray-traced scene takes the game's loaded models from its visibility manager." + engine_brush::hook(base);
 }
 
-void noteVegetationWind(const game_constants::VegetationMaterialConstants& material) noexcept
+void noteVegetationWind(const game_constants::VegetationMaterialConstants& material, std::uintptr_t baseTexture, std::uint32_t firstIndex,
+    std::uint32_t indexCount) noexcept
 {
-    // A wave shader with a phase of 0 has a still material; the frames seen draw the vegetation nearest the
-    // camera last, so the last animated draw's wind is the one the eye watches.
-    const auto length = std::hypot(material.direction[0], material.direction[2]);
-    if (!length || material.wave[0] == 0 || material.wave[1] <= 0) return;
+    // A wave shader with a phase of 0 has a still material.
+    if (!baseTexture || material.wave[0] == 0 || material.wave[1] <= 0) return;
 
-    std::lock_guard lock(windMutex);
-    wind.directionX = material.direction[0] / length;
-    wind.directionZ = material.direction[2] / length;
-    wind.base = material.direction[3];
-    wind.phase = material.wave[0];
-    wind.amplitude = material.wave[1];
-    wind.seen = true;
-}
-
-VegetationWind vegetationWind() noexcept
-{
-    std::lock_guard lock(windMutex);
-
-    return wind;
+    const scene_description::MaterialWind wind{{material.direction[0], material.direction[1], material.direction[2]}, material.direction[3], material.wave[0],
+        material.wave[1], {material.rise[0], material.rise[1], material.rise[2]}};
+    try
+    {
+        std::lock_guard lock(windMutex);
+        const DrawnMesh mesh{baseTexture, firstIndex, indexCount};
+        if (drawnWinds.size() < MaxDrawnWinds || drawnWinds.contains(mesh)) drawnWinds[mesh] = {wind, ++windSequence};
+    }
+    catch (...)
+    {
+    }
 }
 
 void setActive(bool on) noexcept
@@ -901,8 +940,18 @@ void setActive(bool on) noexcept
         pendingFiles.clear();
         latestInstances.clear();
         latestCharacters.clear();
+        latestSways.clear();
         latestFresh = false;
         lastSnapshotFrame = 0;
+    }
+    catch (...)
+    {
+    }
+
+    try
+    {
+        std::lock_guard lock(windMutex);
+        drawnWinds.clear();
     }
     catch (...)
     {
@@ -912,6 +961,7 @@ void setActive(bool on) noexcept
 void take(Snapshot& snapshot, const std::vector<gi_inputs::DrawnBones>& drawn)
 {
     std::vector<PendingFile> files;
+    std::vector<Sway> sways;
     {
         std::lock_guard lock(publishMutex);
         snapshot.instancesUpdated = latestFresh;
@@ -919,6 +969,7 @@ void take(Snapshot& snapshot, const std::vector<gi_inputs::DrawnBones>& drawn)
         {
             snapshot.instances = std::move(latestInstances);
             snapshot.characters = std::move(latestCharacters);
+            sways = std::move(latestSways);
         }
 
         latestFresh = false;
@@ -1000,8 +1051,21 @@ void take(Snapshot& snapshot, const std::vector<gi_inputs::DrawnBones>& drawn)
         ++modelsParsed;
         shadowlessMeshes += parsed->dropped.size();
         if (parsed->bones) skinnedModels[parsed->hash] = parsed;
+        if (file.source == Source::ObjectBrush && !parsed->bones)
+        {
+            VegetationModel vegetation;
+            for (const auto& part : parsed->parts)
+            {
+                if (part.baseTexture) vegetation.meshes.push_back({part.baseTexture, part.firstIndex, part.indexCount});
+                for (const auto& vertex : part.vertices) vegetation.top = std::max(vegetation.top, vertex[1]);
+            }
+            vegetationModels[parsed->hash] = std::move(vegetation);
+        }
         snapshot.newModels.push_back(std::move(parsed));
     }
+
+    // After the new models: a placement of a model read this take sways at once.
+    if (!sways.empty()) swayVegetation(snapshot.instances, sways);
 }
 
 void forget(const std::vector<std::uint64_t>& hashes)
@@ -1047,6 +1111,134 @@ std::optional<TerrainInputs> takeTerrain()
     return std::exchange(terrainInputs, std::nullopt);
 }
 
+namespace
+{
+// The texture manager's texture handles (docs/DEVELOPMENT.md, "Scene objects", the texture manager); none when it
+// cannot be read.
+std::vector<std::uintptr_t> textureHandles()
+{
+    std::vector<std::uintptr_t> handles;
+    if (!base) return handles;
+
+    const auto manager = read<std::uintptr_t>(base + TextureManagerGlobal);
+    if (!manager || !isA(*manager, TextureManagerVtable)) return handles;
+
+    const auto capacity = read<std::uint32_t>(*manager + TextureCapacity);
+    const auto begin = read<std::uintptr_t>(*manager + TextureNodes), end = read<std::uintptr_t>(*manager + TextureNodes + 8);
+    if (!capacity || *capacity > MaxTextureRecords || !begin || !end || *end < *begin || (*end - *begin) / TextureNodeSize > *capacity) return handles;
+
+    // The record array's start, from the first listed record whose handle gives its index.
+    std::optional<std::uintptr_t> records;
+    for (auto node = *begin; node < *end && !records; node += TextureNodeSize)
+    {
+        const auto record = read<std::uintptr_t>(node);
+        if (!record || !*record || (*record >= *begin && *record < *begin + std::uintptr_t{*capacity} * TextureNodeSize)) continue;
+
+        const auto handle = read<std::uintptr_t>(*record - NodeToRecord + RecordTexture);
+        const auto index = handle && isA(*handle, TextureVtable) ? read<std::uint32_t>(*handle + TextureIndex) : std::nullopt;
+        if (index && *index < *capacity) records = *record - NodeToRecord - std::uintptr_t{*index} * TextureRecordSize;
+    }
+
+    std::vector<std::uint8_t> array(std::size_t{*capacity} * TextureRecordSize);
+    if (!records || !readRaw(array.data(), *records, array.size())) return handles;
+
+    for (std::size_t at = 0; at + TextureRecordSize <= array.size(); at += TextureRecordSize)
+    {
+        std::uintptr_t handle{};
+        std::memcpy(&handle, array.data() + at + RecordTexture, sizeof(handle));
+        if (handle && isA(handle, TextureVtable)) handles.push_back(handle);
+    }
+
+    return handles;
+}
+
+// A texture handle's Direct3D texture, as the game binds it.
+std::optional<std::uintptr_t> textureObject(std::uintptr_t handle)
+{
+    const auto resource = read<std::uintptr_t>(handle + TextureResource);
+    const auto entry = resource ? read<std::uintptr_t>(*resource) : std::nullopt;
+    return entry ? read<std::uintptr_t>(*entry + EntryTexture) : std::nullopt;
+}
+
+// The path hashes of the game's textures among `objects` (Direct3D textures as drawn), into `paths`; an object the
+// manager does not list gets 0, so it is not looked for again.
+void namePaths(const std::vector<std::uintptr_t>& objects, std::unordered_map<std::uintptr_t, std::uint64_t>& paths)
+{
+    if (objects.empty()) return;
+
+    for (const auto object : objects) paths[object] = 0;
+    for (const auto handle : textureHandles())
+    {
+        const auto object = textureObject(handle);
+        if (!object) continue;
+
+        const auto named = paths.find(*object);
+        if (named == paths.end() || named->second) continue;
+
+        named->second = read<std::uint64_t>(handle + TexturePath).value_or(0);
+    }
+}
+
+void swayVegetation(std::vector<scene_description::ModelInstance>& instances, const std::vector<Sway>& sways)
+{
+    // Pointers the game may have freed and reused name their texture again now and then.
+    if (++swayTakes % NamedTexturesKept == 0) texturePaths.clear();
+
+    std::unordered_map<DrawnMesh, NotedWind, DrawnMeshHash> drawn;
+    {
+        std::lock_guard lock(windMutex);
+        drawn = drawnWinds;
+    }
+
+    std::vector<std::uintptr_t> unnamed;
+    for (const auto& [mesh, wind] : drawn)
+        if (!texturePaths.contains(mesh.texture)) unnamed.push_back(mesh.texture);
+    namePaths(unnamed, texturePaths);
+
+    // The winds by the mesh each draw drew: its base texture's path and its index range.
+    std::unordered_map<DrawnMesh, NotedWind, DrawnMeshHash> byPath;
+    for (const auto& [mesh, noted] : drawn)
+        if (const auto path = texturePaths.find(mesh.texture); path != texturePaths.end() && path->second)
+        {
+            auto& latest = byPath[{path->second, mesh.firstIndex, mesh.indexCount}];
+            if (noted.sequence > latest.sequence) latest = noted;
+        }
+
+    // A model sways with the wind of its first mesh the game drew; one not drawn lately keeps still.
+    std::unordered_map<std::uint64_t, std::optional<scene_description::MaterialWind>> windOfModel;
+    std::uint32_t swayed{}, still{};
+    for (const auto& sway : sways)
+    {
+        if (sway.instance >= instances.size()) continue;
+
+        auto& instance = instances[sway.instance];
+        const auto model = vegetationModels.find(instance.hash);
+        if (model == vegetationModels.end()) continue;
+
+        auto [found, isNew] = windOfModel.try_emplace(instance.hash);
+        if (isNew)
+            for (const auto& mesh : model->second.meshes)
+                if (const auto wind = byPath.find(mesh); wind != byPath.end())
+                {
+                    found->second = wind->second.wind;
+                    break;
+                }
+        if (!found->second)
+        {
+            ++still;
+            continue;
+        }
+
+        instance.transform = scene_description::swayedByWind(instance.transform, scene_description::windOffset(*found->second, sway.phase), model->second.top);
+        ++swayed;
+    }
+
+    lastSwayed = swayed;
+    lastStill = still;
+    lastWinds = static_cast<std::uint32_t>(byPath.size());
+}
+}
+
 std::vector<LoadedTexture> loadedTextures(const std::vector<std::uint64_t>& paths)
 {
     std::vector<LoadedTexture> found;
@@ -1054,45 +1246,15 @@ std::vector<LoadedTexture> loadedTextures(const std::vector<std::uint64_t>& path
 
     try
     {
-        const auto manager = read<std::uintptr_t>(base + TextureManagerGlobal);
-        if (!manager || !isA(*manager, TextureManagerVtable)) return found;
-
-        const auto capacity = read<std::uint32_t>(*manager + TextureCapacity);
-        const auto begin = read<std::uintptr_t>(*manager + TextureNodes), end = read<std::uintptr_t>(*manager + TextureNodes + 8);
-        if (!capacity || *capacity > MaxTextureRecords || !begin || !end || *end < *begin || (*end - *begin) / TextureNodeSize > *capacity) return found;
-
-        // The record array's start, from the first listed record whose handle gives its index.
-        std::optional<std::uintptr_t> records;
-        for (auto node = *begin; node < *end && !records; node += TextureNodeSize)
-        {
-            const auto record = read<std::uintptr_t>(node);
-            if (!record || !*record || (*record >= *begin && *record < *begin + std::uintptr_t{*capacity} * TextureNodeSize)) continue;
-
-            const auto handle = read<std::uintptr_t>(*record - NodeToRecord + RecordTexture);
-            const auto index = handle && isA(*handle, TextureVtable) ? read<std::uint32_t>(*handle + TextureIndex) : std::nullopt;
-            if (index && *index < *capacity) records = *record - NodeToRecord - std::uintptr_t{*index} * TextureRecordSize;
-        }
-
-        std::vector<std::uint8_t> array(std::size_t{*capacity} * TextureRecordSize);
-        if (!records || !readRaw(array.data(), *records, array.size())) return found;
-
         const std::unordered_set<std::uint64_t> wanted(paths.begin(), paths.end());
-        for (std::size_t at = 0; at + TextureRecordSize <= array.size(); at += TextureRecordSize)
+        for (const auto handle : textureHandles())
         {
-            std::uintptr_t handle{};
-            std::memcpy(&handle, array.data() + at + RecordTexture, sizeof(handle));
-            if (!handle || !isA(handle, TextureVtable)) continue;
-
             const auto path = read<std::uint64_t>(handle + TexturePath);
             if (!path || !wanted.contains(*path)) continue;
 
             // Held, then looked up again: the game swaps a texture for a fuller one as its mips stream in,
             // and one swapped while it was taken is left for the next call.
-            const auto texture = [&]() -> std::optional<std::uintptr_t> {
-                const auto resource = read<std::uintptr_t>(handle + TextureResource);
-                const auto entry = resource ? read<std::uintptr_t>(*resource) : std::nullopt;
-                return entry ? read<std::uintptr_t>(*entry + EntryTexture) : std::nullopt;
-            };
+            const auto texture = [&] { return textureObject(handle); };
             const auto object = texture();
             if (!object || !*object || !hold(reinterpret_cast<IUnknown*>(*object))) continue;
 
@@ -1122,11 +1284,8 @@ std::string status()
 {
     if (!snapshots.load()) return "the game's scene: no snapshot yet";
 
-    const auto vegetation = vegetationWind();
-    const auto windText = vegetation.seen
-        ? std::format("phase {:.3f}, direction ({:.2f}, {:.2f}), amplitude {:.3f}", vegetation.phase, vegetation.directionX, vegetation.directionZ,
-              vegetation.amplitude)
-        : std::string("none yet");
+    const auto windText = std::format("{} meshes with their material's wind; {} clumps swayed, {} still (their model not drawn yet)", lastWinds.load(),
+        lastSwayed.load(), lastStill.load());
 
     return "the game's scene: " + std::to_string(lastInstances.load()) + " instances from " + std::to_string(lastOwners.load()) + " owners ("
         + std::to_string(lastOtherOwners.load()) + " of other kinds, " + std::to_string(lastLeftOut.load()) + " left out, "

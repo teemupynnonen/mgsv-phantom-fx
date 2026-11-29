@@ -26,22 +26,11 @@ std::string hook() noexcept;
 // Snapshots are taken only while on.
 void setActive(bool active) noexcept;
 
-// The wind the game draws its vegetation with, from its wave vertex shaders' material constants: the
-// direction on the ground, the wave's phase and the lean at a clump's top, and a base lean.
-struct VegetationWind
-{
-    float directionX{}, directionZ{};
-    float base{};
-    float phase{};
-    float amplitude{};
-    bool seen{};
-};
-
-// On the game's threads: one of its vegetation draws' material constants (gi_inputs.cpp); the last
-// animated draw's wind is the one the scene sways with.
-void noteVegetationWind(const game_constants::VegetationMaterialConstants& material) noexcept;
-// The latest such wind; `seen` false until the game drew animated vegetation.
-VegetationWind vegetationWind() noexcept;
+// On the game's threads: one of its vegetation draws' material constants (gi_inputs.cpp), with the base texture it
+// drew with (its pixel shader's t0, as the game binds it) and its index range, which name the model's mesh it drew:
+// each brush model sways with its own material's wind, as the game sways it.
+void noteVegetationWind(const game_constants::VegetationMaterialConstants& material, std::uintptr_t baseTexture, std::uint32_t firstIndex,
+    std::uint32_t indexCount) noexcept;
 
 struct Snapshot
 {

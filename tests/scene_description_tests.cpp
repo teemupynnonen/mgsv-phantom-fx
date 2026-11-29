@@ -468,6 +468,18 @@ void windLeansGrassFromItsBase()
     const auto leaned = leanedByWind(placement, 0.1f, -0.2f);
     expect(close(worldOf(leaned, {0, 0, 0}), {2, 3, -4}), "A grass clump's feet stay on the ground.");
     expect(close(worldOf(leaned, {0, 1, 0}), {2.1f, 4, -4.2f}), "Its top leans along the wind by the lean times its height.");
+
+    // A material's wave as a grass draw had it (2026-11-29): its top moves by metres, whatever the clump's height.
+    const MaterialWind wind{{0, 0, 2}, 0.01f, 0.5f, 0.04f, {0, 0, 0.002f}};
+    const auto offset = windOffset(wind, 1.0f);
+    const float expectedZ = 0.04f * std::sin(1.5f) + 0.01f + 0.002f * 0.04f;
+    expect(std::abs(offset[0]) < 1e-6f && std::abs(offset[2] - expectedZ) < 1e-6f, "The wave pushes along its normalized direction by its amplitude's sine, its base and its push.");
+
+    const Transform tall{2, 0, 0, 2, 0, 2, 0, 3, 0, 0, 2, -4}; // Twice its size: its top, 1.5 m up in its own space, is 3 m up.
+    const auto swayed = swayedByWind(tall, offset, 1.5f);
+    expect(close(worldOf(swayed, {0, 0, 0}), {2, 3, -4}), "A swayed clump's feet stay on the ground.");
+    expect(close(worldOf(swayed, {0, 1.5f, 0}), {2, 6, -4 + expectedZ}), "Its top moves by the wave's offset, not by its height times it.");
+    expect(swayedByWind(tall, offset, 0) == tall, "A model without height stays as it was.");
 }
 
 void sameFileDependsOnSource()

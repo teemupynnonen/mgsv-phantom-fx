@@ -761,4 +761,24 @@ Transform leanedByWind(Transform placement, float leanX, float leanZ)
 
     return placement;
 }
+
+std::array<float, 3> windOffset(const MaterialWind& wind, float clumpPhase)
+{
+    const auto& d = wind.direction;
+    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const float sway = wind.amplitude * std::sin(clumpPhase + wind.phase) + wind.base;
+    std::array<float, 3> offset{};
+    for (std::size_t i = 0; i < 3; ++i) offset[i] = (length > 0 ? d[i] / length : d[i]) * sway + wind.push[i] * wind.amplitude;
+
+    return offset;
+}
+
+Transform swayedByWind(const Transform& placement, const std::array<float, 3>& offset, float top)
+{
+    // How far the top stands above the feet in the world: the placement's world y for the model's object-space top.
+    const float height = placement[5] * top;
+    if (!(height > 1e-3f)) return placement;
+
+    return leanedByWind(placement, offset[0] / height, offset[2] / height);
+}
 }

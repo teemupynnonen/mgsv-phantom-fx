@@ -113,6 +113,10 @@
   rain's fog washed the clouds into a pale, flat sky, so bad weather looked like a fair day.
 - **No dark band under the ACC's horizon.** With Sea on, the sea far below the helicopter showed as a dark strip across
   the bottom of the windows; the ACC now keeps the game's own sea, which fades into the sky.
+- **Grass and bush shadows sway with the plants again, and no longer flicker.** The ray-traced shadows took one wind for
+  all vegetation, from whichever plant the game drew last, so most clumps swayed out of step with the grass on screen
+  and their shadows jumped as that wind changed many times a frame. Each plant now sways with its own material's wind,
+  as the game moves it, by the same distance at its top.
 - **Cloud shadows lie under their clouds again.** The shadows on the ground were worked out for the sky's sun, which sets
   below the horizon while the game still lights the ground with a sun 26 degrees up, so near dusk and dawn there were far
   more shadows than clouds. They now follow the sun the ground is lit by.
