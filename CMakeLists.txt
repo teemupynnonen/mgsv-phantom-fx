@@ -427,6 +427,8 @@ set(PHANTOM_FX_SHADERS
     sky_draw_1_0_1|src/features/volumetric_fog/shaders/sky_draw_1_0_1.ps.hlsl|ps_5_0
     sky_draw_1_1_0|src/features/volumetric_fog/shaders/sky_draw_1_1_0.ps.hlsl|ps_5_0
     sky_draw_1_1_1|src/features/volumetric_fog/shaders/sky_draw_1_1_1.ps.hlsl|ps_5_0
+    cloud_wind|src/features/clouds/shaders/cloud_wind.cs.hlsl|cs_5_0
+    cloud_view_copy|src/features/clouds/shaders/cloud_view_copy.cs.hlsl|cs_5_0
 )
 foreach(shader IN LISTS PHANTOM_FX_SHADERS)
     string(REPLACE "|" ";" fields "${shader}")
