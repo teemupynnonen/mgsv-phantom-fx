@@ -107,6 +107,9 @@
 
 ### Fixed
 
+- **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
+  now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
+  so they looked like cut-outs pasted on the sky.
 - **Clouds follow the weather.** A fair sky has a few separate cumulus that fill in as the game's own sky does, a cloudy
   sky brings many more and large banks, and rain closes them into a soft, dark grey deck that fades into the fog at the
   horizon. Before, the weather only made the same clouds bigger, even rain left most of the sky above you clear, and the
