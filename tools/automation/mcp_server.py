@@ -43,6 +43,10 @@ LOCK = threading.RLock()
 # A copy the tools started closes after this many seconds with no tool call, and when the server exits.
 AUTO_CLOSE_SECONDS = float(os.environ.get("PHANTOM_FX_AUTO_CLOSE_SECONDS", "600"))
 owned_copy = False
+# Several servers can run at once (one per client connection), and the copy's marker is shared: it names the server
+# whose launch made the copy, so an idle server never closes another's copy. Jobs inherit it to write the marker.
+OWNER = f"mcp {os.getpid()}"
+os.environ["PHANTOM_FX_MCP_OWNER"] = OWNER
 last_activity = time.monotonic()
 ACTIVITY_LOCK = threading.Lock()
 
@@ -118,18 +122,23 @@ def own_copy() -> None:
     owned_copy = True
     path = owned_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text("mcp\n", encoding="utf-8")
+    path.write_text(OWNER + "\n", encoding="utf-8")
 
 
 def disown_copy() -> None:
     global owned_copy
     owned_copy = False
-    owned_path().unlink(missing_ok=True)
+    if copy_owned():
+        owned_path().unlink(missing_ok=True)
 
 
 def copy_owned() -> bool:
-    """Whether a launch made this copy: the marker fx.restart_copy writes, not a folder that happened to be running."""
-    return owned_path().exists()
+    """Whether this server's launch made this copy: the marker fx.restart_copy writes with this server's name, not a
+    folder that happened to be running nor another server's copy."""
+    try:
+        return owned_path().read_text(encoding="utf-8").strip() == OWNER
+    except OSError:
+        return False
 
 
 def auto_close() -> None:
@@ -302,6 +311,7 @@ def session(action: Literal["status", "open", "freeze", "release", "boot", "trav
                 return fail("WRONG_TARGET", "The tools never stop the player's game.", "Ask the user to close it; only the copy can be stopped here.")
             stopped = stop_copy()
             disown_copy()
+            owned_path().unlink(missing_ok=True)  # Asked for: whichever server's launch made it, it is gone.
             return ok({"stopped": stopped}, text="Stopped the automation copy." if stopped else "No copy is running.")
 
         if action == "recover":
