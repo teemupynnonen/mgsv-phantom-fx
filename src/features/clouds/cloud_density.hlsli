@@ -27,11 +27,23 @@ cbuffer cPSObject : register(b5)
 // The menu's quality and tweakables (clouds.cpp, SettingsSlot). Steps the march's budget; the rest scale the model.
 cbuffer cCloudSettings : register(b7)
 {
-    float g_cloudSteps, g_cloudCoverage, g_cloudSize, g_cloudWind, g_cloudShadow;
+    float g_cloudSteps, g_cloudCoverage, g_cloudSize, g_cloudShadow;
     float g_cloudOffsetX, g_cloudOffsetZ, g_cloudFog; // g_cloudFog: 1 the game's fog over the clouds, 0 none
     float g_cloudFrame; // counts the draws (clouds.cpp): the march's dither turns with it
     float g_cloudWeather; // the weather's cloud cover (clouds.cpp, CoverOf), steady through the night
+    float g_cloudScale; // the render's pixels across one of the march's: 2 at half size, 1 at full (clouds.cpp, fullResolution)
+    float g_cloudSkyOnly; // 1 when drawn at the dome of a sky with no world under it, the ACC's (clouds.cpp, atDome)
 };
+
+// Where the clouds are seen from. The ACC keeps its cabin 1.2 km up, inside the layer, and its windows looked out on a white
+// wall; the world outside is only a sky, so the eye is put where a helicopter flies, under the deck.
+static const float SkyOnlyEyeHeight = 300;
+float3 CloudEye()
+{
+    float3 eye = m_scene[20].xyz;
+    if (g_cloudSkyOnly > 0.5) eye.y = SkyOnlyEyeHeight;
+    return eye;
+}
 
 // The add-on's own trilinear, wrapping sampler over every mip (clouds.cpp), bound for the draw.
 SamplerState NoiseSampler : register(s12);
@@ -64,22 +76,26 @@ static const float Extinction = 0.012;
 // point's ray to the sun crosses the layer's base.
 static const float ShadowExtent = 30000, ShadowSize = 1024;
 
-// The clouds' travelled distance, in the noise's units: it comes from the settings' own integral (clouds.cpp), so the wind
-// slider changes the pace and leaves the clouds where they are.
 // The distance the clouds have travelled, in metres (clouds.cpp, cloud-wind): the game's own cloud offset, a change at a time, so
 // they move only with game time and its wind, never while the game is paused.
 StructuredBuffer<float4> CloudWindState : register(t17);
 float2 CloudWindXZ() { return CloudWindState[0].xy * 0.00005; }
 float3 CloudWind() { float2 travelled = CloudWindState[0].xy; return float3(travelled.x, 0, travelled.y) * 0.00022; }
-// The weather's coverage, steepened: fair weather (about 0.6) gives scattered clouds, an overcast sky (1) the full bank.
+// The weather's cover (clouds.cpp, CoverOf) on a fair day, and how far each step above it pulls the sky towards an overcast:
+// cloudy (0.85) 40% of the way, fog (0.9) about half, rain (1) two thirds, a sandstorm (0.7) a little.
+static const float FairWeather = 0.6, WeatherPull = 1.6;
+// The menu's coverage sets a fair day's sky, and the weather moves it from there. The weather only scaled the menu's cover, so at
+// 40% a cloudy sky moved the mark by a few hundredths and looked exactly like a sunny one.
 float CloudBaseCover(float domeAlpha)
 {
-    // The weather's, not the game's cloud material's: that fades to 0 at dusk and emptied the sky with it.
-    float weather = pow(saturate(domeAlpha * g_cloudWeather), 1.5);
-    // Below 100% the menu thins the weather's clouds; above, it adds cloud towards an overcast, so a clear day can still have a
+    // Below 100% the menu thins a fair day's clouds; above, it adds cloud towards an overcast, so a clear day can still have a
     // full sky (a multiplier on a clear day's small coverage could not).
+    float fair = pow(FairWeather, 1.5);
     float more = saturate(g_cloudCoverage - 1);
-    return saturate(weather * min(g_cloudCoverage, 1) + more * (1 - weather) * 0.6);
+    float chosen = fair * min(g_cloudCoverage, 1) + more * (1 - fair) * 0.6;
+    // The weather's, not the game's cloud material's: that fades to 0 at dusk and emptied the sky with it.
+    float pull = saturate((g_cloudWeather - FairWeather) * WeatherPull);
+    return saturate((chosen + pull * (1 - chosen)) * domeAlpha);
 }
 
 // The density at one point of the world. Everything (the weather's coverage, the column's top, the shape) is looked

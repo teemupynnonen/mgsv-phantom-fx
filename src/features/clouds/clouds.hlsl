@@ -60,11 +60,16 @@ float3 Encode(float3 linearColor)
 
 // The game's sun is ~68 after exposure; these bring a lit top near 0.9 without clipping the shadows away.
 static const float SunScale = 0.1, AmbientScale = 1.4;
+// The shading inside a cloud, tuned by eye against photographs of cumulus:
+// SelfShadow how much the billow 120 m towards the sun shades this point; PowderDepth the metres over which the scattered light
+// builds up and PowderFloor how dark a rim is before it does; SkyOcclusion how much the cloud above takes from the sky's light and
+// SkyFloor what is left in its deepest fold.
+static const float SelfShadow = 1.0, PowderDepth = 150, PowderFloor = 0.35, SkyOcclusion = 0.5, SkyFloor = 0.3;
 // 0 the cloud, 1 the sun's transmittance only, 2 the alpha only, 3 the peak density, 4 the ground's cloud shadow.
 static const int DebugView = 0;
-// The add-on's full-screen draw marches at half the render size (clouds.cpp, LowScale): each pixel stands for a 2 x 2 block of the
-// scene, and clouds_composite.hlsl brings it back over the scene at full size. Out: the cloud, and how far its near edge is.
-static const float LowScale = 2;
+// The add-on's full-screen draw marches at half the render size, or at full with the setting (g_cloudScale): each pixel stands
+// for a 2 x 2 block of the scene, and clouds_composite.hlsl brings it back over the scene at full size. Out: the cloud, and how
+// far its near edge is.
 struct CloudOut
 {
     float4 color : SV_Target0;
@@ -82,7 +87,7 @@ CloudOut Out(float4 color, float distance)
 CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position)
 {
     float exposure = m_scene[23].z;
-    float3 eye = m_scene[20].xyz;
+    float3 eye = CloudEye();
 
     float3 ray;
     float2 pixel = position.xy; // In the render's own pixels
@@ -92,15 +97,20 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     {
         // The add-on's full-screen draw (clouds.cpp): the ray from the camera's own matrices, and how far the
         // nearest surface is. m_scene[4..7] is the projection, [8..10] the view's axes in the world.
-        pixel = floor(position.xy) * LowScale + LowScale * 0.5;
+        const float scale = g_cloudScale;
+        pixel = floor(position.xy) * scale + scale * 0.5;
         float2 ndc = float2(pixel.x / m_renderInfo.x * 2 - 1, 1 - pixel.y / m_renderInfo.y * 2);
         float3 viewRay = m_scene[8].xyz * (ndc.x / m_scene[4].x) + m_scene[9].xyz * (ndc.y / m_scene[5].y) + m_scene[10].xyz;
         ray = normalize(viewRay);
+        // In the ACC the sky lowers its horizon to the bottom of the windows (the game's lift, sky_parameters.cs.hlsl): the same lift
+        // here, or the deck ended in a line halfway down them with bare sky below it.
+        if (g_cloudSkyOnly > 0.5) ray = normalize(ray + float3(0, SkyParameters.Load(int3(SkyFogShapeTexel, 0, 0)).w, 0));
         // The farthest of the block's surfaces: the march reaches behind every one of them, and the composite leaves out what lies
         // behind its own pixel's.
-        int2 corner = int2(floor(position.xy) * LowScale);
-        float depth = min(min(SceneDepth.Load(int3(corner, 0)).x, SceneDepth.Load(int3(corner + int2(1, 0), 0)).x),
-            min(SceneDepth.Load(int3(corner + int2(0, 1), 0)).x, SceneDepth.Load(int3(corner + int2(1, 1), 0)).x));
+        int2 corner = int2(floor(position.xy) * scale);
+        int last = (int)scale - 1; // At full size the block is the pixel alone
+        float depth = min(min(SceneDepth.Load(int3(corner, 0)).x, SceneDepth.Load(int3(corner + int2(last, 0), 0)).x),
+            min(SceneDepth.Load(int3(corner + int2(0, last), 0)).x, SceneDepth.Load(int3(corner + int2(last, last), 0)).x));
         // Reversed depth: sky is exactly 0, every surface a small positive value.
         sceneDistance = depth > 0 ? m_scene[6].w / (depth - m_scene[6].z) * length(viewRay) : 1e9;
     }
@@ -215,7 +225,10 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             if (density <= 0.004) continue;
             // Towards the sun in world space, through the bulk of the same density: four steps lengthening to ~5.5 km.
             // Six full lookups here, every fine step, were most of the clouds' cost.
-            float opticalDepth = 0, reach = 0;
+            // The billows' own shadows: one full-detail lookup 120 m towards the sun. The coarse steps below start 175 m out and see
+            // only the bulk, so every billow on a lit side was lit alike and the cloud read as one flat white shape.
+            float billow = saturate(CloudDensity(Curved(level + towardsSun * 120, eye), windXZ, wind, baseCover, footprint) * 4);
+            float opticalDepth = billow * 240 * SelfShadow, reach = 0;
             [unroll] for (int k = 0; k < 4; ++k)
             {
                 float len = 1 + 1.9 * k;
@@ -227,9 +240,19 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             // Three octaves of ever-softer extinction (Wrenninge's approximation): a floor that high and that flat (0.7) lit every
             // side alike, and the clouds read as flat paint. Now the lit side stands out and the depth still keeps a shaded side grey.
             float sunT = 0.55 * exp(-opticalDepth) + 0.3 * exp(-opticalDepth * 0.25) + 0.15 * exp(-opticalDepth * 0.06);
+            // Powder (Schneider): light scattered towards the eye builds up only some way into the cloud, so the thin rims between
+            // billows are darker than their rounded faces. Fades out looking towards the sun, where a thin rim glows instead.
+            float powder = 1 - exp(-density * Extinction * PowderDepth);
+            sunT *= lerp(1, lerp(PowderFloor, 1, powder), saturate(0.5 - 0.5 * mu));
+
+            // The sky's light comes from above: what lies over a point shades it, so a cloud's underside and the folds inside it
+            // go grey-blue while its tops stay bright. Two bulk lookups straight up.
+            float above = saturate(CloudDensity(Curved(level + float3(0, 200, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 400
+                + saturate(CloudDensity(Curved(level + float3(0, 700, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 600;
+            float skyT = lerp(SkyFloor, 1, exp(-above * Extinction * SkyOcclusion));
 
             float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
-            float3 scatter = sunLight * phase * sunT * SunScale + ambient * lerp(0.55, 1.0, height) * AmbientScale;
+            float3 scatter = sunLight * phase * sunT * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
 
             // Energy-conserving step: the light this slab scatters, dimmed by what is in front of it.
             float stepT = exp(-density * Extinction * dt);
