@@ -107,9 +107,10 @@
 
 ### Fixed
 
-- **Clouds follow the weather.** Cloudy skies now break into large banks, and rain closes them into a soft, dark grey deck
-  that fades into the fog at the horizon. Before, even rain left most of the sky above you clear, and the rain's fog washed
-  the clouds into a pale, flat sky, so bad weather looked like a fair day.
+- **Clouds follow the weather.** A fair sky has a few separate cumulus that fill in as the game's own sky does, a cloudy
+  sky brings many more and large banks, and rain closes them into a soft, dark grey deck that fades into the fog at the
+  horizon. Before, the weather only made the same clouds bigger, even rain left most of the sky above you clear, and the
+  rain's fog washed the clouds into a pale, flat sky, so bad weather looked like a fair day.
 - **No dark band under the ACC's horizon.** With Sea on, the sea far below the helicopter showed as a dark strip across
   the bottom of the windows; the ACC now keeps the game's own sea, which fades into the sky.
 - **Cloud shadows lie under their clouds again.** The shadows on the ground were worked out for the sky's sun, which sets

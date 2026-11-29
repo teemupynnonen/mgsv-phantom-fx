@@ -85,6 +85,10 @@ float3 CloudWind() { float2 travelled = CloudWindState[0].xy; return float3(trav
 // cloudy (0.85) about two thirds of the way, fog (0.9) three quarters, rain (1) all of it, a sandstorm (0.7) a quarter. Rain
 // pulled only two thirds and left the sky overhead mostly clear (measured at Mother Base, 2026-11-29).
 static const float FairWeather = 0.6, WeatherPull = 1 / (1 - FairWeather);
+// The game's own coverage on a fair day climbs slowly from about 0.18 after loading to a steady 0.83 to 0.89 (Mother Base,
+// 2026-11-29: 0.18 to 0.31 in three and a half minutes): from its clearest to its usual, a fair day's cover goes from this few to
+// this many times the menu's.
+static const float GameCoverClear = 0.15, GameCoverFair = 0.85, FairFewest = 0.45, FairMost = 1.15;
 // The menu's coverage sets a fair day's sky, and the weather moves it from there. The weather only scaled the menu's cover, so at
 // 40% a cloudy sky moved the mark by a few hundredths and looked exactly like a sunny one.
 float CloudBaseCover(float domeAlpha)
@@ -94,7 +98,11 @@ float CloudBaseCover(float domeAlpha)
     float fair = pow(FairWeather, 1.5);
     float more = saturate(g_cloudCoverage - 1);
     float chosen = fair * min(g_cloudCoverage, 1) + more * (1 - fair) * 0.6;
-    // The weather's, not the game's cloud material's: that fades to 0 at dusk and emptied the sky with it.
+    // The game's own coverage (cloud_wind.cs.hlsl) thins a fair day's clouds as the game does: its usual sunny value (about 0.85)
+    // keeps them, and it eases in from lower after a change of weather. 1 before the game has given one.
+    float4 wind = CloudWindState[0];
+    chosen *= wind.w > 0.5 ? lerp(FairFewest, FairMost, saturate((wind.z - GameCoverClear) / (GameCoverFair - GameCoverClear))) : 1;
+    // The weather's pull, not the game's coverage alone: that is 1 for both a cloudy and a rainy sky.
     float pull = saturate((g_cloudWeather - FairWeather) * WeatherPull);
     return saturate((chosen + pull * (1 - chosen)) * domeAlpha);
 }
@@ -108,10 +116,20 @@ float CloudBaseCover(float domeAlpha)
 // into a deck. Without it a full cover still left half the sky overhead clear (measured at Mother Base in rain, 2026-11-29): the
 // groups' clear patches and the thin columns between them held whatever the cover was.
 float Overcast(float cover) { return smoothstep(0.55, 1.0, cover); }
-// The mark the shape must pass to be cloud: lower with more fill, lifted where the group is thin, less so under an overcast.
+// The mark the shape must pass to be cloud: lower with more fill, lifted where the group is thin, less so under an overcast. The
+// fill moves it over a narrower range than it did (0.72 to 0.28): a cloud is about as large in any weather, and the cover's share of
+// the sky comes from how many of them there are (CloudPresent).
 float CloudMark(float fill, float group, float overcast, float sparse)
 {
-    return lerp(0.72, 0.28 - 0.18 * overcast, fill) + (0.5 - group) * 0.6 * (1 - 0.75 * overcast) + sparse;
+    return lerp(0.62, 0.40 - 0.30 * overcast, fill) + (0.5 - group) * 0.6 * (1 - 0.75 * overcast) + sparse;
+}
+// Whether a cloud stands here at all, 0 to 1: a cloud-sized pattern of its own, the same up the column, of which the cover lets
+// more through. With the cover only moving the mark, a cloudy sky was the fair day's clouds swollen, never more of them.
+float CloudPresent(float3 p, float cover, float lod)
+{
+    float presence = Turned(float3(p.x, 0.43, p.z), 0.61, 0.6, 0.71, lod);
+    float gate = lerp(0.68, 0.25, saturate(cover * 1.25));
+    return smoothstep(gate - 0.06, gate + 0.06, presence);
 }
 
 float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, float footprint, bool coarse = false)
@@ -136,7 +154,9 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     // Clear air, known before the finer lookup: the shape is at most broad * 0.65 + 0.35, and the mark it must pass is never below the
     // one at full cover. Most samples of a fair sky stop here.
     float overcast = Overcast(cover);
-    float sparse = (1 - saturate(cover * 4)) * 0.3;
+    // Only at the slider's very low end: how few clouds a low cover has comes from CloudPresent, and a mark lifted below a quarter
+    // emptied the clearest fair days.
+    float sparse = (1 - saturate(cover * 10)) * 0.3;
     float lowestMark = CloudMark(cover, group, overcast, sparse);
     if (broad * 0.65 + 0.35 <= lowestMark) return 0;
     float base = broad * 0.65 + Turned(p, 2.07, 2.3, 0.37, lod) * 0.35;
@@ -148,8 +168,7 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     float columnTop = max(saturate(0.22 + 0.5 * base + 0.15 * (group - 0.5)), baseShift + 0.15);
     // A cloud is tallest at its core and low at its rim, like a cauliflower. A flat slab seen from below squashes into rows parallel to
     // the horizon; towers with depth break them up.
-    // The group's clumps lift the mark by up to 0.18 on their own: below a quarter's cover the mark rises out of reach instead, so the
-    // slider still clears the sky at its low end.
+    // The group's clumps lift the mark by up to 0.18 on their own; at the slider's very low end the mark rises out of reach instead.
     float core = saturate((base - lowestMark) / 0.3);
     // Under an overcast even a weak column is a slab of deck, not a thin wisp of one.
     float lowTop = baseShift + lerp(0.15, 0.35, overcast);
@@ -161,7 +180,8 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     // 100% is not a case apart from the rest, and the group lifts or sinks the mark. A cumulus narrows as it rises, so the fill
     // tightens with height and the top is a dome over a broad base.
     float fill = cover * lerp(1.0, 0.55, saturate(height / max(columnTop, 0.05)));
-    float threshold = CloudMark(fill, group, overcast, sparse);
+    // An absent cloud's shape is lifted out of reach; under an overcast every cell has its cloud.
+    float threshold = CloudMark(fill, group, overcast, sparse) + (1 - CloudPresent(p, cover, lod)) * 0.35 * (1 - overcast);
     // A rain deck has no cumulus outline: its edges spread over a wider band of the shape and fade instead of cutting off.
     float mass = saturate((base - threshold) / lerp(0.12, 0.35, overcast)) * profile;
     if (mass <= 0) return 0;
