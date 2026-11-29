@@ -23,6 +23,10 @@ static const float Pi = 3.14159265;
 static const int Steps = 128;
 // How far a ray may march: the layer's chord at the horizon is hundreds of kilometres, and stopping short shows as a hard band.
 static const float FarReach = 150000;
+// The light in the air under an overcast, in times the sky's ambient: about what the deck's base gives back (the march's skyT under an
+// overcast, at the base's height). Rain's fog faded the deck into the pale sky behind it and the rain sky read nearly white; under a
+// full deck that fog is lit by the deck, not by an open sky, so it is grey.
+static const float DeckFogLight = 0.25;
 
 float HG(float mu, float g)
 {
@@ -250,6 +254,15 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             float above = saturate(CloudDensity(Curved(level + float3(0, 200, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 400
                 + saturate(CloudDensity(Curved(level + float3(0, 700, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 600;
             float skyT = lerp(SkyFloor, 1, exp(-above * Extinction * SkyOcclusion));
+            // Under an overcast the deck above is kilometres thick and takes most of the sky's light everywhere, not only under a
+            // billow: a rain cloud's base is an even dark grey. Fair weather's range (a full 1 where nothing lay just above) lit the deck
+            // in rain as pale as the sky behind it, in hard light and dark blobs.
+            float overcast = Overcast(baseCover);
+            if (overcast > 0)
+            {
+                float above2 = saturate(CloudDensity(Curved(level + float3(0, 1800, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 1500;
+                skyT = lerp(skyT, lerp(0.3, 0.45, exp(-(above + above2) * Extinction * 0.3)), overcast);
+            }
 
             float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
             float3 scatter = sunLight * phase * sunT * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
@@ -298,7 +311,15 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         float3 air = exp(-depth * cloudDistance * 0.001 / 8);
         float through = dot(air, 1.0 / 3);
         outColor *= air / max(through, 1e-4);
-        alpha *= through;
+        // Fair weather: the cloud fades into the sky behind, which already holds the air's light. Under an overcast there is no open
+        // sky behind, only more deck: the cloud keeps its cover and the air in front takes the grey light under the deck.
+        // Towards the horizon the fog in front is lit from the open distance and the game's fog on the sea and ground is pale: there
+        // the cloud fades into the sky again, or the dark deck met the pale sea in a hard line.
+        float deck = Overcast(baseCover) * smoothstep(0.02, 0.2, ray.y);
+        float3 underDeck = ambient * AmbientScale * DeckFogLight;
+        float3 seen = alpha * lerp(outColor * through, lerp(underDeck, outColor, through), deck);
+        alpha *= lerp(through, 1, deck);
+        outColor = seen / max(alpha, 1e-4);
     }
     else if (world.w < -0.5 && g_cloudFog > 0.5)
     {
