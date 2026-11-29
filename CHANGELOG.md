@@ -105,6 +105,11 @@
   the sunlight on the ground and grows as the sun sets, so at dusk the whole sky clipped and the clouds lost their
   shape. It now takes the ground's sunlight back through the air, so the sky, the clouds and the sea keep their colour
   from noon to sunset.
+- **The sky outside the ACC's windows is no longer blinding.** With Physical sky the windows showed a white glare:
+  the horizon sat at eye level where the game lowers it, the haze below it and the full fog over the sky turned white
+  against the dark cabin. The sky now lowers its horizon, keeps the horizon's colour below it and takes only the game's
+  share of the fog, as the game's own sky does, so the ACC shows a blue sky. It also no longer flares up about 50 times
+  when the helicopter's sky turns its sun to the horizon.
 - **The light cache no longer makes fireflies in dark rooms.** A ray's distant hit took a cell's light as soon as it
   had one sample, and from a coarser cell area when it had few, which in an unlit interior divided one bright sample by
   a small weight, or averaged in a sunlit wall beyond the room. It now takes only the hit's own cell once a full cell's

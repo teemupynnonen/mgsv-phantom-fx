@@ -43,7 +43,12 @@ void main()
     // with its albedo times that light, where a physical one takes albedo / pi. Not the game's sky sun
     // (logged for comparison): it is about four times the ground's at noon and grows as the sun sets,
     // standing in for the air the atmosphere here already has, so it blew the sky out to white.
-    float3 transmittance = TransmittanceToTop(BottomRadius + cameraHeight, towardsSun.y);
+    // Taken back along the way the ground's light came, the game's ground sun, not the sky's: the ACC's sky turns its sun to the
+    // horizon while the cabin keeps full daylight (2026-11-29: ground 2.8, the sky's sun 0.02 below the horizon), and over a
+    // transmittance of 0.01 the sky came out 50 times too bright to see out of the windows. In free roam the two agree above 26
+    // degrees.
+    float3 groundTowardsSun = normalize(ToWorld(m_lightParams[0].xyz));
+    float3 transmittance = TransmittanceToTop(BottomRadius + cameraHeight, groundTowardsSun.y);
     float groundSunlight = Luminance(m_lightParams[1].xyz * m_exposure.z);
     float skySunlight = min(SkyMaterial[3].w * m_exposure.z, 1000);
     float sunlight = Pi * groundSunlight / max(Luminance(transmittance), 0.002);
