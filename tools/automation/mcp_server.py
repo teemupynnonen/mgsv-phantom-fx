@@ -44,8 +44,10 @@ LOCK = threading.RLock()
 AUTO_CLOSE_SECONDS = float(os.environ.get("PHANTOM_FX_AUTO_CLOSE_SECONDS", "600"))
 owned_copy = False
 # Several servers can run at once (one per client connection), and the copy's marker is shared: it names the server
-# whose launch made the copy, so an idle server never closes another's copy. Jobs inherit it to write the marker.
-OWNER = f"mcp {os.getpid()}"
+# whose launch made the copy, so an idle server never closes another's copy. A job (start_job) runs this file again:
+# it keeps its server's name, which fx.restart_copy writes, rather than its own short-lived one.
+INHERITED_OWNER = os.environ.get("PHANTOM_FX_MCP_OWNER") if sys.argv[1:2] == ["--job"] else None
+OWNER = INHERITED_OWNER or f"mcp {os.getpid()}"
 os.environ["PHANTOM_FX_MCP_OWNER"] = OWNER
 last_activity = time.monotonic()
 ACTIVITY_LOCK = threading.Lock()
