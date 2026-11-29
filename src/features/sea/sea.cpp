@@ -10,6 +10,7 @@
 #include "game_code.hpp"
 #include "game_constants.hpp"
 #include "log.hpp"
+#include "mission.hpp"
 #include "passes/ray_tracing/shaders/gi_shared.h"
 #include "performance.hpp"
 #include "weather.hpp"
@@ -891,7 +892,9 @@ void present() noexcept
             const auto gameSea = lastGameSea.load();
             const bool isGameSeaShown = gameSea && now - gameSea < ShownForMilliseconds;
             frameConstants = constantsAfter(elapsed, settings.sea);
-            isDrawing = isGameSeaShown && hasGameSeaCopy && surfacePixel && !hasDrawFailed;
+            // Not in the ACC: its sea lies 1.2 km under a sky that lowers its horizon to the bottom of the windows, and drawn
+            // there it showed as a dark band below that horizon. The game's own sea fades into the sky there.
+            isDrawing = isGameSeaShown && hasGameSeaCopy && surfacePixel && !hasDrawFailed && !mission::inHelicopter();
             if (isDrawing) readBackLevel();
         }
         else

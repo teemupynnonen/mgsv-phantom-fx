@@ -107,6 +107,8 @@
 
 ### Fixed
 
+- **No dark band under the ACC's horizon.** With Sea on, the sea far below the helicopter showed as a dark strip across
+  the bottom of the windows; the ACC now keeps the game's own sea, which fades into the sky.
 - **Cloud shadows lie under their clouds again.** The shadows on the ground were worked out for the sky's sun, which sets
   below the horizon while the game still lights the ground with a sun 26 degrees up, so near dusk and dawn there were far
   more shadows than clouds. They now follow the sun the ground is lit by.
