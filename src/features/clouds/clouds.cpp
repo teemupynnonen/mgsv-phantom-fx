@@ -29,6 +29,7 @@
 #include <stdexcept>
 #include <mutex>
 #include <string_view>
+#include <utility>
 #include <chrono>
 #include <vector>
 
@@ -74,18 +75,21 @@ ComPtr<ID3D11BlendState> opaqueBlend;
 ComPtr<ID3D11Buffer> settingsBuffer;
 struct ShaderSettings
 {
-    float steps, coverage, size, wind, shadow;
-    // The distance the clouds travel in this draw, in metres: the weather's wind times the Wind setting, over the time since the
-    // last draw at the game clock's pace, so they keep up with fast time and a slider changes their pace, not their place.
+    float steps, coverage, size, shadow;
+    // The distance the clouds travel in this draw, in metres: the weather's wind over the time since the last draw at the game
+    // clock's pace, so they keep up with fast time.
     float stepX, stepZ;
     float fog; // 1 the game's fog over the clouds, 0 none
     // Counts the draws: the march's dither turns with it, so the upscaler's history averages the grain at the clouds' edges away.
     float frame;
     float weatherCover; // CoverOf the weather, eased over about half a minute so a change of weather fills or clears the sky
-    float padding[2];
+    float scale; // The render's pixels across one of the march's: LowScale at half size, FullScale at full
+    float skyOnly; // 1 when drawn at the dome of a sky with nothing under it (the ACC): the shaders put the eye under the layer
+    float padding;
 };
 static_assert(sizeof(ShaderSettings) % 16 == 0);
-std::atomic<float> steps{192}, coverage{1}, size{1}, wind{1}, shadow{1}, fog{1};
+std::atomic<float> steps{192}, coverage{1}, size{1}, shadow{1}, fog{1};
+std::atomic<bool> fullResolution{};
 // The clouds' drift (cloud_wind below): the distance travelled in metres, summed on the GPU from each draw's step.
 // A structured buffer of two float4s, [0].xy the distance.
 // The weather's wind at the cloud layer in metres a second (the sea's table, as the clouds follow the same wind), and its
@@ -126,7 +130,7 @@ ComPtr<ID3D11UnorderedAccessView> windAccess;
 ComPtr<ID3D11ShaderResourceView> windView;
 constexpr const char* WindSource = R"(
 cbuffer cPSMaterial : register(b4) { float4 m_materials[8]; };
-cbuffer cCloudSettings : register(b7) { float g_cloudSteps, g_cloudCoverage, g_cloudSize, g_cloudWind, g_cloudShadow; float2 g_cloudStep; float g_padding; };
+cbuffer cCloudSettings : register(b7) { float g_cloudSteps, g_cloudCoverage, g_cloudSize, g_cloudShadow; float2 g_cloudStep; };
 RWStructuredBuffer<float4> State : register(u0);
 
 [numthreads(1, 1, 1)]
@@ -153,10 +157,12 @@ std::unique_ptr<HotShader> hotShadow; // The same for cloud_shadow.hlsl and `sha
 std::atomic<bool> isOn{};
 bool hasFailed{};
 std::atomic<bool> drawn{}; // The add-on has drawn the clouds over the scene at least once since they were turned on
+bool cloudDrawSeen{}; // The main view's cloud draw came since its last dome draw (render thread only)
 
-// The march at half the render size (clouds.hlsl, LowScale): a quarter of the pixels, each for a 2 x 2 block, and then
-// clouds_composite.hlsl over the scene at full size. At full size the clouds cost 5 to 9 ms at 1080p.
-constexpr UINT LowScale = 2, LowColorSlot = 19, LowDistanceSlot = 20, HistorySlot = 21, ViewHistorySlot = 22;
+// The march at half the render size (ShaderSettings::scale): a quarter of the pixels, each for a 2 x 2 block, and then
+// clouds_composite.hlsl over the scene at full size. At full size the clouds cost 5 to 9 ms at 1080p, so that is the
+// Full resolution setting's, apart from the quality's steps.
+constexpr UINT LowScale = 2, FullScale = 1, LowColorSlot = 19, LowDistanceSlot = 20, HistorySlot = 21, ViewHistorySlot = 22;
 ComPtr<ID3D11PixelShader> compositePixel;
 // The march's history (clouds_resolve.hlsl), two targets drawn in turn, and the view it was drawn from: the march's dither turns
 // every frame, and alone each frame flickered in 2 x 2 blocks.
@@ -347,9 +353,9 @@ void drawOverScene(ID3D11DeviceContext* context)
 }
 
 // The half-size targets, made again when the render size changes. Call with resourceMutex held.
-bool ensureLowTargets(UINT width, UINT height)
+bool ensureLowTargets(UINT width, UINT height, UINT scale)
 {
-    const UINT wantedWidth = (width + LowScale - 1) / LowScale, wantedHeight = (height + LowScale - 1) / LowScale;
+    const UINT wantedWidth = (width + scale - 1) / scale, wantedHeight = (height + scale - 1) / scale;
     if (lowColor && wantedWidth == lowWidth && wantedHeight == lowHeight) return true;
 
     lowColor.Reset();
@@ -400,7 +406,7 @@ bool ensureLowTargets(UINT width, UINT height)
 
 // The clouds' march into the half-size targets, then the composite over the game's target with its blend. False when the
 // targets could not be made: the march's pixels are half-size blocks, so it cannot simply run at full size.
-bool drawAtHalfSize(ID3D11DeviceContext* context)
+bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale)
 {
     ComPtr<ID3D11RenderTargetView> gameTarget;
     ComPtr<ID3D11DepthStencilView> gameDepthView;
@@ -414,7 +420,7 @@ bool drawAtHalfSize(ID3D11DeviceContext* context)
     targetTexture->GetDesc(&targetDesc);
     {
         std::lock_guard lock(resourceMutex);
-        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height)) return false;
+        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height, scale)) return false;
     }
 
     UINT viewports = 1;
@@ -549,9 +555,9 @@ void configure(const Configuration& configuration) noexcept
     steps.store(qualitySteps, std::memory_order_relaxed);
     coverage.store(settings.coverage, std::memory_order_relaxed);
     size.store(settings.size, std::memory_order_relaxed);
-    wind.store(settings.wind, std::memory_order_relaxed);
     shadow.store(settings.shadow, std::memory_order_relaxed);
     fog.store(settings.fog ? 1.0f : 0.0f, std::memory_order_relaxed);
+    fullResolution.store(settings.fullResolution, std::memory_order_relaxed);
     if (!on) return;
 
     std::lock_guard lock(resourceMutex);
@@ -605,6 +611,7 @@ void detach() noexcept
     device.Reset();
     isOn.store(false, std::memory_order_relaxed);
     drawn.store(false, std::memory_order_relaxed);
+    cloudDrawSeen = false;
     hasFailed = false;
 }
 
@@ -617,8 +624,18 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
     // The game's painted dome (tpp3dfw_constant_sky) carries its own wisps of cloud, which would show through the deck as a second,
     // soft layer; the deck is the sky's clouds, so the dome is left out.
-    if (DomeChecksum == row->checksum) return isOn.load(std::memory_order_relaxed);
-    if (CloudChecksum != row->checksum) return false;
+    bool atDome = false;
+    if (DomeChecksum == row->checksum)
+    {
+        if (!isOn.load(std::memory_order_relaxed)) return false;
+        if (!isMainView(context) || std::exchange(cloudDrawSeen, false)) return true;
+        // The main view's cloud draw did not come after the last dome: the ACC draws the dome alone (frame log, 2026-11-29), and
+        // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. Only with the physical sky:
+        // the game's cloud material, the sun and the sky light without it, is not bound at this draw, so the dome keeps its own.
+        if (!atmosphere::skyParametersView()) return false;
+        atDome = true;
+    }
+    else if (CloudChecksum != row->checksum) return false;
 
     if (!isOn.load(std::memory_order_relaxed))
     {
@@ -628,9 +645,14 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         return false;
     }
 
-    static bool replaced{};
-    if (!replaced) log("Clouds: the game's cloud draw is replaced.");
-    replaced = true;
+    static bool replaced{}, replacedDome{};
+    if (atDome ? !replacedDome : !replaced)
+        log(atDome ? "Clouds: the sky has no cloud draw of its own here; the clouds are drawn with its dome."
+                   : "Clouds: the game's cloud draw is replaced.");
+    (atDome ? replacedDome : replaced) = true;
+    // Read before any state changes: the dome after it is left out only while this view's cloud draw keeps coming.
+    const bool mainView = atDome || isMainView(context);
+    if (mainView && !atDome) cloudDrawSeen = true;
 
     ComPtr<ID3D11PixelShader> gamePixel;
     context->PSGetShader(gamePixel.GetAddressOf(), nullptr, nullptr);
@@ -646,7 +668,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShader(pixel.Get(), nullptr, 0);
     }
 
-    // The menu's quality and tweakables, for the draw and the shadow map it draws first.
+    // The menu's quality and tweakables, for the draw and the shadow map it draws first. The march's scale is read once, so the
+    // shaders and the targets agree on it.
+    const UINT marchScale = fullResolution.load(std::memory_order_relaxed) ? FullScale : LowScale;
     ComPtr<ID3D11Buffer> gameSettings;
     context->PSGetConstantBuffers(SettingsSlot, 1, gameSettings.GetAddressOf());
     {
@@ -671,11 +695,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             lastClock = sky.clock;
         }
         else lastClock = -1;
-        const float travel = driftSeconds * CloudWindScale * wind.load(std::memory_order_relaxed)
-            * WindOf(weather::state().requested.value_or(weather::Type::Sunny));
+        const float travel = driftSeconds * CloudWindScale * WindOf(weather::state().requested.value_or(weather::Type::Sunny));
         const ShaderSettings values{steps.load(std::memory_order_relaxed), coverage.load(std::memory_order_relaxed),
-            size.load(std::memory_order_relaxed), wind.load(std::memory_order_relaxed), shadow.load(std::memory_order_relaxed),
-            travel * WindDirectionX, travel * WindDirectionZ, fog.load(std::memory_order_relaxed), static_cast<float>(drawCount++ % 1024), weatherCover, {}};
+            size.load(std::memory_order_relaxed), shadow.load(std::memory_order_relaxed),
+            travel * WindDirectionX, travel * WindDirectionZ, fog.load(std::memory_order_relaxed), static_cast<float>(drawCount++ % 1024), weatherCover,
+            static_cast<float>(marchScale), atDome ? 1.0f : 0.0f, 0};
         std::lock_guard lock(resourceMutex);
         if (settingsBuffer && !FAILED(write(context, settingsBuffer.Get(), values)))
         {
@@ -718,13 +742,13 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
     // The main view: over the whole scene, reading its depth, so the clouds meet the terrain, the aircraft and the eye.
     // Anything else (a mirror) keeps the dome, drawn as the game does, without the depth.
-    if (screenVertex && isMainView(context))
+    if (screenVertex && mainView)
     {
         performance::Timed timed(context, performance::Pass::CloudShadow);
         renderShadowMap(context);
         timed.next(performance::Pass::Clouds);
         context->PSSetShader(pixel.Get(), nullptr, 0);
-        if (!drawAtHalfSize(context))
+        if (!drawAtHalfSize(context, marchScale))
         {
             static bool noted{};
             if (!noted) log("Clouds: the half-size targets could not be made; the clouds are left out.");
@@ -733,8 +757,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         drawn.store(true, std::memory_order_relaxed);
     }
     else context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
-    // The rays see the sky the player sees: capture the dome draw too, with the add-on's pixel shader still bound.
-    sky_capture::capture(context, call);
+    // The rays see the sky the player sees: capture the dome draw too, with the add-on's pixel shader still bound. Not the dome's
+    // own draw: its vertex shader's outputs are not the cloud draw's, which the pixel shader reads.
+    if (!atDome) sky_capture::capture(context, call);
     ID3D11ShaderResourceView* noShadow = nullptr;
     context->PSSetShaderResources(CloudShadowSlot, 1, &noShadow);
     context->PSSetShaderResources(CloudNoiseSlot, 1, &gameNoise);

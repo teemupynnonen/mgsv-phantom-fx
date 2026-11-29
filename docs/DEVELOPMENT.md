@@ -4191,7 +4191,8 @@ game's clouds untouched.
   `T x (1 - e^(-density x extinction x dt)) x scatter`, and the result is divided by `1 - T` so the sun is
   not multiplied twice; alpha is `(1 - T) x` the dome's alpha, premultiplied after sRGB encoding.
 - **Half size and a history.** The march runs at half the render size (`LowScale` 2, `clouds.cpp`
-  `drawAtHalfSize`): each of its pixels stands for a 2 x 2 block, marches to the farthest surface in it,
+  `drawAtHalfSize`), or at full size with Full resolution (`FullScale` 1; the three shaders read it from
+  `cCloudSettings` as `g_cloudScale`): each of its pixels stands for a 2 x 2 block, marches to the farthest surface in it,
   and writes the cloud (`R16G16B16A16_FLOAT`) and where it first took light (`R32_FLOAT`). Its dither turns
   every frame, so alone each frame flickered in 2 x 2 blocks; `clouds_resolve.hlsl` blends it into the
   history at the same size (one tenth a frame), clamped to the range of its 3 x 3 neighbours so a moving
@@ -4224,7 +4225,7 @@ game's clouds untouched.
   cloud shadow stands.
 - **The wind and a pause.** The game's cloud offset (`cPSMaterial` `c5.zw`) moves only with game time, so a
   stopped clock froze the clouds. Their drift is now the weather's own wind (the sea's table, 4 to 14 m/s)
-  times 2 and the Wind setting, over the real time since the last draw; the direction is fixed, as the
+  times 2, over the real time since the last draw; the direction is fixed, as the
   game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
   to a structured buffer (`t17`); its x and y offset the group lookup (x 0.00005) and the 3D noise
   (x 0.00022). The game's pause (`weather::isGamePaused`, the sea's own check) stops the step, so a pause
@@ -4236,9 +4237,10 @@ game's clouds untouched.
   target's own, single-sampled. A mirror's smaller camera keeps the game's dome draw, without depth, so a
   reflection does not show the main view's deck twice.
 - **Settings.** World > Clouds: on/off, Quality (Low 64, Medium 128, High 192, Ultra 256 steps; High by
-  default), Coverage 20 to 200% (40), Size 50 to 200% (150), Ground shadow 0 to 150% (100), Wind 0 to 300%
-  (100) and Fog on clouds (on). All are live; the INI keys are `clouds_quality`, `clouds_coverage`,
-  `clouds_size`, `clouds_shadow`, `clouds_wind` and `clouds_fog`. A dev build reloads `clouds.hlsl` and
+  default), Coverage 20 to 200% (40), Size 50 to 200% (150), Ground shadow 0 to 150% (100), Fog on clouds
+  (on) and Full resolution (off). All are live; the INI keys are `clouds_quality`, `clouds_coverage`,
+  `clouds_size`, `clouds_shadow`, `clouds_fog` and `clouds_full_resolution`. The clouds drift at the weather's
+  own wind. A dev build reloads `clouds.hlsl` and
   `cloud_shadow.hlsl` on save (`hot_shader`); a release build precompiles them, and the composite and the
   history, with fxc (`cmake/phantom_shaders.cmake`). The noise is baked in C++ and needs a restart.
 - **Budget.** Clouds are an effect (`Effect::Clouds`): the F1 switch and the effect plan run them, the Budget

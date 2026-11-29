@@ -34,6 +34,12 @@ void describe(Clouds& clouds, SettingVisitor& visit)
             .tip = "How finely the cloud is marched. Medium is the cheapest shape that still holds; High resolves the billows at the edges; "
                    "Ultra is for screenshots and costs the most. Low is a soft, cheap cloud for weak GPUs.",
             .visible = clouds.on});
+    visit.toggle(clouds.fullResolution,
+        {.iniKey = "clouds_full_resolution",
+            .label = "Full resolution",
+            .tip = "The clouds drawn at the game's full render size instead of half of it, with any quality: sharper edges and finer "
+                   "billows, for about four times the clouds' cost.",
+            .visible = clouds.on});
     visit.slider(clouds.coverage,
         {.iniKey = "clouds_coverage",
             .label = "Coverage",
@@ -65,16 +71,6 @@ void describe(Clouds& clouds, SettingVisitor& visit)
             .readoutScale = 100,
             .tip = "How much of the sun the clouds keep from the ground. The shadow follows the clouds' own shape and drift; with "
                    "ray-traced shadows it falls through the rays, and 0% leaves the ground lit.",
-            .visible = clouds.on});
-    visit.slider(clouds.wind,
-        {.iniKey = "clouds_wind",
-            .label = "Wind",
-            .min = 0,
-            .max = 3,
-            .standard = Defaults.wind,
-            .format = "%.0f%%",
-            .readoutScale = 100,
-            .tip = "How fast the clouds travel. 100% is the game's own wind speed for these clouds, 0% holds them still.",
             .visible = clouds.on});
     visit.toggle(clouds.fog,
         {.iniKey = "clouds_fog",

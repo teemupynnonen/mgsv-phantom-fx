@@ -25,6 +25,10 @@
   recorder, keyboard-free automation of a game copy, and an MCP server; `--preset tools` builds it without Phantom FX's
   changes to the frame. It is built from source and is not in the download.
 
+- **Clouds: a Full resolution switch.** Under Clouds, **Full resolution** draws them at the game's render size instead
+  of half of it, with any Quality: sharper edges and finer billows, for about four times the clouds' cost. Off by
+  default.
+
 - **Photo mode: no near clip plane.** The **No near clip plane** switch under Photo mode moves the free camera's near
   clip plane from 7 cm to 1 mm, so what the camera nearly touches no longer vanishes. Off by default.
 
@@ -32,6 +36,14 @@
 
 - **The shaded sides of clouds are brighter.** The parts of a cloud facing away from the sun were a dark grey; the sky's
   light on them is now more than twice as strong with the physical sky, so they read as soft grey and keep their shape.
+- **Clouds are shaded inside, not flat white.** Each billow shades the ones behind it from the sun, the thin folds
+  between billows are darker than their rounded faces, and a cloud's underside and inner folds take less of the sky's
+  light than its top, so a cumulus reads as a heap of billows instead of one cut-out shape.
+- **Clouds show from the ACC.** The helicopter's sky has no cloud draw of its own, so with Clouds on its windows looked
+  out on an empty sky. With Physical sky the clouds are now drawn there too; without it the game's own clouds stay.
+- **Cloudy, foggy and rainy weather fill the sky.** Coverage now sets a fair day's sky, and the weather moves it from
+  there towards an overcast: cloudy about 40% of the way, fog about half, rain two thirds. Before, a cloudy sky looked
+  the same as a sunny one at the usual coverage.
 - **Clouds look like a sky of cumulus, not rows of streaks.** The cloud noise no longer stretches every cloud along one
   axis or repeats every few kilometres, which lined the clouds up in rows running to the horizon. Clouds now drift with
   the weather's wind and stop when the game is paused, gather in clumps with open sky between them, and rise tallest at

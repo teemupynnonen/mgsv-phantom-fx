@@ -9,7 +9,7 @@ static const int CloudSunTexel = 7, GroundSunTexel = 8;
 
 float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position) : SV_Target
 {
-    float3 eye = m_scene[20].xyz;
+    float3 eye = CloudEye();
     float2 centre = CloudShadowCentre(eye);
     float2 xz = centre + (position.xy / ShadowSize - 0.5) * ShadowExtent;
     float3 start = float3(xz.x, LayerBase, xz.y);

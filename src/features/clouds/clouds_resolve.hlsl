@@ -18,7 +18,13 @@ Texture2D<float4> History : register(t21);  // The resolved clouds of the frame 
 // Last frame's [0] m_scene[4], [1] m_scene[5], [2..4] m_scene[8..10]; [5].x 1 once it holds a frame.
 StructuredBuffer<float4> ViewHistory : register(t22);
 
-static const float LowScale = 2;
+// cCloudSettings (cloud_density.hlsli), still bound: only its scale, the render's pixels across one of the march's.
+cbuffer cCloudSettings : register(b7)
+{
+    float4 g_cloudSettings[2];
+    float g_cloudSettingsTail;
+    float LowScale;
+};
 // How much of this frame a pixel takes: about the last ten frames make the cloud.
 static const float Blend = 0.1;
 
