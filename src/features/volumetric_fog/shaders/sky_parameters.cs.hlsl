@@ -78,7 +78,10 @@ void main()
     Output[uint2(SunTexel, 0)] = float4((sunlight * (1 - overcast)).xxx, cameraHeight);
     Output[uint2(DirectionTexel, 0)] = float4(towardsSun, 0);
     Output[uint2(FogTexel, 0)] = float4(albedo, fogExtinction);
-    Output[uint2(FogShapeTexel, 0)] = float4(fogScaleHeight, SchlickToG(FogMedium[2].w), m_eyepos.y, 0);
+    // The game's sky draws lift their rays by this to lower the horizon (sky_draw.ps.hlsl): the ACC's sits near the bottom of its
+    // windows. The clouds drawn there take the same lift, so the deck meets the sky's horizon and does not end halfway down.
+    float horizonLift = SkySun ? (SkyMaterial[2].w * m_eyepos.y - SkyMaterial[6].z) / max(SkyMaterial[2].y, 1e-3) : 0;
+    Output[uint2(FogShapeTexel, 0)] = float4(fogScaleHeight, SchlickToG(FogMedium[2].w), m_eyepos.y, horizonLift);
     Output[uint2(SourceTexel, 0)] = float4(groundSunlight, SkySun ? skySunlight : 0, Luminance(transmittance), gameExtinction);
     Output[uint2(OvercastTexel, 0)] = float4(deckLight * overcast, overcast);
     // The clouds' sun: the same sunlight, through the air down to the deck's middle (2 km), so a cloud reddens with the sky at dusk.

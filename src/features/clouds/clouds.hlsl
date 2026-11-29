@@ -102,6 +102,9 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         float2 ndc = float2(pixel.x / m_renderInfo.x * 2 - 1, 1 - pixel.y / m_renderInfo.y * 2);
         float3 viewRay = m_scene[8].xyz * (ndc.x / m_scene[4].x) + m_scene[9].xyz * (ndc.y / m_scene[5].y) + m_scene[10].xyz;
         ray = normalize(viewRay);
+        // In the ACC the sky lowers its horizon to the bottom of the windows (the game's lift, sky_parameters.cs.hlsl): the same lift
+        // here, or the deck ended in a line halfway down them with bare sky below it.
+        if (g_cloudSkyOnly > 0.5) ray = normalize(ray + float3(0, SkyParameters.Load(int3(SkyFogShapeTexel, 0, 0)).w, 0));
         // The farthest of the block's surfaces: the march reaches behind every one of them, and the composite leaves out what lies
         // behind its own pixel's.
         int2 corner = int2(floor(position.xy) * scale);
