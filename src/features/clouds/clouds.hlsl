@@ -335,7 +335,11 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         float4 nearFog = GameFog.SampleLevel(LinearClamp, uv + float2(column.x, row.x), 0);
         float4 farFog = GameFog.SampleLevel(LinearClamp, uv + float2(column.y, row.y), 0);
         float4 fog = lerp(nearFog, farFog, frac(layer));
-        outColor = fog.rgb * m_scene[25].y + outColor * fog.a;
+        // The cloud fades into the sky behind, which already holds the haze the fog stands for, by half of what the fog takes.
+        // Painted over with the fog's light instead, a far cloud kept its full cover in the fog's flat blue, with no lit top or
+        // shaded base left (2026-11-29, Afghanistan at 13:05: the low clouds a blue cut-out against the sky). With all of it they
+        // all but vanished: the game's fog, made to fade the ground, lets almost nothing through that far.
+        alpha *= lerp(1, fog.a, 0.5);
     }
 
     float3 encoded = Encode(max(outColor, 0));
