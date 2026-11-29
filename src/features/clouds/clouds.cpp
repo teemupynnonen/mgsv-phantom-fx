@@ -11,6 +11,8 @@
 #include "phantom_fx_settings.hpp"
 #include "weather.hpp"
 #include "phantom_shaders/cloud_shadow.hpp"
+#include "phantom_shaders/cloud_view_copy.hpp"
+#include "phantom_shaders/cloud_wind.hpp"
 #include "phantom_shaders/clouds.hpp"
 #include "phantom_shaders/clouds_composite.hpp"
 #include "phantom_shaders/clouds_resolve.hpp"
@@ -128,17 +130,8 @@ ComPtr<ID3D11ComputeShader> windShader;
 ComPtr<ID3D11Buffer> windState;
 ComPtr<ID3D11UnorderedAccessView> windAccess;
 ComPtr<ID3D11ShaderResourceView> windView;
-constexpr const char* WindSource = R"(
-cbuffer cPSMaterial : register(b4) { float4 m_materials[8]; };
-cbuffer cCloudSettings : register(b7) { float g_cloudSteps, g_cloudCoverage, g_cloudSize, g_cloudShadow; float2 g_cloudStep; };
-RWStructuredBuffer<float4> State : register(u0);
-
-[numthreads(1, 1, 1)]
-void main()
-{
-    State[0].xy += g_cloudStep;
-}
-)";
+// The drift (shaders/cloud_wind.cs.hlsl), precompiled at build time.
+constexpr Shader WindShader{g_cloud_wind, sizeof(g_cloud_wind), "features/clouds/shaders/cloud_wind.cs.hlsl", "cs_5_0"};
 
 // The field the add-on ships: gradient noise, which has no axis to line up along, its lattice bent by a warp. The preview tool
 // (tools/noise-preview) bakes the same recipe, so what it shows is what the sky gets.
@@ -175,21 +168,8 @@ ComPtr<ID3D11Buffer> viewHistory;
 ComPtr<ID3D11UnorderedAccessView> viewHistoryAccess;
 ComPtr<ID3D11ShaderResourceView> viewHistoryView;
 ComPtr<ID3D11ComputeShader> viewCopyShader;
-constexpr const char* ViewCopySource = R"(
-cbuffer cPSScene : register(b2) { float4 m_scene[26]; };
-RWStructuredBuffer<float4> State : register(u0);
-
-[numthreads(1, 1, 1)]
-void main()
-{
-    State[0] = m_scene[4];
-    State[1] = m_scene[5];
-    State[2] = m_scene[8];
-    State[3] = m_scene[9];
-    State[4] = m_scene[10];
-    State[5] = float4(1, 0, 0, 0);
-}
-)";
+// The view history's copy (shaders/cloud_view_copy.cs.hlsl), precompiled at build time.
+constexpr Shader ViewCopyShader{g_cloud_view_copy, sizeof(g_cloud_view_copy), "features/clouds/shaders/cloud_view_copy.cs.hlsl", "cs_5_0"};
 UINT lowWidth{}, lowHeight{};
 ComPtr<ID3D11Texture2D> lowColor, lowDistance;
 ComPtr<ID3D11RenderTargetView> lowColorTarget, lowDistanceTarget;
@@ -218,7 +198,7 @@ void ensurePipeline() noexcept
             throw std::runtime_error("CreatePixelShader failed for the composite");
         if (FAILED(device->CreatePixelShader(g_cloudsResolvePixelShader, sizeof(g_cloudsResolvePixelShader), nullptr, resolvePixel.GetAddressOf())))
             throw std::runtime_error("CreatePixelShader failed for the history");
-        viewCopyShader = computeShader(device.Get(), ViewCopySource, "cloud-view-history");
+        viewCopyShader = computeShader(device.Get(), ViewCopyShader, "cloud-view-history");
         D3D11_BUFFER_DESC viewDesc{};
         viewDesc.ByteWidth = 6 * 16;
         viewDesc.Usage = D3D11_USAGE_DEFAULT;
@@ -248,7 +228,7 @@ void ensurePipeline() noexcept
         check(device->CreateBlendState(&blend, opaqueBlend.GetAddressOf()), "The cloud shadow map's blend state");
 
         settingsBuffer = makeConstantBuffer(device.Get(), sizeof(ShaderSettings), "Creating the clouds' settings");
-        windShader = computeShader(device.Get(), WindSource, "cloud-wind");
+        windShader = computeShader(device.Get(), WindShader, "cloud-wind");
         D3D11_BUFFER_DESC windDesc{};
         windDesc.ByteWidth = 32;
         windDesc.Usage = D3D11_USAGE_DEFAULT;
