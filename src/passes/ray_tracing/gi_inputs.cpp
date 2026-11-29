@@ -223,11 +223,18 @@ void drawIndexed(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call
         if (boundKind == VertexShader::Model && object->useWeightCount[0] != 0) noteBones(context, *scene, *object, call);
 
         // The object brush's vegetation: the wave its vertex shader bends it with, so the scene's own
-        // vegetation sways as the game's does.
+        // vegetation sways as the game's does; its base texture and index range name the mesh it drew.
         if (boundKind == VertexShader::Vegetation)
         {
             const auto* material = constant_capture::writtenTo<VegetationMaterialConstants>(constants[2].Get());
-            if (material) engine_scene::noteVegetationWind(*material);
+            ComPtr<ID3D11ShaderResourceView> view;
+            if (material) context->PSGetShaderResources(0, 1, view.GetAddressOf());
+            if (view)
+            {
+                ComPtr<ID3D11Resource> texture;
+                view->GetResource(texture.GetAddressOf());
+                engine_scene::noteVegetationWind(*material, reinterpret_cast<std::uintptr_t>(texture.Get()), call.first, call.count);
+            }
         }
 #if PHANTOM_FX_DEV_TOOLS
         if (boundKind == VertexShader::Model && object->useWeightCount[0] == 0 && recordingRigid.load(std::memory_order_relaxed))

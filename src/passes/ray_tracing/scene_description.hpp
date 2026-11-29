@@ -21,6 +21,27 @@ using Vertex = std::array<float, 3>;
 // direction times its strength, the tangent of the lean.
 Transform leanedByWind(Transform placement, float leanX, float leanZ);
 
+// One vegetation material's wave as the game's wave vertex shaders read it (fox3ddf_*_wave*_clone_vs, cVSMaterial):
+// where its blades lean (c2.xyz, not normalized), a base lean (c2.w), the wave's phase (c3.x) and its amplitude (c3.y),
+// and a second push (c4.xyz) that scales with the amplitude. Each material has its own: its phase runs on its own.
+struct MaterialWind
+{
+    std::array<float, 3> direction{};
+    float base{};
+    float phase{};
+    float amplitude{};
+    std::array<float, 3> push{};
+};
+
+// Where the wave moves a clump's top, in metres in the world, as the game's shader moves a vertex of full weight:
+// normalize(direction) x (amplitude x sin(clumpPhase + phase) + base) + push x amplitude. `clumpPhase` is the clump's
+// own, in radians: its placement's scale byte x 2 pi / 255 (the instance stream's TEXCOORD5.x, measured 2026-11-29).
+std::array<float, 3> windOffset(const MaterialWind& wind, float clumpPhase);
+
+// A placement swayed so the model's top, `top` metres up in its own space, moves by `offset` along the ground while
+// its feet stay put: the game bends each vertex by its own weight, the scene leans the clump as a whole.
+Transform swayedByWind(const Transform& placement, const std::array<float, 3>& offset, float top);
+
 // The most bones a model is posed with (Model::bones).
 constexpr std::uint32_t MaxBones = 1024;
 
