@@ -662,8 +662,9 @@ def restart_copy(ini):
     with open(link() / "launch.log", "w") as log:
         subprocess.Popen(["powershell", "-NoProfile", "-File", str(scripts / "launch.ps1")], stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,
             env=windows_powershell(), creationflags=subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP)
-    # This launch made the copy, so the MCP may close it when the work is done: the marker is written only here.
-    (link() / "mcp-owned").write_text("mcp\n", encoding="utf-8")
+    # This launch made the copy, so the MCP server that asked may close it when the work is done: the marker is written
+    # only here, with that server's name (its jobs inherit it), so another server leaves the copy alone.
+    (link() / "mcp-owned").write_text(os.environ.get("PHANTOM_FX_MCP_OWNER", "mcp") + "\n", encoding="utf-8")
 
 
 def go_back(state):
