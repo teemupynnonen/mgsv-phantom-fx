@@ -13,6 +13,11 @@ bool UiFillWatch::shown(bool filled)
     return givenUp;
 }
 
+void UiFillWatch::notShown()
+{
+    unfilledInARow = 0;
+}
+
 bool UiFillWatch::hasGivenUp() const
 {
     return givenUp;

@@ -15,6 +15,8 @@ public:
     // At present, for a frame whose GammaControl read the UI target: whether it was filled first. True the
     // frame the watch gives up.
     bool shown(bool filled);
+    // At present, for a frame that showed no UI target: the run ends; giving up stays.
+    void notShown();
     bool hasGivenUp() const;
     // The output size changed: the UI target is made again, and tried again.
     void reset();

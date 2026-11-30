@@ -91,6 +91,8 @@ struct Recorded
     std::optional<std::uint64_t> dofFrame;
     // Draws on the UI target, which must be filled before the list runs.
     bool drawsOnUiTarget{};
+    // Its GammaControl reads the UI target.
+    bool readsUiTarget{};
     // Draws GammaControl into this hudless texture.
     std::shared_ptr<const Hudless> hudless;
 
@@ -101,6 +103,7 @@ struct Recorded
         if (later.velocity) velocity = std::move(later.velocity);
         if (later.dofFrame) dofFrame = later.dofFrame;
         drawsOnUiTarget = drawsOnUiTarget || later.drawsOnUiTarget;
+        readsUiTarget = readsUiTarget || later.readsUiTarget;
         if (later.hudless) hudless = std::move(later.hudless);
     }
 };
@@ -243,6 +246,8 @@ bool uiTargetFilled{};
 UiFillWatch uiFillWatch;
 // ui_redirect::gammaReads() at the last present: more since means a GammaControl read the UI target.
 std::uint64_t gammaReadsSeen{};
+// A GammaControl ran on the UI target before it was filled this frame, as seen when it ran.
+bool shownUnfilled{};
 // The frame the upscaler ran for, at its first command list of the grading.
 std::uint64_t upscaledFrame{};
 // Frame generation's hudless colour comes from `image` once the grading has drawn it: at the
@@ -1508,16 +1513,39 @@ void fillBeforeImmediateCall(ID3D11DeviceContext* context)
     if (context == immediate.Get() && ui_redirect::isUpscaling()) fillUiTarget();
 }
 
+// GammaControl read the UI target: on the immediate context it ran now, on a deferred one when its list runs.
+void recordUiTargetRead(ID3D11DeviceContext* context)
+{
+    {
+        std::lock_guard lock(executionMutex);
+        if (context == immediate.Get())
+        {
+            if (!uiTargetFilled) shownUnfilled = true;
+
+            return;
+        }
+    }
+
+    recordedLists.note(keyOf(context), [](Recorded& notes) { notes.readsUiTarget = true; });
+}
+
 // At present: a frame whose GammaControl read the UI target before anything filled it showed the UI over
 // black. A run of them gives the UI target up (UiFillWatch). Call with executionMutex held.
 void watchUiFill()
 {
     const auto reads = ui_redirect::gammaReads();
-    if (reads == gammaReadsSeen) return;
+    const bool unfilled = std::exchange(shownUnfilled, false) || !uiTargetFilled;
+    if (reads == gammaReadsSeen)
+    {
+        uiFillWatch.notShown();
+        return;
+    }
 
     gammaReadsSeen = reads;
-    if (!uiTargetFilled) logOnce("A frame showed the UI before the game's image was under it.");
-    if (!uiFillWatch.shown(uiTargetFilled)) return;
+    // As seen when GammaControl ran, as a later list may fill the target before present; a GammaControl
+    // whose list's notes went missing is seen only here, by the fill at present.
+    if (unfilled) logOnce("A frame showed the UI before the game's image was under it.");
+    if (!uiFillWatch.shown(!unfilled)) return;
 
     ui_redirect::giveUp();
     log("The game's image was missing under the UI " + std::to_string(UiFillWatch::Limit)
@@ -1742,6 +1770,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             if (ui_redirect::drawGamma(context, call))
             {
                 recordUiTargetUse(context);
+                recordUiTargetRead(context);
 
                 return true;
             }
@@ -1983,6 +2012,7 @@ void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
         if (entry->fxaa && pendingHudless) pendingHudless->copyNext = true;
 
         if (entry->drawsOnUiTarget) fillUiTarget();
+        if (entry->readsUiTarget && !uiTargetFilled) shownUnfilled = true;
     }
     catch (const std::exception& error)
     {

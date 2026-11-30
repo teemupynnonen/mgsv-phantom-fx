@@ -866,9 +866,13 @@ void uiTargetGivenUpAfterUnfilledFrames()
     expect(!watch.shown(false) && !watch.shown(false), "One or two unfilled frames, as the targets are made, are not a fault.");
     expect(!watch.shown(true), "A filled frame ends the run.");
     expect(!watch.shown(false) && !watch.shown(false) && !watch.hasGivenUp(), "A run starts again after a filled frame.");
+    watch.notShown();
+    expect(!watch.shown(false) && !watch.shown(false) && !watch.hasGivenUp(), "A frame that showed no UI target ends the run too.");
     expect(watch.shown(false) && watch.hasGivenUp(), "Three unfilled frames in a row give the UI target up.");
     expect(!watch.shown(false) && watch.hasGivenUp(), "Giving up is said once, and stays.");
     expect(!watch.shown(true) && watch.hasGivenUp(), "A filled frame after giving up does not take the UI target back.");
+    watch.notShown();
+    expect(watch.hasGivenUp(), "Nor does a frame that showed no UI target.");
 
     watch.reset();
     expect(!watch.hasGivenUp(), "A new output size tries the UI target again.");

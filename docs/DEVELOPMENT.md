@@ -1712,9 +1712,10 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   - The fill hangs on the command lists' notes. At each present, a frame whose `GammaControl` read
     the target before anything filled it is counted (`UiFillWatch`); three in a row give the target
     up until the output size changes, and the game draws its UI at the render size and stretches the
-    frame itself, as in exclusive fullscreen. Issue #188 was such frames: the UI over black, borderless
-    at 1920x1080 in a 2048x1152 window, never seen here. `diagnostic skip_ui_fill 1` makes the fault
-    (2026-11-30: the log says so after three frames, and the frame shows the game's image).
+    frame itself, as in exclusive fullscreen. Issue #188 (the UI over black, borderless at 1920x1080
+    in a 2048x1152 window) looks like such frames, but was never reproduced here, on 2.0.0 or later,
+    and its cause is not known. `diagnostic skip_ui_fill 1` makes the watched fault (2026-11-30: the
+    log says so after three frames, and the frame shows the game's image).
   - The grading's full-size draws go to it too, whoever draws them (the game, or HDR's grading).
     Their render target is swapped, without the depth-stencil; viewports and scissors are scaled by
     output / render; slot b0 gets a copy of the game's `cPSSystem`, made on the context before each
