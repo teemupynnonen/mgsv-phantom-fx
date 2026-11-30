@@ -34,6 +34,14 @@ float HG(float mu, float g)
     return (1 - g2) / (4 * Pi * pow(max(1 + g2 - 2 * g * mu, 1e-4), 1.5));
 }
 
+// The clouds' phase: a forward lobe for the silver lining, a weak back lobe, and a floor. spread scales both lobes' g: light that has
+// scattered many times inside a cloud has lost the sun's direction and goes out more evenly. Every spread keeps the same mean (0.17),
+// so it moves light between angles without adding any.
+float CloudPhase(float mu, float spread)
+{
+    return 0.7 * HG(mu, 0.6 * spread) + 0.2 * HG(mu, -0.2 * spread) + 0.1;
+}
+
 // The Earth's radius: a point r metres out along the ground stands r^2 / 2R higher above the curved surface than the flat world says.
 static const float EarthRadius = 6360000;
 
@@ -178,7 +186,10 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         towardsSun = normalize(SkyParameters.Load(int3(SkyDirectionTexel, 0, 0)).xyz);
     }
     float mu = dot(ray, towardsSun);
-    float phase = 0.7 * HG(mu, 0.6) + 0.2 * HG(mu, -0.2) + 0.1;
+    // One phase per octave of the sun's extinction below, each flatter than the last (Wrenninge's g * 0.5^k): with one phase for all
+    // three, the many-times-scattered light kept the single bounce's forward lobe, and a cloud's side away from the sun read flat and
+    // dark, like a cut-out.
+    float3 phases = float3(CloudPhase(mu, 1), CloudPhase(mu, 0.5), CloudPhase(mu, 0.25));
 
     float transmittance = 1;
     float3 light = 0;
@@ -243,11 +254,15 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             opticalDepth *= Extinction;
             // Three octaves of ever-softer extinction (Wrenninge's approximation): a floor that high and that flat (0.7) lit every
             // side alike, and the clouds read as flat paint. Now the lit side stands out and the depth still keeps a shaded side grey.
-            float sunT = 0.55 * exp(-opticalDepth) + 0.3 * exp(-opticalDepth * 0.25) + 0.15 * exp(-opticalDepth * 0.06);
+            float3 octaves = float3(0.55 * exp(-opticalDepth), 0.3 * exp(-opticalDepth * 0.25), 0.15 * exp(-opticalDepth * 0.06));
+            float sunT = octaves.x + octaves.y + octaves.z;
+            float sunPhase = dot(octaves, phases);
             // Powder (Schneider): light scattered towards the eye builds up only some way into the cloud, so the thin rims between
             // billows are darker than their rounded faces. Fades out looking towards the sun, where a thin rim glows instead.
             float powder = 1 - exp(-density * Extinction * PowderDepth);
-            sunT *= lerp(1, lerp(PowderFloor, 1, powder), saturate(0.5 - 0.5 * mu));
+            float powderTerm = lerp(1, lerp(PowderFloor, 1, powder), saturate(0.5 - 0.5 * mu));
+            sunT *= powderTerm;
+            sunPhase *= powderTerm;
 
             // The sky's light comes from above: what lies over a point shades it, so a cloud's underside and the folds inside it
             // go grey-blue while its tops stay bright. Two bulk lookups straight up.
@@ -265,7 +280,7 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             }
 
             float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
-            float3 scatter = sunLight * phase * sunT * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
+            float3 scatter = sunLight * sunPhase * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
 
             // Energy-conserving step: the light this slab scatters, dimmed by what is in front of it.
             float stepT = exp(-density * Extinction * dt);

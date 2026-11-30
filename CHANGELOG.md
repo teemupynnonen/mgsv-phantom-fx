@@ -34,6 +34,9 @@
 
 ### Changed
 
+- **Clouds scatter light more evenly inside.** Light that bounces many times in a cloud no longer keeps the sun's
+  forward lobe, so the sides turned away from the sun read softer and less like a cut-out, while the silver lining
+  towards the sun stays.
 - **The game's fog now always covers the clouds.** The "Fog on clouds" toggle is gone: with it off, distant clouds kept
   their own colour and showed a hard edge against the hazy hills, so the deck now always melts into the horizon.
 - **The shaded sides of clouds are brighter.** The parts of a cloud facing away from the sun were a dark grey; the sky's
