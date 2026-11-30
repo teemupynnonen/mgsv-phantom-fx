@@ -90,7 +90,7 @@ struct ShaderSettings
     float padding;
 };
 static_assert(sizeof(ShaderSettings) % 16 == 0);
-std::atomic<float> steps{192}, coverage{1}, size{1}, shadow{1}, fog{1};
+std::atomic<float> steps{192}, coverage{1}, size{1}, shadow{1};
 std::atomic<bool> fullResolution{};
 // The clouds' drift (cloud_wind below): the distance travelled in metres, summed on the GPU from each draw's step.
 // A structured buffer of two float4s, [0].xy the distance.
@@ -536,7 +536,6 @@ void configure(const Configuration& configuration) noexcept
     coverage.store(settings.coverage, std::memory_order_relaxed);
     size.store(settings.size, std::memory_order_relaxed);
     shadow.store(settings.shadow, std::memory_order_relaxed);
-    fog.store(settings.fog ? 1.0f : 0.0f, std::memory_order_relaxed);
     fullResolution.store(settings.fullResolution, std::memory_order_relaxed);
     if (!on) return;
 
@@ -678,7 +677,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         const float travel = driftSeconds * CloudWindScale * WindOf(weather::state().requested.value_or(weather::Type::Sunny));
         const ShaderSettings values{steps.load(std::memory_order_relaxed), coverage.load(std::memory_order_relaxed),
             size.load(std::memory_order_relaxed), shadow.load(std::memory_order_relaxed),
-            travel * WindDirectionX, travel * WindDirectionZ, fog.load(std::memory_order_relaxed), static_cast<float>(drawCount++ % 1024), weatherCover,
+            travel * WindDirectionX, travel * WindDirectionZ, 1.0f, static_cast<float>(drawCount++ % 1024), weatherCover,
             static_cast<float>(marchScale), atDome ? 1.0f : 0.0f, 0};
         std::lock_guard lock(resourceMutex);
         if (settingsBuffer && !FAILED(write(context, settingsBuffer.Get(), values)))

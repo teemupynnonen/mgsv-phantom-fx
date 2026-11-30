@@ -72,11 +72,5 @@ void describe(Clouds& clouds, SettingVisitor& visit)
             .tip = "How much of the sun the clouds keep from the ground. The shadow follows the clouds' own shape and drift; with "
                    "ray-traced shadows it falls through the rays, and 0% leaves the ground lit.",
             .visible = clouds.on});
-    visit.toggle(clouds.fog,
-        {.iniKey = "clouds_fog",
-            .label = "Fog on clouds",
-            .tip = "The game's fog and haze over the clouds, as the terrain behind them gets it, so the deck melts into the horizon. Off "
-                   "keeps every cloud at its own colour, crisper at a distance but with a visible edge where it meets the hazy hills.",
-            .visible = clouds.on});
 }
 }

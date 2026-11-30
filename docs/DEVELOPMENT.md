@@ -4211,9 +4211,8 @@ game's clouds untouched.
   and Mie and its height fog, eight samples along the curved ray) dims and reddens the cloud, and its alpha
   falls by as much, so the sky behind, which already holds the light the air scatters in, shows through: a
   cloud 80 km out was as white and as sharp as one overhead, pasted on. Without Physical sky the game's fog
-  (`clouds_fog`, on) does the same: its fog volume (`t12`, the 128-slice log2 atlas the readers in
-  "Volumetric fog" describe) is read at the cloud's mean depth (`fog.rgb x scale + colour x fog.a`); off
-  keeps every cloud at its own colour.
+  does the same, always: its fog volume (`t12`, the 128-slice log2 atlas the readers in
+  "Volumetric fog" describe) is read at the cloud's mean depth (`fog.rgb x scale + colour x fog.a`).
 - **The ground's shadow** (`cloud_shadow.hlsl`). A 1024 x 1024 `R8_UNORM` square of 30 km around the eye,
   its centre snapped to a texel so it does not shimmer; 32 steps from the layer's base towards the sun read
   the same density's bulk (`coarse`), and the transmittance is floored at 0.3: a cloud's shadow is never black, the sky's
@@ -4237,9 +4236,9 @@ game's clouds untouched.
   target's own, single-sampled. A mirror's smaller camera keeps the game's dome draw, without depth, so a
   reflection does not show the main view's deck twice.
 - **Settings.** World > Clouds: on/off, Quality (Low 64, Medium 128, High 192, Ultra 256 steps; High by
-  default), Coverage 20 to 200% (40), Size 50 to 200% (150), Ground shadow 0 to 150% (100), Fog on clouds
-  (on) and Full resolution (off). All are live; the INI keys are `clouds_quality`, `clouds_coverage`,
-  `clouds_size`, `clouds_shadow`, `clouds_fog` and `clouds_full_resolution`. The clouds drift at the weather's
+  default), Coverage 20 to 200% (40), Size 50 to 200% (150), Ground shadow 0 to 150% (100) and Full
+  resolution (off). All are live; the INI keys are `clouds_quality`, `clouds_coverage`,
+  `clouds_size`, `clouds_shadow` and `clouds_full_resolution`. The clouds drift at the weather's
   own wind. A dev build reloads `clouds.hlsl` and
   `cloud_shadow.hlsl` on save (`hot_shader`); a release build precompiles them, and the composite and the
   history, with fxc (`cmake/phantom_shaders.cmake`). The noise is baked in C++ and needs a restart.

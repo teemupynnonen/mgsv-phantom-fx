@@ -1,6 +1,18 @@
 cmake_minimum_required(VERSION 3.25)
 project(PhantomFX VERSION 2.0.0 LANGUAGES C CXX)
 
+# The commit the build was configured from, for the Developer page. Not in a checkout, it stays "unknown". The source
+# tree must hold its own .git (a directory, or a file in a worktree): rev-parse alone would take a parent repository's.
+set(PHANTOM_FX_COMMIT "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=10 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE git_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE git_result)
+    if(git_result EQUAL 0 AND git_commit)
+        set(PHANTOM_FX_COMMIT "${git_commit}")
+    endif()
+endif()
+
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Phantom FX requires Windows and MSVC.")
 endif()
@@ -306,6 +318,7 @@ target_include_directories(phantom_fx SYSTEM PRIVATE "${RESHADE_DIR}/include" "$
 target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD d3d11 d3d12 dxgi d3dcompiler)
 target_compile_features(phantom_fx PRIVATE cxx_std_20)
 target_compile_definitions(phantom_fx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX ImTextureID=ImU64 PHANTOM_FX_VERSION="${PROJECT_VERSION}"
+    PHANTOM_FX_COMMIT="${PHANTOM_FX_COMMIT}"
     PHANTOM_FX_DIAGNOSTIC_LOG=$<BOOL:${PHANTOM_FX_DIAGNOSTIC_LOG}> PHANTOM_FX_DEV_TOOLS=$<BOOL:${PHANTOM_FX_DEV_TOOLS}>
     PHANTOM_FX_TOOLS_ONLY=$<BOOL:${PHANTOM_FX_TOOLS_ONLY}>)
 target_compile_options(phantom_fx PRIVATE /W4 /WX /permissive- /utf-8)
