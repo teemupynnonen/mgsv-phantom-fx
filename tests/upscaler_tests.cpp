@@ -5,6 +5,7 @@
 #include "features/motion_blur/motion_blur.hpp"
 #include "features/upscaling/frames.hpp"
 #include "features/upscaling/render_size_plan.hpp"
+#include "features/upscaling/ui_fill_watch.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
 #include "passes/contact_shadow_trace.hpp"
@@ -858,6 +859,22 @@ void jitterOnlyAfterAnUpscaledFrame()
     expect(!isNextFrameJittered({.shouldJitterNext = false}), "Diagnostics' Jitter off, or a fallback, leaves the next frame unjittered.");
 }
 
+// Issue #188: the UI over a UI target nothing filled showed black.
+void uiTargetGivenUpAfterUnfilledFrames()
+{
+    UiFillWatch watch;
+    expect(!watch.shown(false) && !watch.shown(false), "One or two unfilled frames, as the targets are made, are not a fault.");
+    expect(!watch.shown(true), "A filled frame ends the run.");
+    expect(!watch.shown(false) && !watch.shown(false) && !watch.hasGivenUp(), "A run starts again after a filled frame.");
+    expect(watch.shown(false) && watch.hasGivenUp(), "Three unfilled frames in a row give the UI target up.");
+    expect(!watch.shown(false) && watch.hasGivenUp(), "Giving up is said once, and stays.");
+    expect(!watch.shown(true) && watch.hasGivenUp(), "A filled frame after giving up does not take the UI target back.");
+
+    watch.reset();
+    expect(!watch.hasGivenUp(), "A new output size tries the UI target again.");
+    for (int frame = 0; frame < 100; ++frame) expect(!watch.shown(true), "Filled frames never give it up.");
+}
+
 void photoModeSettingsPersist(const fs::path& root)
 {
     const auto path = root / L"PhantomFX-photo-mode.ini";
@@ -1403,6 +1420,7 @@ int main()
         otherViewsNeitherStartNorJitter();
         everyMainViewUploadGetsTheFramesJitter();
         jitterOnlyAfterAnUpscaledFrame();
+        uiTargetGivenUpAfterUnfilledFrames();
         photoModeSettingsPersist(root);
         hdrSettingsPersist(root);
         motionBlurSettingsPersist(root);

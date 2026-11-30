@@ -1707,7 +1707,14 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   - Before the first command list that draws on it runs, it is filled: DLSS composites into it, or
     when DLSS did not run this frame (menus without a 3D view, loading screens, fallbacks) the
     render-size scene target is stretched into it bilinearly, as `GammaControl` would have. The
-    grading and the UI never draw over a stale frame.
+    grading and the UI never draw over a stale frame. A 2D draw on the immediate context, which runs
+    no command list, fills it first itself.
+  - The fill hangs on the command lists' notes. At each present, a frame whose `GammaControl` read
+    the target before anything filled it is counted (`UiFillWatch`); three in a row give the target
+    up until the output size changes, and the game draws its UI at the render size and stretches the
+    frame itself, as in exclusive fullscreen. Issue #188 was such frames: the UI over black, borderless
+    at 1920x1080 in a 2048x1152 window, never seen here. `diagnostic skip_ui_fill 1` makes the fault
+    (2026-11-30: the log says so after three frames, and the frame shows the game's image).
   - The grading's full-size draws go to it too, whoever draws them (the game, or HDR's grading).
     Their render target is swapped, without the depth-stencil; viewports and scissors are scaled by
     output / render; slot b0 gets a copy of the game's `cPSSystem`, made on the context before each

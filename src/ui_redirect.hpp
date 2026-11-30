@@ -91,6 +91,11 @@ struct SurfaceViews
 SurfaceViews surfaceViews(Surface surface) noexcept;
 // The engine renders below the output size.
 bool isUpscaling() noexcept;
+// Stops redirecting until the output size changes: the game draws its UI at the render size and stretches
+// the frame itself, as in exclusive fullscreen (upscaler's UiFillWatch).
+void giveUp() noexcept;
+// How many GammaControl draws read the UI target so far, as they were recorded.
+std::uint64_t gammaReads() noexcept;
 // The view's texture has the render size, while the engine renders below the output size.
 bool renderSized(ID3D11View* view) noexcept;
 

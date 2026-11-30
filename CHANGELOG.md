@@ -109,6 +109,10 @@
 
 ### Fixed
 
+- **No more black screen under the HUD in a window larger than the game's resolution.** When the game renders
+  below its window's size (borderless, or Windows display scaling), Phantom FX draws the HUD at the window's size
+  over the game's image. If that image ever goes missing for a few frames in a row, the game now draws the HUD
+  itself, as in exclusive fullscreen, and the log says so, instead of showing the HUD over black (#188).
 - **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
   now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
   so they looked like cut-outs pasted on the sky.

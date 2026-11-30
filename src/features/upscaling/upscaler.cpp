@@ -13,6 +13,7 @@
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/ray_reconstruction.hpp"
 #include "features/upscaling/render_size_plan.hpp"
+#include "features/upscaling/ui_fill_watch.hpp"
 #include "features/upscaling/upscaler_shaders.hpp"
 #include "game_constants.hpp"
 #include "game_loop.hpp"
@@ -239,6 +240,9 @@ UINT outputSize[2]{};
 std::optional<RenderSizePlan> plan;
 // The UI target holds this frame's image: the grading, the 2D pass and GammaControl can draw on it.
 bool uiTargetFilled{};
+UiFillWatch uiFillWatch;
+// ui_redirect::gammaReads() at the last present: more since means a GammaControl read the UI target.
+std::uint64_t gammaReadsSeen{};
 // The frame the upscaler ran for, at its first command list of the grading.
 std::uint64_t upscaledFrame{};
 // Frame generation's hudless colour comes from `image` once the grading has drawn it: at the
@@ -1482,7 +1486,7 @@ void copyHudless()
 // engine's scene is stretched into it.
 void fillUiTarget()
 {
-    if (uiTargetFilled) return;
+    if (uiTargetFilled || currentConfiguration().diagnostics.skipUiFill) return;
 
     const auto output = ui_redirect::output();
     if (!output.target || !output.scene)
@@ -1494,6 +1498,30 @@ void fillUiTarget()
     ensurePipeline();
     stretchToUiTarget(output);
     uiTargetFilled = true;
+}
+
+// The immediate context runs a call as it is made, with no command list whose notes would fill the UI
+// target first: it is filled here, before the call draws on it.
+void fillBeforeImmediateCall(ID3D11DeviceContext* context)
+{
+    std::lock_guard lock(executionMutex);
+    if (context == immediate.Get() && ui_redirect::isUpscaling()) fillUiTarget();
+}
+
+// At present: a frame whose GammaControl read the UI target before anything filled it showed the UI over
+// black. A run of them gives the UI target up (UiFillWatch). Call with executionMutex held.
+void watchUiFill()
+{
+    const auto reads = ui_redirect::gammaReads();
+    if (reads == gammaReadsSeen) return;
+
+    gammaReadsSeen = reads;
+    if (!uiTargetFilled) logOnce("A frame showed the UI before the game's image was under it.");
+    if (!uiFillWatch.shown(uiTargetFilled)) return;
+
+    ui_redirect::giveUp();
+    log("The game's image was missing under the UI " + std::to_string(UiFillWatch::Limit)
+        + " frames in a row; until the window size changes, the game draws its UI at its render size, as in exclusive fullscreen.");
 }
 
 // Chooses the render size for the selected mode and asks the engine for it; Off and DLAA leave the
@@ -1670,6 +1698,7 @@ void setOutputSize(unsigned width, unsigned height) noexcept
 {
     {
         std::lock_guard lock(executionMutex);
+        if (width != outputSize[0] || height != outputSize[1]) uiFillWatch.reset();
         outputSize[0] = width;
         outputSize[1] = height;
     }
@@ -1685,7 +1714,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     {
         // The UI target is used whenever the engine's targets are smaller than the output, whatever the
         // mode, so the UI and GammaControl always agree on where the frame is.
-        if (ui_redirect::drawing2D(context) && ui_redirect::draw2D(context, call, recordingJitter))
+        const bool drawing2D = ui_redirect::drawing2D(context);
+        if (drawing2D) fillBeforeImmediateCall(context);
+        if (drawing2D && ui_redirect::draw2D(context, call, recordingJitter))
         {
             // Without upscaling, the draw was made in place.
             if (ui_redirect::isUpscaling()) recordUiTargetUse(context);
@@ -1969,7 +2000,11 @@ void present() noexcept
     }
 
     ++presents;
+    watchUiFill();
     uiTargetFilled = false;
+    // The immediate context finishes no command list, so a 2D pass on it would leave its draws and clears
+    // redirected into the next frame.
+    if (immediate) ui_redirect::contextFinished(immediate.Get());
     presented = {};
     expiredNotes += recordedLists.present();
 
