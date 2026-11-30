@@ -200,6 +200,18 @@ bool isPathTraced(ID3D11DeviceContext* context)
     return ray_tracing::isPathTracing() && viewportFillsTarget(context);
 }
 
+namespace
+{
+std::mutex sunDirectionMutex;
+std::optional<std::array<float, 3>> lastSunDirection;
+
+void recordSunDirection(const std::array<float, 3>& direction) noexcept
+{
+    std::lock_guard lock(sunDirectionMutex);
+    lastSunDirection = direction;
+}
+}
+
 // The sun pass, drawn with the replacement shaders.
 bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, const GameShader& sun, ID3D11PixelShader* gameShader,
     const Composition& composition)
@@ -290,6 +302,12 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
 }
 }
 
+std::optional<std::array<float, 3>> sunDirectionWorld() noexcept
+{
+    std::lock_guard lock(sunDirectionMutex);
+    return lastSunDirection;
+}
+
 void attach(ID3D11Device* gameDevice) noexcept
 {
     const bool wantedOn = latch.latest().any();
@@ -362,6 +380,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         const auto composition = latch.frame();
         // Indoors, the sky's specular alone: path tracing's reflections take its place.
         if (sun->pass == GamePass::SkySpecular) return isPathTraced(context);
+
+        // The sun in the world, turned as ray_tracing::noteSun turns it, for the ground relief's shadows; before any effect's
+        // early return.
+        const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
+        const auto light = constant_capture::pixelShaderReads<game_constants::SunLightConstants>(context);
+        if (scene && light) recordSunDirection(game_constants::toWorld(*scene, light->direction, 0));
 
         return drawSun(context, call, *sun, shader.object(), composition);
     }

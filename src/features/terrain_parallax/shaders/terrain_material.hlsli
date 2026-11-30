@@ -7,7 +7,7 @@
 // material LOD 5 it reads a mini-atlas in tile 15. The height atlas (terrain_parallax.hpp) has the same layout.
 cbuffer cPSScene : register(b2)
 {
-    float4 m_sceneRows[21];
+    float4 m_sceneRows[21]; // c8-c10: world to view (game_constants.hpp SceneConstants)
     float4 m_projectionParam; // 1 / P00, 1 / P11, B, A
     float4 m_viewportSize;
 };
@@ -32,7 +32,10 @@ cbuffer Parallax : register(b8)
     float Steps;     // The most steps the march takes, looking straight down a third of them
     float View;      // TerrainView: 0 the ground, 1 its heights, 2 the texture's offset, 3 a repeat's size
     float WorldMetres; // The terrain's size, which its coordinates span from 0 to 1 (cPSObject c10.x)
-    float Padding;
+    // A float3 may not straddle a 16-byte register, so this fills c4 first and the sun starts at c5.
+    float Padding0;
+    float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
+    float Padding1;
 };
 
 Texture2D<float4> inAlbedoTexture : register(t0);
@@ -81,6 +84,12 @@ float3 DecodeNormalTexture(float2 color)
 }
 
 static const float HeightBlur = 1.5f;
+// The most steps the sun's shadow is marched in, and the relief's depth as it sees it: 12 cm of gravel casts shadows only a few
+// centimetres long, which read as a faint smudge, so they are cast as if the stones stood half again as proud.
+static const int ShadowSteps = 10;
+static const float ShadowGain = 1.6f;
+// What a stone's shadow leaves of the ground's colour: the sky still lights it, so it is dimmed, not blacked out.
+static const float ShadowFloor = 0.6f;
 
 float MaterialDepth(float index)
 {
@@ -98,6 +107,28 @@ float GroundDepth(float2 repeat, float2 tile0, float2 tile1, float2 relief, floa
     const float height0 = HeightAtlas.SampleGrad(g_samplerLinear_Clamp, tile0 + within, dx * blur, dy * blur);
     const float height1 = HeightAtlas.SampleGrad(g_samplerLinear_Clamp, tile1 + within, dx * blur, dy * blur);
     return relief.x * (1.0f - height0) + relief.y * (1.0f - height1);
+}
+
+// How much of the sun the relief leaves at `hit`, where the eye met it. The heights are depths below their top, so the sun's ray
+// leaves the point `own` deep and rises `sunAbove` metres a metre; the ray is blocked where the ground ahead is less deep than it
+// has risen. `deepest` is the relief's own depth, in metres.
+float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale, float2 sunPerRepeat,
+    float own, float sunAbove, float deepest)
+{
+    // Past `own / sunAbove` along, the ray is over the deepest the relief goes, so nothing ahead can block it.
+    const float reach = own / max(sunAbove, 0.05f);
+    if (reach <= 1e-5f) return 1.0f;
+
+    float blocked = 0.0f;
+    [loop] for (int i = 1; i <= ShadowSteps; ++i)
+    {
+        const float along = reach * i / ShadowSteps;
+        const float ground = GroundDepth(hit + sunPerRepeat * along, tile0, tile1, relief, dx, dy, scale);
+        blocked = max(blocked, own - along * sunAbove - ground);
+    }
+
+    // A soft edge a tenth of the relief wide, so a stone's shadow is a penumbra rather than a cut out shape.
+    return saturate(1.0f - blocked / max(deepest * 0.1f, 0.004f));
 }
 
 struct Output
@@ -144,6 +175,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     // ---- The parallax: where the eye's ray meets the materials' relief ----
     float2 marched = repeat;
     float repeatMetres = 0.0f, reliefDepth = 0.0f; // For the views
+    float shadow = 1.0f; // What the sun's light reaches of the relief here
     {
         // The surface in view space (metres), from this pixel, and the repeat's gradients along it, in repeats a metre. The
         // gradients come from the game's tangent frame (its tangent along +u, its bitangent along -v, measured in free roam)
@@ -155,7 +187,10 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         const float3 surface = float3(ndc * m_projectionParam.xy * viewZ, viewZ);
         float3 normal = normalize(tangentToView2);
         const float3 toEye = normalize(-surface);
-        if (dot(normal, toEye) < 0.0f) normal = -normal;
+        // The ground's side is the up one. Flipped to face the eye instead, the normal turns from pixel to pixel where the ground is
+        // seen edge on, and the sun's shadow turns with it.
+        const float3 upView = float3(m_sceneRows[8].y, m_sceneRows[9].y, m_sceneRows[10].y); // The world's up, in this view
+        if (dot(normal, upView) < 0.0f) normal = -normal;
 
         const float3 alongU = normalize(tangentToView0 - normal * dot(tangentToView0, normal));
         const float3 alongV = -normalize(tangentToView1 - normal * dot(tangentToView1, normal));
@@ -218,6 +253,18 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 reliefDepth = ray;
             }
             reliefDepth /= deepest;
+
+            // ---- The sun: how far ahead of the point the relief rises into its way ----
+            // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.
+            const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
+            const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
+            const float sunAbove = dot(toSun, normal);
+            if (dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
+            {
+                const float2 sunPerRepeat = float2(dot(gradientU, toSun), dot(gradientV, toSun));
+                shadow = ReliefShadow(marched, tile0, tile1, relief * ShadowGain, dx, dy, atlas.scale, sunPerRepeat,
+                    reliefDepth * deepest * ShadowGain, sunAbove, deepest * ShadowGain);
+            }
         }
     }
 
@@ -232,6 +279,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     albedo += inAlbedoTexture.SampleGrad(g_samplerAnisotropic_Clamp, texcoord1, dx, dy).xyz * materialWeight.y;
     normal += DecodeNormalTexture(inNormalTexture.SampleGrad(g_samplerAnisotropic_Clamp, texcoord1, dx, dy).wy) * materialWeight.y;
     srm += inSrmTexture.SampleLevel(g_samplerLinear_Clamp, texcoord1, atlas.lod).yx * materialWeight.y;
+
+    // The stones' shadows, on the light the sun gives the ground; only up close, where the relief itself is drawn.
+    albedo *= lerp(ShadowFloor, 1.0f, shadow);
 
 #if WORLD_TEXTURE
     // ---- worldTextureBlend: far away, the world's own colour and a flat normal ----

@@ -8,6 +8,7 @@
 #include "game_shaders.hpp"
 #include "hresult.hpp"
 #include "log.hpp"
+#include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "shader_bytecode.hpp"
 #if PHANTOM_FX_DEV_TOOLS
@@ -15,6 +16,7 @@
 #endif
 
 #include <array>
+#include <cstddef>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -24,6 +26,7 @@
 #include <iterator>
 #include <memory>
 #include <mutex>
+#include <cmath>
 #include <optional>
 #include <stdexcept>
 #include <string>
@@ -57,8 +60,19 @@ std::array<std::atomic<IUnknown*>, 2> gameShaders{};
 struct Parallax
 {
     float depth[MaterialCount]; // In metres
-    float steps, view, worldMetres, padding;
+    float steps, view, worldMetres;
+    // A float3 may not straddle a 16-byte register in the shader, so this fills one first and the sun starts at c5.
+    float padding0;
+    float sun[3]; // Towards the sun, in the world; each draw turns it by its own view matrix
+    float padding1;
 };
+
+static_assert(sizeof(Parallax) == 96 && offsetof(Parallax, sun) == 80, "The shader's SunWorld is at c5: a float3 cannot straddle a register.");
+
+// Towards the sun, in the world, from the game's sun pass. Empty until one has run: no shadows rather than wrong ones.
+std::mutex sunMutex;
+std::array<float, 3> sunWorld{};
+float dot(const std::array<float, 3>& a, const std::array<float, 3>& b) noexcept { return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]; }
 
 // The march's most steps, at a grazing view; a third of them looking straight down.
 constexpr float Steps = 24.0f;
@@ -78,7 +92,8 @@ struct MapResources
 {
     const TerrainMap* map{};
     Heights heights;
-    ComPtr<ID3D11Buffer> parallax;
+    std::array<float, MaterialCount> depthMetres{}; // Each material's relief, times the menu's depth
+    ComPtr<ID3D11Buffer> parallax; // Remade when the menu or the sun changes
     std::filesystem::file_time_type written{};
 };
 std::vector<MapResources> maps;
@@ -86,6 +101,7 @@ struct Made
 {
     float depth;
     TerrainView view;
+    std::array<float, 3> sun;
     bool operator==(const Made&) const = default;
 };
 std::optional<Made> made;
@@ -126,13 +142,15 @@ Heights loadHeights(ID3D11Device* on, const std::filesystem::path& file)
     return heights;
 }
 
-ComPtr<ID3D11Buffer> makeParallax(const Heights& heights, const Made& settings, float worldMetres)
+// Made whole, with the sun in it: a buffer written while the frame is recorded would carry whichever write came last by the time it
+// is drawn.
+ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& settings, const std::array<float, 3>& sun)
 {
-    Parallax values{.steps = Steps, .worldMetres = worldMetres};
+    Parallax values{.steps = Steps, .worldMetres = resources.map->worldScale[0], .sun = {sun[0], sun[1], sun[2]}};
 #if PHANTOM_FX_DEV_TOOLS
     values.view = static_cast<float>(settings.view);
 #endif
-    for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = heights.reliefMetres[i] * settings.depth;
+    for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
 
     D3D11_BUFFER_DESC desc{};
     desc.ByteWidth = sizeof(Parallax);
@@ -144,6 +162,28 @@ ComPtr<ID3D11Buffer> makeParallax(const Heights& heights, const Made& settings, 
     check(device->CreateBuffer(&desc, &data, buffer.GetAddressOf()), "Creating the terrain's parallax constants");
 
     return buffer;
+}
+
+// The sun, towards it in the world, from the game's sun pass: the direction its light uses, turned out of that pass's view as the
+// ray tracing turns it. Sets `sunWorld`; logged when it moves by more than a degree, to check against the clock.
+void readSun()
+{
+    const auto sun = sun_light_pass::sunDirectionWorld();
+    const auto length = sun ? std::sqrt(dot(*sun, *sun)) : 0.0f;
+    if (!(length > 1e-6f))
+    {
+        logOnce("Ground relief: no sun pass has carried the sun yet; its stones cast no shadows.");
+        return;
+    }
+
+    const std::array<float, 3> world{(*sun)[0] / length, (*sun)[1] / length, (*sun)[2] / length};
+    bool moved = true;
+    {
+        std::lock_guard lock(sunMutex);
+        moved = dot(sunWorld, world) < 0.9998f;
+        if (moved) sunWorld = world;
+    }
+    if (moved) log(std::format("Ground relief: the sun at {} {} {} in the world.", world[0], world[1], world[2]));
 }
 
 std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
@@ -188,15 +228,24 @@ void ensurePipeline()
     }
 }
 
-// The constants follow the menu; call with resourceMutex held.
+// The constants follow the menu and the sun; call with resourceMutex held.
 void ensureParallax(const TerrainParallax& settings)
 {
-    const Made wanted{settings.depth, settings.view};
+    std::array<float, 3> sun;
+    {
+        std::lock_guard lock(sunMutex);
+        sun = sunWorld;
+    }
+    const Made wanted{settings.depth, settings.view, sun};
     if (!replacements[0] || made == wanted) return;
 
     try
     {
-        for (auto& resources : maps) resources.parallax = makeParallax(resources.heights, wanted, resources.map->worldScale[0]);
+        for (auto& resources : maps)
+        {
+            for (std::size_t i = 0; i < MaterialCount; ++i) resources.depthMetres[i] = resources.heights.reliefMetres[i] * wanted.depth;
+            resources.parallax = makeParallax(resources, wanted, sun);
+        }
         made = wanted;
     }
     catch (const std::exception& error)
@@ -384,6 +433,21 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             ours = replacements[variant];
         }
         if (!heights || !parallax) return false;
+
+        // The sun, and with it the constants when it has moved: a buffer made whole, never one written mid frame.
+        {
+            static std::atomic<long long> readAt{};
+            const auto now = std::chrono::steady_clock::now().time_since_epoch().count();
+            if (now - readAt.load(std::memory_order_relaxed) > 100'000'000) // A tenth of a second: the sun moves with the clock
+            {
+                readAt.store(now, std::memory_order_relaxed);
+                readSun();
+                std::lock_guard lock(resourceMutex);
+                ensureParallax(settings);
+                for (const auto& resources : maps)
+                    if (resources.map == map) parallax = resources.parallax;
+            }
+        }
 
         const performance::Timed timed(context, performance::Pass::TerrainParallax);
 
