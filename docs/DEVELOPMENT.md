@@ -288,6 +288,7 @@ what draws it, when that is the feature's own.
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
 | `volumetric_fog/` | `atmosphere.*`: the larger fog texture, the game's fog pass over all of it, the shadowed fill before the resolve. `shaders/fog_media.cs.hlsl`, `shaders/fog_visibility.cs.hlsl`, `shaders/fog_integrate.cs.hlsl` (with `fog_inputs.hlsli`): the game's fog formula per froxel with the sun shadowed; `shaders/transmittance.cs.hlsl`, `shaders/multiple_scattering.cs.hlsl`, `shaders/sky_view.cs.hlsl`, `shaders/sky_ambient.cs.hlsl`, `shaders/sky_parameters.cs.hlsl`, `shaders/sky_draw.ps.hlsl` (variants `sky_draw_<moon>_<float scene>_<HDR output>.ps.hlsl`), `shaders/atmosphere.hlsli`: Hillaire's atmosphere tables, the physical fog and sky (Epic Games' reference, MIT) |
+| `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
 | `water_caustics/` | `water_caustics.*`: the light a river's waves focus on its bed, drawn over the river's own draw. `caustics_map.*`: the tiling web, made at start-up. `shaders/caustics.ps.hlsl`: that draw |
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
@@ -2676,6 +2677,61 @@ further the shadow falls, as a real bulb's is.
   draws.
 
 Not handled yet: the same lights without specular, and the masked spots, which have their own shaders.
+
+## Ground relief
+
+Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. Off by
+default (`terrain_parallax`, **Depth** `terrain_parallax_depth`, default 1; a dev build's **View** shows Ground, Heights, Offset or
+Repeat). Up close the stones and cracks of the ground's materials stand out of it and hide what lies behind them as the eye moves.
+
+- **What is replaced.** The game's two terrain G-buffer pixel shaders, `NewTerrain_PackedMaterial_ps` and its `_Near_ps` (no world
+  texture), found by DXBC checksum when the game creates them (`pixelShaderCreated`) and redrawn in `draw` with ours: the same inputs,
+  the same G-buffer outputs, so with the relief faded out the result is the game's own. Ours are the game's disassembly rewritten in
+  HLSL (`terrain_material.hlsli`), each step in its order; only the march and the shadow are added. Slots the game's shaders leave free
+  carry ours: `t3` the heights, `b8` the constants; both are put back after the draw.
+- **Heights.** One R8_UNORM atlas a map (`PhantomFX/Terrain/<map>.dds`, Afghanistan and Africa), laid out as the game's packed
+  material atlas: 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter, every mip. 1 is the top of a
+  material's relief, 0 its bottom. A trailer after the mips (`PFXR`, 16 floats) gives each material's relief in metres, at most
+  12 cm, so the depths travel with the heights they were measured from; `layoutOf` rejects a file without it. A terrain draw's map
+  comes from its world scale and offset (`cPSObject` c10 and c11, `mapOf`); one without an atlas is drawn by the game and logged
+  once. The atlases are made offline by `tools/terrain_height` (see its README) from the game's own normal atlases, and a
+  dev build reloads them, and the shaders, as they are written.
+- **The march.** At each pixel the two heaviest materials' reliefs are weighted and the eye's ray is marched through them: up to 24
+  steps at a grazing view, a third of them looking straight down, then five halvings and a straight line between the last two
+  for the crossing, so a stone's edge is sharp. Every fetch of the material (albedo, normal, SRM) then reads at the point the ray
+  met. The ray's slope in the texture comes from the game's tangent frame (tangent along +u, bitangent along -v) and the repeat's
+  size over the terrain's size (`WorldMetres`), never from `ddx` and `ddy` of the repeat: the terrain's coordinates span the map, so
+  up close at 4K those are a float's last bits and the march scatters from pixel to pixel, which an upscaler then blurs. The
+  height is read `HeightBlur` (1.5) mips coarser than the colour for the same reason: a hit jumping between neighbouring texels
+  flickers with the upscaler's jitter.
+- **The fade.** Full up close, gone by material LOD 2.5 (about 6 texels a pixel, where centimetres no longer show), nothing at the
+  packed atlas's LODs, under the game's own fade to the world texture (`lodParam`), and on ground seen edge on (`facing` under 0.02).
+  The ray's slope is capped at about 2.7 times the depth (70 degrees from straight down): further, the texture smears.
+- **The shadow.** The sun's shadow is marched through the heights, not through the screen: the relief is not in the depth buffer,
+  so the contact shadows' trace cannot see it. From where the eye met the relief, `ReliefShadow` takes `ShadowSteps` (10) steps
+  along the sun's ray over the repeat, as far as the relief's own depth over how high the sun is above the ground, and blocks where
+  the ground ahead is less deep than the ray has risen. Stones cast as if `ShadowGain` (1.6) times as proud, because 12 cm of
+  gravel's real shadow is a faint smudge; the edge is a tenth of the relief wide. The result dims the colour to `ShadowFloor` (0.6)
+  at most, as the sky still lights the shadowed ground and black read as far too dark in game. It is in the albedo, so the game's
+  own lighting and shadows apply on top, and it is only where the relief is drawn.
+- **The sun.** The direction the sun pass (`sun_light_pass`) carries in its light constants, turned to the world by that pass's
+  view as the ray tracing's `noteSun` turns it (`sunDirectionWorld`), recorded before the pass's early returns so it is there with
+  no sun shadow effect on. The world, not view space: the main camera and the shadow cascades each draw the terrain with their own
+  view matrix, so the shader turns it with its own (`cPSScene` rows 8 to 10). It is read once a tenth of a second on a recording
+  thread and logged when it moves by over a degree (`Ground relief: the sun at ... in the world.`); with no sun pass yet, the
+  shader's `SunWorld` is zero and the ground has no relief shadow rather than a wrong one. The surface normal is turned to the
+  world's up in that view (not toward the eye: it would turn from pixel to pixel at a grazing view).
+- **The constants.** `b8` is an immutable buffer made whole (`makeParallax`) when the depth, the view or the sun changes
+  (`ensureParallax`): a buffer written while a command list is recorded carries whichever write came last when it is drawn, and
+  the sun's shadows came out in the wrong directions that way. `Parallax`'s layout is asserted against the shader's: a `float3`
+  may not straddle a register, so `Padding0` fills c4 and `SunWorld` is at offset 80, 96 bytes in all. fxc's reflection (`/Fc`)
+  confirms it.
+- **Checking it.** `tests/terrain_parallax_tests.cpp`: the atlas layout, its trailer, the maps. The rest is in the game: a dev
+  build's **View** (Heights, white the tops; Offset, red and green the direction the texture moved, full at a centimetre; Repeat,
+  the repeat's size) and `tools/terrain_height/contact_sheet.py`, which puts captures named `<map>-<view>-<setting>` side by side
+  (`views.json` lists the views). To check the shadow: the log's sun line against the clock, the stones' shadows against the
+  grass's (same side), and `ShadowSteps` 10 against 0 by saving the shader. A capture is best taken with the automation's `image
+  <name>` run line, which writes a DDS, not through the MCP's image: at 4K that crashed it.
 
 ## Global illumination
 
