@@ -7,6 +7,9 @@ set(PHANTOM_FX_DEV_SOURCES src/hot_shader.cpp src/dev/dev.cpp src/dev/devkit_lin
 # The clouds' shader is watched in this checkout and swapped in when saved.
 set_source_files_properties(src/features/clouds/clouds.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_CLOUDS_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/clouds/clouds.hlsl\";PHANTOM_FX_CLOUD_SHADOW_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/clouds/cloud_shadow.hlsl\"")
 
+# The ground relief's shaders likewise.
+set_source_files_properties(src/features/terrain_parallax/terrain_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_TERRAIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain.ps.hlsl\";PHANTOM_FX_TERRAIN_NEAR_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain_near.ps.hlsl\"")
+
 # The remastering tool saves into this checkout.
 set_source_files_properties(src/dev/remaster/tool.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MATERIALS_FILE=\"${CMAKE_SOURCE_DIR}/src/remaster/materials.json\"")
 

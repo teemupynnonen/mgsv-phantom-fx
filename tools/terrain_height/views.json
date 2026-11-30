@@ -1,0 +1,16 @@
+{
+    "about": "The ground relief's fixed views, for the automation's run and capture: free roam, noon, clear sky. Each camera line is x y z yaw pitch fov; capture each one as <map>-<view>-<view setting>.png with terrain_parallax_view set to it, then run contact_sheet.py.",
+    "views": {
+        "afgh": {
+            "down": "camera -383.53 327.8 325.68 0 -1.4 21",
+            "slant": "camera -383.53 327.5 325.68 0 -0.75 21",
+            "grazing": "camera -383.53 326.8 325.68 0 -0.25 21"
+        },
+        "mafr": {
+            "down": "camera -510.73 7.1 1183.02 0 -1.4 21",
+            "slant": "camera -510.73 6.8 1183.02 0 -0.75 21",
+            "grazing": "camera -510.73 6.1 1183.02 0 -0.25 21"
+        }
+    },
+    "settings": ["off", "ground", "heights", "offset", "repeat"]
+}

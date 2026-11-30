@@ -31,6 +31,7 @@
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
+#include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
@@ -108,6 +109,7 @@ void registerDrawOwners()
     drawIndexedOwners.add(40, "forward water pass", forward_water_pass::draw);
     drawIndexedOwners.add(50, "glass", glass::draw);
     drawIndexedOwners.add(55, "clouds", clouds::draw);
+    drawIndexedOwners.add(57, "terrain parallax", terrain_parallax::draw);
     drawIndexedOwners.add(60, "upscaler", upscaler::draw);
 }
 
@@ -255,6 +257,7 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             const auto [hdrOriginal, hdrSize] = hdr::originalOf(shader->code, shader->code_size);
             const auto [code, size] = game_dither::originalOf(hdrOriginal, hdrSize);
             game_shaders::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            terrain_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
             game_shaders::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
@@ -693,6 +696,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
 
     if constexpr (DevTools) dev::install(directory);
     upscaler::initialize(directory);
+    terrain_parallax::initialize(directory);
     core::initialize(directory, isSupportedGameBuild());
     // The game makes its swap chain and targets next, so the float scene and HDR are decided now.
     if (isSupportedGameBuild()) hdr::enable(core::currentSettings().hdr.on ? hdr::Mode::HdrOutput : hdr::Mode::FloatScene);

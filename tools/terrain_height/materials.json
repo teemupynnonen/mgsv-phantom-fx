@@ -1,0 +1,13 @@
+{
+    "repeat_metres": 4.0,
+    "default": {
+        "longest_repeats": 0.25,
+        "albedo": 0.0,
+        "gamma": 1.0,
+        "plateau": 0.0,
+        "deepest_metres": 0.12,
+        "invert": false
+    },
+    "afgh": {},
+    "mafr": {}
+}

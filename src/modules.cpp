@@ -20,6 +20,7 @@
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
+#include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/water_caustics/water_caustics.hpp"
 #include "passes/contact_shadow_trace.hpp"
 #include "passes/indirect_light_pass.hpp"
@@ -76,6 +77,7 @@ constexpr Module Modules[]{
     {.attach = withDevice<clouds::attach>, .configure = clouds::configure, .detach = clouds::detach},
     {.attach = sea::attach, .configure = sea::configure, .present = sea::present, .detach = sea::detach},
     {.attach = withDevice<water_caustics::attach>, .configure = water_caustics::configure, .present = water_caustics::present, .detach = water_caustics::detach},
+    {.attach = withDevice<terrain_parallax::attach>, .configure = terrain_parallax::configure, .present = terrain_parallax::present, .detach = terrain_parallax::detach},
 
     {.attach = withDevice<depth_of_field::attach>, .configure = depth_of_field::configure, .present = depth_of_field::present, .detach = depth_of_field::detach},
     {.configure = motion_blur::configure},
