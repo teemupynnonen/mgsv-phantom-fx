@@ -34,6 +34,8 @@
 
 ### Changed
 
+- **The game's fog now always covers the clouds.** The "Fog on clouds" toggle is gone: with it off, distant clouds kept
+  their own colour and showed a hard edge against the hazy hills, so the deck now always melts into the horizon.
 - **The shaded sides of clouds are brighter.** The parts of a cloud facing away from the sun were a dark grey; the sky's
   light on them is now more than twice as strong with the physical sky, so they read as soft grey and keep their shape.
 - **Clouds are shaded inside, not flat white.** Each billow shades the ones behind it from the sun, the thin folds
