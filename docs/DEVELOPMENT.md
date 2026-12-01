@@ -4147,7 +4147,8 @@ game's clouds untouched.
   every corner, stretched each feature along z, and a deck seen edge-on turned that into streaks running to
   the horizon. `tools/noise-preview` still calls `bake`, so it draws only the R fbm (cuts, a top-down map
   and a horizon view) and cannot show the G, B and A shape the clouds now take; the shape is judged in the
-  game.
+  game. Its defaults are value noise without the warp, not the game's R: run it with
+  `--generator gradient --warp 0.05 --median auto` for the field the game bakes.
 - **No repeat.** The cube repeats every unit, about 4.5 km of sky at the default Size, and over a 100 km deck
   the repeats lined the clouds up in rows. Each lookup reads the cube turned about the vertical and scaled
   (`Turned`): the group and the shape each sum two lookups whose lattices never meet again (the sum's spread
