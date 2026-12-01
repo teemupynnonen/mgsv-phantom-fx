@@ -97,6 +97,9 @@ struct LoadedTexture
     Microsoft::WRL::ComPtr<ID3D11Texture2D> texture;
 };
 std::vector<LoadedTexture> loadedTextures(const std::vector<std::uint64_t>& paths);
+// The path hashes of Direct3D textures as the game binds them, in their order; 0 for one the texture manager does not list. One
+// walk of the manager's records for them all, so batch them. On the render thread.
+std::vector<std::uint64_t> texturePaths(const std::vector<std::uintptr_t>& objects);
 
 // For the log.
 std::string status();
