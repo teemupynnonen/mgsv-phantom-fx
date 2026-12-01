@@ -4136,14 +4136,18 @@ game's clouds untouched.
   `cPSScene` `c20.xyz` the eye, `c23.z` the exposure and `c25` the fog's slice and colour scales. The
   add-on's pixel shader draws in its place with the game's vertex shader and render target, and puts every
   state it changes back.
-- **The noise.** A 64-cube (`R8_UNORM`, with its full mip chain) of gradient-noise fbm, periods 4, 8, 16 and
-  32, its lookup bent by a domain warp (a twentieth of the cube), turned into billows
-  (`0.75 n + 0.25 (1 - |2 n - 1|)`) and gained around its own median. It is made once at attach
+- **The noise.** A 64-cube (`R8G8B8A8_UNORM`, with its full mip chain, `cloud_noise::bakeShape`). R is
+  gradient-noise fbm, periods 4, 8, 16 and 32, its lookup bent by a domain warp (a twentieth of the cube),
+  turned into billows (`0.75 n + 0.25 (1 - |2 n - 1|)`) and gained around its own median; the group and
+  presence lookups read it. G, B and A give the cloud's shape, after kotivas/skygl: G the Perlin-Worley
+  (a softer fbm lifted by an inverted Worley cell), B and A inverted Worley at 8 and 16 cells, which the
+  density sums into the base's low erosion and, scaled up, its fine erosion. It is made once at attach
   (`cloud_noise.hpp`) and bound at `t14` with the add-on's own trilinear, wrapping sampler (`s12`) for the
   draw. The gradients are Perlin's twelve, to the middles of the cube's edges: an earlier set left z out of
   every corner, stretched each feature along z, and a deck seen edge-on turned that into streaks running to
-  the horizon. `tools/noise-preview` bakes the same cube off-game and draws cuts of it, a top-down map and a
-  horizon view, so a shape can be judged without a restart.
+  the horizon. `tools/noise-preview` still calls `bake`, so it draws only the R fbm (cuts, a top-down map
+  and a horizon view) and cannot show the G, B and A shape the clouds now take; the shape is judged in the
+  game.
 - **No repeat.** The cube repeats every unit, about 4.5 km of sky at the default Size, and over a 100 km deck
   the repeats lined the clouds up in rows. Each lookup reads the cube turned about the vertical and scaled
   (`Turned`): the group and the shape each sum two lookups whose lattices never meet again (the sum's spread
