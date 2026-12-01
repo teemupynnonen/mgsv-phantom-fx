@@ -154,9 +154,7 @@ Heights loadHeights(ID3D11Device* on, const std::filesystem::path& file)
 ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& settings, const std::array<float, 3>& sun)
 {
     Parallax values{.steps = Steps, .worldMetres = resources.map->worldScale[0], .sun = {sun[0], sun[1], sun[2]}};
-#if PHANTOM_FX_DEV_TOOLS
     values.view = static_cast<float>(settings.view);
-#endif
     for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
 
     D3D11_BUFFER_DESC desc{};
@@ -402,7 +400,9 @@ void attach(ID3D11Device* gameDevice) noexcept
 
 void configure(const Configuration& configuration) noexcept
 {
-    latch.set({configuration.settings.terrainParallax, configuration.effects.runs(Effect::TerrainParallax)});
+    auto parallax = configuration.settings.terrainParallax;
+    parallax.view = configuration.diagnostics.groundReliefView;
+    latch.set({parallax, configuration.effects.runs(Effect::TerrainParallax)});
     // The terrain draws' world scale and offset (cPSObject), to tell one map's terrain from another's.
     constant_capture::keepObjects(latch.latest().isRunning);
     if (!latch.latest().isRunning) return;

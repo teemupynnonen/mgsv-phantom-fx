@@ -2681,8 +2681,10 @@ Not handled yet: the same lights without specular, and the masked spots, which h
 ## Ground relief
 
 Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. Off by
-default (`terrain_parallax`, **Depth** `terrain_parallax_depth`, default 1; a dev build's **View** shows Ground, Heights, Offset or
-Repeat). Up close the stones and cracks of the ground's materials stand out of it and hide what lies behind them as the eye moves.
+default (`terrain_parallax`, no options in the menu; `terrain_parallax_depth` in PhantomFX.ini alone, default 0.7; the Diagnostics page's
+**Ground relief** view shows Ground, Heights, Offset or Repeat, not saved). Up close the stones and cracks of the ground's materials
+stand out of it and hide what lies behind them as the eye moves. The relief stands out of the mesh, the mesh its bottom: the march
+enters it a relief's depth back towards the eye.
 
 - **What is replaced.** The game's two terrain G-buffer pixel shaders, `NewTerrain_PackedMaterial_ps` and its `_Near_ps` (no world
   texture), found by DXBC checksum when the game creates them (`pixelShaderCreated`) and redrawn in `draw` with ours: the same inputs,

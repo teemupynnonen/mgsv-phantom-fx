@@ -775,6 +775,15 @@ void drawDiagnostics(const upscaler::Status& state)
             "what the game's shadow maps hold: an opaque surface casts only from its back as the light sees it, and meshes the game shows in the "
             "main view only cast nothing, so windows let light through as the game's do.");
     }
+    if (const fxui::Item item({.id = "groundReliefView", .name = "Ground relief", .keywords = "parallax terrain heights offset repeat"}); item)
+    {
+        using enum TerrainView;
+        constexpr Choice<TerrainView> views[]{{Ground, "Ground"}, {Heights, "Heights"}, {Offset, "Offset"}, {Repeat, "Repeat"}};
+        changed |= fxui::combo("View", options.groundReliefView, views,
+            "With ground relief on, what the ground shows: its colour; the heights where the eye meets them, white the tops; or how far "
+            "the relief moved the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, "
+            "blue more.");
+    }
     if (changed) core::applyDiagnostics(options);
 
     if (const fxui::Item item({.id = "upscalerState", .name = "Upscaler", .keywords = "frames render output jitter fallback LOD bias"}); item)

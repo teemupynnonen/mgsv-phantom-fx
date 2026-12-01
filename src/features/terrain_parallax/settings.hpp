@@ -15,8 +15,8 @@ enum class TerrainView : std::uint8_t { Ground, Heights, Offset, Repeat };
 struct TerrainParallax
 {
     bool on{false};
-    float depth{1.0f};
-    TerrainView view{TerrainView::Ground}; // A dev build's alone; a player's build draws the ground
+    float depth{0.7f};
+    TerrainView view{TerrainView::Ground}; // The Diagnostics page's (Diagnostics::groundReliefView), not saved
 
     bool operator==(const TerrainParallax&) const = default;
 };

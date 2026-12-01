@@ -213,16 +213,21 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
             // times the depth (70 degrees from straight down): further, the texture smears across the ground.
             const float2 slope = -float2(dot(gradientU, toEye), dot(gradientV, toEye)) / max(facing, 0.35f);
             const int steps = (int)lerp(Steps, Steps / 3.0f, facing);
+            // Where the ray enters the relief: the relief's depth back towards the eye, so the relief stands out of the mesh, the
+            // mesh its bottom.
+            // Sunk into the mesh instead, the mesh its top, the march started at the pixel itself:
+            // const float2 start = repeat;
+            const float2 start = repeat - slope * deepest;
 
             // How far below the top of the two materials' relief the ground lies at a point, in metres.
             const float2 relief = materialWeight * float2(depth0, depth1) * fade;
-            float2 previous = repeat;
+            float2 previous = start;
             float previousRay = 0.0f;
-            float previousGround = GroundDepth(repeat, tile0, tile1, relief, dx, dy, atlas.scale);
+            float previousGround = GroundDepth(start, tile0, tile1, relief, dx, dy, atlas.scale);
             [loop] for (int i = 1; i <= steps; ++i)
             {
                 const float ray = deepest * i / steps;
-                const float2 at = repeat + slope * ray;
+                const float2 at = start + slope * ray;
                 const float ground = GroundDepth(at, tile0, tile1, relief, dx, dy, atlas.scale);
                 if (ground <= ray)
                 {
@@ -232,7 +237,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                     [unroll] for (int j = 0; j < 5; ++j)
                     {
                         const float middleRay = 0.5f * (lowRay + highRay);
-                        const float middleGround = GroundDepth(repeat + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale);
+                        const float middleGround = GroundDepth(start + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale);
                         if (middleGround <= middleRay)
                         {
                             highRay = middleRay;
@@ -246,7 +251,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                     }
                     const float before = lowGround - lowRay, after = highGround - highRay;
                     reliefDepth = lerp(lowRay, highRay, before / max(before - after, 1e-6f));
-                    marched = repeat + slope * reliefDepth;
+                    marched = start + slope * reliefDepth;
                     break;
                 }
                 previous = at;
