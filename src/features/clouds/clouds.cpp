@@ -55,7 +55,7 @@ ComPtr<ID3D11DepthStencilState> noDepth;
 ComPtr<ID3D11RasterizerState> noCulling;
 // The slot the game binds the scene's depth at for its cloud draw, and the one the add-on's 3D noise takes.
 constexpr UINT SceneDepthSlot = 13, CloudNoiseSlot = 14;
-// A 64-cube of fbm (cloud_noise): the game's own cloud texture has eight slices.
+// A 64-cube of four noises (cloud_noise::bakeShape): the game's own cloud texture has eight slices.
 constexpr int NoiseSize = cloud_noise::Size;
 ComPtr<ID3D11Texture3D> noiseTexture;
 ComPtr<ID3D11ShaderResourceView> noiseView;
@@ -242,18 +242,19 @@ void ensurePipeline() noexcept
         check(device->CreateShaderResourceView(windState.Get(), nullptr, windView.GetAddressOf()), "The clouds' wind view");
 
         // The 3D volume, once: the shape the game's 2D atlas cannot give the clouds.
-        const auto levels = cloud_noise::mips(cloud_noise::bake(shippingRecipe()), NoiseSize);
+        constexpr int NoiseChannels = 4;
+        const auto levels = cloud_noise::mips(cloud_noise::bakeShape(shippingRecipe()), NoiseSize, NoiseChannels);
         D3D11_TEXTURE3D_DESC noise{};
         noise.Width = noise.Height = noise.Depth = NoiseSize;
         noise.MipLevels = static_cast<UINT>(levels.size());
-        noise.Format = DXGI_FORMAT_R8_UNORM;
+        noise.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
         noise.Usage = D3D11_USAGE_IMMUTABLE;
         noise.BindFlags = D3D11_BIND_SHADER_RESOURCE;
         std::vector<D3D11_SUBRESOURCE_DATA> data;
         for (std::size_t level = 0; level < levels.size(); ++level)
         {
             const UINT side = static_cast<UINT>(NoiseSize >> level);
-            data.push_back({levels[level].data(), side, side * side});
+            data.push_back({levels[level].data(), side * NoiseChannels, side * side * NoiseChannels});
         }
         check(device->CreateTexture3D(&noise, data.data(), noiseTexture.GetAddressOf()), "The clouds' 3D noise");
         check(device->CreateShaderResourceView(noiseTexture.Get(), nullptr, noiseView.GetAddressOf()), "The clouds' 3D noise view");

@@ -25,6 +25,10 @@
   recorder, keyboard-free automation of a game copy, and an MCP server; `--preset tools` builds it without Phantom FX's
   changes to the frame. It is built from source and is not in the download.
 
+- **Clouds shaped from Perlin-Worley and Worley noise.** The billows are soft and round, fading in over hundreds of
+  metres instead of ending in a hard shell, and far clouds melt into the sky with distance. The noise and the density
+  ramp are adapted from [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
+
 - **Clouds: a Full resolution switch.** Under Clouds, **Full resolution** draws them at the game's render size instead
   of half of it, with any Quality: sharper edges and finer billows, for about four times the clouds' cost. Off by
   default.
@@ -34,9 +38,6 @@
 
 ### Changed
 
-- **Clouds scatter light more evenly inside.** Light that bounces many times in a cloud no longer keeps the sun's
-  forward lobe, so the sides turned away from the sun read softer and less like a cut-out, while the silver lining
-  towards the sun stays.
 - **The game's fog now always covers the clouds.** The "Fog on clouds" toggle is gone: with it off, distant clouds kept
   their own colour and showed a hard edge against the hazy hills, so the deck now always melts into the horizon.
 - **The shaded sides of clouds are brighter.** The parts of a cloud facing away from the sun were a dark grey; the sky's
