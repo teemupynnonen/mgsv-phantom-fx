@@ -111,6 +111,32 @@ std::optional<Made> made;
 // sky's light too, and shadowed stones in the game's own shadows.
 DrawTarget shadowTarget;
 std::atomic<std::uint64_t> presents{}, shadowDrawnAt{~0ull};
+
+// ---- The relief as geometry (TerrainMethod::Tessellation, shaders/tessellate.*.hlsl) ----
+struct Tessellate
+{
+    float rect[4];        // xy the grid's corner of the virtual heightmap, zw its opposite corner
+    float worldScale[4];  // The terrain draw's c10: the heightmap's metres per unit, y the height's
+    float worldOffset[4]; // Its c11: the heightmap's corner in the world
+    float tess[4];        // x the tessellation factor of a patch, y the relief's fade at the grid's edge in metres, z the patches across
+    float padding[2][4];
+};
+static_assert(sizeof(Tessellate) == 6 * 16, "The patch's constants are six registers.");
+
+// A patch 1.6 m across of 48 cells is a cell of 3.3 cm; six of them each way cover 9.6 m, centred ahead of the eye so the third
+// person camera, a few metres behind the player, sees the player standing in its middle. About 166,000 triangles.
+constexpr float PatchMetres = 9.6f, PatchFadeMetres = 0.5f, PatchFactor = 48.0f, PatchAcross = 6.0f, PatchAhead = 3.8f;
+constexpr UINT PatchVertices = static_cast<UINT>(PatchAcross) * static_cast<UINT>(PatchAcross) * 4;
+
+ComPtr<ID3D11VertexShader> tessVertex; // The relief's own geometry, see ensurePipeline
+ComPtr<ID3D11HullShader> tessHull;
+ComPtr<ID3D11DomainShader> tessDomain;
+ComPtr<ID3D11PixelShader> tessPixel;
+ComPtr<ID3D11Buffer> tessConstants;
+ComPtr<ID3D11DepthStencilState> tessDepth;
+ComPtr<ID3D11RasterizerState> tessRaster;
+ComPtr<ID3D11BlendState> tessBlend;
+std::atomic<std::uint64_t> patchDrawnAt{~0ull};
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
@@ -246,9 +272,37 @@ void ensurePipeline()
         if (!hot[0]) hot[0] = std::make_unique<HotShader>(PHANTOM_FX_TERRAIN_HLSL, "ps_5_0");
         if (!hot[1]) hot[1] = std::make_unique<HotShader>(PHANTOM_FX_TERRAIN_NEAR_HLSL, "ps_5_0");
 #endif
+        // The relief as geometry, made beside the march's shaders.
+        tessVertex = vertexShader(device.Get(), shaders::TessellateVertex, "terrain-parallax-tessellate-vs");
+        {
+            const auto code = bytecodeOf(shaders::TessellateHull);
+            check(device->CreateHullShader(code.bytes, code.size, nullptr, tessHull.ReleaseAndGetAddressOf()),
+                "Creating the ground relief's hull shader");
+        }
+        {
+            const auto code = bytecodeOf(shaders::TessellateDomain);
+            check(device->CreateDomainShader(code.bytes, code.size, nullptr, tessDomain.ReleaseAndGetAddressOf()),
+                "Creating the ground relief's domain shader");
+        }
+        tessPixel = pixelShader(device.Get(), shaders::TessellatePixel, "terrain-parallax-tessellate-ps");
+        tessConstants = makeConstantBuffer(device.Get(), sizeof(Tessellate), "Creating the ground relief's patch constants");
+        // The patch writes depth wherever it rises, but never in front of what was drawn already.
+        D3D11_DEPTH_STENCIL_DESC patchDepth{};
+        patchDepth.DepthEnable = TRUE;
+        patchDepth.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        patchDepth.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
+        check(device->CreateDepthStencilState(&patchDepth, tessDepth.ReleaseAndGetAddressOf()), "Creating the ground relief's patch depth state");
+        D3D11_RASTERIZER_DESC patchRaster{};
+        patchRaster.FillMode = D3D11_FILL_SOLID;
+        patchRaster.CullMode = D3D11_CULL_NONE;
+        patchRaster.DepthClipEnable = TRUE;
+        check(device->CreateRasterizerState(&patchRaster, tessRaster.ReleaseAndGetAddressOf()), "Creating the ground relief's patch raster state");
+        D3D11_BLEND_DESC patchBlend{};
+        for (auto& target : patchBlend.RenderTarget) target.RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
+        check(device->CreateBlendState(&patchBlend, tessBlend.ReleaseAndGetAddressOf()), "Creating the ground relief's patch blend state");
+
         // Last, so they mark a complete pipeline.
-        replacements[1] = pixelShader(device.Get(), shaders::Near, "terrain-parallax-near");
-        replacements[0] = pixelShader(device.Get(), shaders::Terrain, "terrain-parallax");
+        replacements[1] = pixelShader(device.Get(), shaders::Near, "terrain-parallax-near");        replacements[0] = pixelShader(device.Get(), shaders::Terrain, "terrain-parallax");
     }
     catch (const std::exception& error)
     {
@@ -438,6 +492,14 @@ void detach() noexcept
     for (auto& shader : replacements) shader.Reset();
     maps.clear();
     shadowTarget = {};
+    tessVertex.Reset();
+    tessHull.Reset();
+    tessDomain.Reset();
+    tessPixel.Reset();
+    tessConstants.Reset();
+    tessDepth.Reset();
+    tessRaster.Reset();
+    tessBlend.Reset();
     device.Reset();
     made.reset();
     {
@@ -474,6 +536,175 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
     }
     catch (...)
     {
+    }
+}
+
+// The relief as geometry over the player (TerrainMethod::Tessellation): a grid of quad patches, tessellated to a cell of 3.3 cm
+// and lifted by the materials' heights. Drawn before the game's ground, at a nearer depth wherever it rises, so the game's own
+// pass finds those pixels taken. The G-buffer and the depth buffer are the game's, bound as the terrain draw has them.
+void drawPatch(ID3D11DeviceContext* context)
+{
+    const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
+    const auto object = constant_capture::pixelShaderReads<ObjectConstants>(context);
+    if (!scene || !object) return;
+
+    const float* scale = object->localParam[1];
+    const float* offset = object->localParam[2];
+    if (std::abs(scale[0]) < 1e-6f || std::abs(scale[2]) < 1e-6f) return;
+
+    ComPtr<ID3D11VertexShader> vertex;
+    ComPtr<ID3D11HullShader> hull;
+    ComPtr<ID3D11DomainShader> domain;
+    ComPtr<ID3D11PixelShader> pixel;
+    ComPtr<ID3D11Buffer> constants;
+    ComPtr<ID3D11DepthStencilState> depthState;
+    ComPtr<ID3D11RasterizerState> rasterState;
+    ComPtr<ID3D11BlendState> blendState;
+    {
+        std::lock_guard lock(resourceMutex);
+        if (!tessVertex || !tessHull || !tessDomain || !tessPixel || !tessConstants) return;
+        vertex = tessVertex;
+        hull = tessHull;
+        domain = tessDomain;
+        pixel = tessPixel;
+        constants = tessConstants;
+        depthState = tessDepth;
+        rasterState = tessRaster;
+        blendState = tessBlend;
+    }
+
+    // The grid's corner of the virtual heightmap, centred on the eye and clamped where the game clamps its own vertices.
+    const float halfU = 0.5f * PatchMetres / std::abs(scale[0]), halfV = 0.5f * PatchMetres / std::abs(scale[2]);
+    // The eye from the view matrix, which the ground's pass carries (its m_eyepos is not filled there): minus the rotation's
+    // transpose times the translation.
+    float eye[3]{};
+    for (int axis = 0; axis < 3; ++axis)
+        for (int row = 0; row < 3; ++row) eye[axis] -= scene->view[row][axis] * scene->view[row][3];
+    // Ahead of the eye along its view, level: the view matrix's third row is the eye's forward in the world.
+    const float forwardX = scene->view[2][0], forwardZ = scene->view[2][2];
+    const float forwardLength = std::sqrt(forwardX * forwardX + forwardZ * forwardZ);
+    const float ahead = forwardLength > 1e-3f ? PatchAhead / forwardLength : 0.0f;
+    const float centreX = eye[0] + forwardX * ahead, centreZ = eye[2] + forwardZ * ahead;
+    const float u = (centreX - offset[0]) / scale[0], v = (centreZ - offset[2]) / scale[2];
+    Tessellate values{};
+    values.rect[0] = std::clamp(u - halfU, 0.0f, 0.999756f);
+    values.rect[1] = std::clamp(v - halfV, 0.0f, 0.999756f);
+    values.rect[2] = std::clamp(u + halfU, 0.0f, 0.999756f);
+    values.rect[3] = std::clamp(v + halfV, 0.0f, 0.999756f);
+    std::copy(scale, scale + 4, values.worldScale);
+    std::copy(offset, offset + 4, values.worldOffset);
+    values.tess[0] = PatchFactor;
+    values.tess[1] = PatchFadeMetres;
+    values.tess[2] = PatchAcross;
+    check(write(context, constants.Get(), values), "Writing the ground relief's patch constants");
+
+    // The game's state, put back after: the patch draws with its own, and reads for its domain shader what the ground's pixel
+    // shader reads.
+    constexpr UINT Views = 16;
+    ComPtr<ID3D11VertexShader> gameVertex;
+    ComPtr<ID3D11HullShader> gameHull;
+    ComPtr<ID3D11DomainShader> gameDomain;
+    ComPtr<ID3D11PixelShader> gamePixel;
+    ComPtr<ID3D11InputLayout> gameLayout;
+    D3D11_PRIMITIVE_TOPOLOGY gameTopology{};
+    ComPtr<ID3D11DepthStencilState> gameDepthState;
+    UINT stencilReference{};
+    ComPtr<ID3D11BlendState> gameBlend;
+    float blendFactor[4]{};
+    UINT sampleMask{};
+    ComPtr<ID3D11RasterizerState> gameRaster;
+    ComPtr<ID3D11Buffer> gameVertexSlot9;
+    context->VSGetConstantBuffers(9, 1, gameVertexSlot9.GetAddressOf());
+    context->VSGetShader(gameVertex.GetAddressOf(), nullptr, nullptr);
+    context->HSGetShader(gameHull.GetAddressOf(), nullptr, nullptr);
+    context->DSGetShader(gameDomain.GetAddressOf(), nullptr, nullptr);
+    context->PSGetShader(gamePixel.GetAddressOf(), nullptr, nullptr);
+    context->IAGetInputLayout(gameLayout.GetAddressOf());
+    context->IAGetPrimitiveTopology(&gameTopology);
+    context->OMGetDepthStencilState(gameDepthState.GetAddressOf(), &stencilReference);
+    context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
+    context->RSGetState(gameRaster.GetAddressOf());
+
+    std::array<ID3D11ShaderResourceView*, Views> gameViews{};
+    context->PSGetShaderResources(0, Views, gameViews.data());
+    std::array<ComPtr<ID3D11ShaderResourceView>, Views> heldViews;
+    for (std::size_t i = 0; i < gameViews.size(); ++i) heldViews[i].Attach(gameViews[i]);
+    std::array<ID3D11SamplerState*, Views> gameSamplers{};
+    context->PSGetSamplers(0, Views, gameSamplers.data());
+    std::array<ComPtr<ID3D11SamplerState>, Views> heldSamplers;
+    for (std::size_t i = 0; i < gameSamplers.size(); ++i) heldSamplers[i].Attach(gameSamplers[i]);
+    ComPtr<ID3D11Buffer> gameScene, gameMaterials, gameParallaxBuffer;
+    context->PSGetConstantBuffers(2, 1, gameScene.GetAddressOf());
+    context->PSGetConstantBuffers(4, 1, gameMaterials.GetAddressOf());
+    context->PSGetConstantBuffers(8, 1, gameParallaxBuffer.GetAddressOf());
+    ComPtr<ID3D11ShaderResourceView> pageTable, heights;
+    ComPtr<ID3D11Buffer> heightMap;
+    context->VSGetShaderResources(0, 1, pageTable.GetAddressOf());
+    context->VSGetShaderResources(1, 1, heights.GetAddressOf());
+    context->VSGetConstantBuffers(4, 1, heightMap.GetAddressOf());
+
+    {
+        // The domain shader asks the same questions the pixel shader does: the same materials, the same heights, the same world.
+        std::array<ID3D11ShaderResourceView*, 14> views{};
+        std::copy_n(gameViews.begin(), views.size(), views.begin());
+        context->DSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+        context->DSSetShaderResources(14, 1, pageTable.GetAddressOf());
+        context->DSSetShaderResources(15, 1, heights.GetAddressOf());
+        context->DSSetSamplers(0, Views, gameSamplers.data());
+        context->DSSetConstantBuffers(2, 1, gameScene.GetAddressOf());
+        context->DSSetConstantBuffers(4, 1, gameMaterials.GetAddressOf());
+        context->DSSetConstantBuffers(8, 1, gameParallaxBuffer.GetAddressOf());
+        context->DSSetConstantBuffers(9, 1, constants.GetAddressOf());
+        // The vertex shader places the patches and the hull shader tessellates them from the same constants.
+        context->VSSetConstantBuffers(9, 1, constants.GetAddressOf());
+        context->HSSetConstantBuffers(9, 1, constants.GetAddressOf());
+        context->DSSetConstantBuffers(10, 1, heightMap.GetAddressOf());
+
+        context->IASetInputLayout(nullptr);
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_4_CONTROL_POINT_PATCHLIST);
+        context->VSSetShader(vertex.Get(), nullptr, 0);
+        context->HSSetShader(hull.Get(), nullptr, 0);
+        context->DSSetShader(domain.Get(), nullptr, 0);
+        context->PSSetShader(pixel.Get(), nullptr, 0);
+        context->RSSetState(rasterState.Get());
+        context->OMSetDepthStencilState(depthState.Get(), 0);
+        context->OMSetBlendState(blendState.Get(), nullptr, 0xffffffff);
+        context->Draw(PatchVertices, 0);
+    }
+
+    std::array<ID3D11ShaderResourceView*, Views> none{};
+    context->DSSetShaderResources(0, Views, none.data());
+    std::array<ID3D11SamplerState*, Views> noSamplers{};
+    context->DSSetSamplers(0, Views, noSamplers.data());
+    std::array<ID3D11Buffer*, Views> noBuffers{};
+    context->DSSetConstantBuffers(0, Views, noBuffers.data());
+    context->HSSetShader(nullptr, nullptr, 0);
+    context->DSSetShader(nullptr, nullptr, 0);
+
+    context->VSSetShader(gameVertex.Get(), nullptr, 0);
+    context->VSSetConstantBuffers(9, 1, gameVertexSlot9.GetAddressOf());
+    std::array<ID3D11Buffer*, 1> noHullBuffer{};
+    context->HSSetConstantBuffers(9, 1, noHullBuffer.data());
+    context->HSSetShader(gameHull.Get(), nullptr, 0);
+    context->DSSetShader(gameDomain.Get(), nullptr, 0);
+    context->PSSetShader(gamePixel.Get(), nullptr, 0);
+    context->IASetInputLayout(gameLayout.Get());
+    context->IASetPrimitiveTopology(gameTopology);
+    context->RSSetState(gameRaster.Get());
+    context->OMSetDepthStencilState(gameDepthState.Get(), stencilReference);
+    context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
+
+    // Said again whenever the eye jumps (a load, a travel), so where the patch lies can be checked against the player.
+    static std::atomic<float> saidX{1e30f}, saidZ{1e30f};
+    if (std::abs(eye[0] - saidX.load()) + std::abs(eye[2] - saidZ.load()) > 50.0f)
+    {
+        saidX = eye[0];
+        saidZ = eye[2];
+        const auto pages = textureDesc(pageTable.Get()), texels = textureDesc(heights.Get());
+        log(std::format("Ground relief: the relief drawn as geometry around the eye at {} {} {}, from {}x{} heights and a {}x{} page "
+            "table; uv {} {} to {} {}, scale {} {} {} offset {} {} {}.",
+            eye[0], eye[1], eye[2], texels.Width, texels.Height, pages.Width, pages.Height, values.rect[0], values.rect[1],
+            values.rect[2], values.rect[3], scale[0], scale[1], scale[2], offset[0], offset[1], offset[2]));
     }
 }
 
@@ -592,6 +823,23 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShader(ours.Get(), nullptr, 0);
         context->PSSetConstantBuffers(ParallaxSlot, 1, parallax.GetAddressOf());
         context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
+
+        // The relief as geometry, before the ground's own draw takes those pixels: drawn once a frame, at the first of its draws,
+        // once the relief's constants and heights are bound, which its domain and pixel shaders read as the ground's does.
+        if (shadow && settings.method == TerrainMethod::Tessellation
+            && patchDrawnAt.load(std::memory_order_relaxed) != presents.load(std::memory_order_relaxed))
+        {
+            try
+            {
+                drawPatch(context);
+                patchDrawnAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            }
+            catch (const std::exception& error)
+            {
+                logOnce(std::string("Ground relief: the relief as geometry is not drawn this frame: ") + error.what());
+            }
+        }
+
         if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
         else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
 

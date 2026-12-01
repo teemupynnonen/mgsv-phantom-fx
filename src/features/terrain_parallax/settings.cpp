@@ -5,6 +5,10 @@ namespace phantom_fx
 namespace
 {
 constexpr TerrainParallax Defaults{};
+constexpr SettingChoice Methods[]{
+    {static_cast<int>(TerrainMethod::Parallax), "Parallax", "parallax"},
+    {static_cast<int>(TerrainMethod::Tessellation), "Tessellation", "tessellation"},
+};
 constexpr SettingChoice Views[]{
     {static_cast<int>(TerrainView::Ground), "Ground", "ground"},
     {static_cast<int>(TerrainView::Heights), "Heights", "heights"},
@@ -46,6 +50,13 @@ void describe(TerrainParallax& parallax, SettingVisitor& visit)
             .tip = "What the ground shows: its colour; the heights where the eye meets them, white the tops; or how far the relief moved "
                    "the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, blue more. For "
                    "checking the heights in development.",
+            .visible = HasViews && parallax.on});
+    visit.choice(parallax.method,
+        {.iniKey = "terrain_parallax_method",
+            .label = "Method",
+            .choices = Methods,
+            .tip = "How the relief is drawn: marched into the ground's texture, or built as real geometry over the player. The geometry "
+                   "gives true outlines and depth; the march costs almost nothing and reaches further. For trying them in development.",
             .visible = HasViews && parallax.on});
 }
 }

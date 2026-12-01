@@ -5,6 +5,10 @@
 //
 // The game's atlas holds 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter; past
 // material LOD 5 it reads a mini-atlas in tile 15. The height atlas (terrain_parallax.hpp) has the same layout.
+#if !defined(TESSELLATED_PATCH)
+#define TESSELLATED_PATCH 0
+#endif
+
 cbuffer cPSScene : register(b2)
 {
     float4 m_sceneRows[21]; // c8-c10: world to view (game_constants.hpp SceneConstants)
@@ -129,6 +133,53 @@ float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2
     return saturate(1.0f - blocked / max(deepest * 0.1f, 0.004f));
 }
 
+// The two heaviest materials a point's ground is made of, as the game picks them and as the tessellated patch asks for them
+// before it moves a vertex: the tessellation displaces each vertex by this point's relief, and the pixel shader then shades it.
+struct Surface
+{
+    float2 materialIndex;    // The two materials, 0 to 255
+    float2 materialWeight;   // Their weights, summing to one
+    float topMaterialIndex;  // The heavier one's index, for the material's parameters
+};
+
+#if defined(TESSELLATION_DOMAIN)
+// A domain shader has no gradients to pick a mip from; these maps are read at their finest either way.
+#define SAMPLE_POINT(texture, uv) texture.SampleLevel(g_samplerPoint_Wrap, uv, 0.0f)
+#else
+#define SAMPLE_POINT(texture, uv) texture.Sample(g_samplerPoint_Wrap, uv)
+#endif
+
+Surface SurfaceAt(float4 virtualUv)
+{
+    const float2 tileMapUv = floor(virtualUv.zw * m_materials[3].xy) / m_materials[3].xy;
+    const float3 tile = floor(SAMPLE_POINT(inTileMapTexture, tileMapUv).xyz * 255.4f);
+    const float2 tileUv = virtualUv.xy * m_materials[0].xy * exp2(-tile.z);
+    const float2 pageUv = (frac(tileUv) + tile.xy) * m_materials[0].zw + m_materials[1].xy;
+
+    const float4 lists = floor(SAMPLE_POINT(inMaterialSelectMapTexture, virtualUv.xy) * 255.4f);
+#if defined(TESSELLATION_DOMAIN)
+    // A domain shader has no gradients to pick a mip from, and asks at its finest.
+    const float4 weights = inMaterialWeightMapTexture.SampleLevel(g_samplerLinear_Wrap, pageUv, 0.0f);
+#else
+    const float4 weights = inMaterialWeightMapTexture.Sample(g_samplerLinear_Wrap, pageUv);
+#endif
+    const float4 materialAndWeight = floor(weights * 256.0f) + lists / 256.0f;
+
+    const float2 first = materialAndWeight.y < materialAndWeight.x ? materialAndWeight.xy : materialAndWeight.yx;
+    const float2 second = materialAndWeight.w < materialAndWeight.z ? materialAndWeight.zw : materialAndWeight.wz;
+    const float2 top = second.x < first.x ? float2(first.x, second.x) : float2(second.x, first.x);
+    const float runnerUp = max(top.y, second.y < first.y ? first.y : second.y);
+    const float2 chosen = float2(top.x, runnerUp);
+
+    Surface surface;
+    surface.materialIndex = frac(chosen) * 256.0f;
+    surface.materialWeight = floor(chosen) / 256.0f;
+    surface.topMaterialIndex = SAMPLE_POINT(inMaterialIndicesTexture, float2(surface.materialIndex.x * 0.0625f + 0.03125f, 0.0f)).x;
+    surface.materialWeight.x += 0.001f;
+    surface.materialWeight /= surface.materialWeight.x + surface.materialWeight.y;
+    return surface;
+}
+
 struct Output
 {
     float4 color0 : SV_Target0;
@@ -139,31 +190,16 @@ struct Output
     float4 sunShadow : SV_Target3;
 };
 
+#if !defined(TESSELLATION_DOMAIN)
 // Every input in the game's vertex shader's order, so each lands in its register.
-Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 physicalUv : TEXCOORD2, float3 tangentToView0 : TEXCOORD5,
+Output TerrainMaterial(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 physicalUv : TEXCOORD2, float3 tangentToView0 : TEXCOORD5,
     float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7, float4 position : SV_Position)
 {
     // ---- selectMaterials: the two heaviest of the four materials listed here ----
-    const float2 tileMapUv = floor(virtualUv.zw * m_materials[3].xy) / m_materials[3].xy;
-    const float3 tile = floor(inTileMapTexture.Sample(g_samplerPoint_Wrap, tileMapUv).xyz * 255.4f);
-    const float2 tileUv = virtualUv.xy * m_materials[0].xy * exp2(-tile.z);
-    const float2 pageUv = (frac(tileUv) + tile.xy) * m_materials[0].zw + m_materials[1].xy;
-
-    const float4 lists = floor(inMaterialSelectMapTexture.Sample(g_samplerPoint_Wrap, virtualUv.xy) * 255.4f);
-    const float4 weights = inMaterialWeightMapTexture.Sample(g_samplerLinear_Wrap, pageUv);
-    const float4 materialAndWeight = floor(weights * 256.0f) + lists / 256.0f;
-
-    const float2 first = materialAndWeight.y < materialAndWeight.x ? materialAndWeight.xy : materialAndWeight.yx;
-    const float2 second = materialAndWeight.w < materialAndWeight.z ? materialAndWeight.zw : materialAndWeight.wz;
-    const float2 top = second.x < first.x ? float2(first.x, second.x) : float2(second.x, first.x);
-    const float runnerUp = max(top.y, second.y < first.y ? first.y : second.y);
-    const float2 chosen = float2(top.x, runnerUp);
-
-    const float2 materialIndex = frac(chosen) * 256.0f;
-    float2 materialWeight = floor(chosen) / 256.0f;
-    const float topMaterialIndex = inMaterialIndicesTexture.Sample(g_samplerPoint_Wrap, float2(materialIndex.x * 0.0625f + 0.03125f, 0.0f)).x;
-    materialWeight.x += 0.001f;
-    materialWeight /= materialWeight.x + materialWeight.y;
+    const Surface surface = SurfaceAt(virtualUv);
+    const float2 materialIndex = surface.materialIndex;
+    const float2 materialWeight = surface.materialWeight;
+    const float topMaterialIndex = surface.topMaterialIndex;
 
     // ---- fetchMaterialOnce's coordinates ----
     const float2 repeat = virtualUv.xy * m_materials[2].xy;
@@ -207,7 +243,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
         const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
-        if (deepest > 1e-5f)
+        // The tessellated patch (tessellate.ps.hlsl) is the relief itself, so it shades where it stands, unmarched; the ground
+        // around it, and where the patch dips under it, marches as ever.
+        if (deepest > 1e-5f && !TESSELLATED_PATCH)
         {
             // Along the surface per metre of depth, in repeats: the ray's slope, steep where it grazes. Held to about 2.7
             // times the depth (70 degrees from straight down): further, the texture smears across the ground.
@@ -329,3 +367,4 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.sunShadow = float4(1.0f - shadow, position.z, 0.0f, 0.0f);
     return output;
 }
+#endif
