@@ -1,43 +1,56 @@
-// The ground's detail patch: every patch tessellated by the same factor, in cells whole enough that the grid's cells line up
-// across the patches. Integer partitioning cuts each patch in equal cells, so with the grid snapped to a cell every vertex keeps its
-// point of the ground as the player moves (fractional odd would cut 48 into 49 uneven parts).
-cbuffer Tessellate : register(b9)
-{
-    float4 Rect;
-    float4 WorldScale;
-    float4 WorldOffset;
-    float4 Tess;
-    float4 UvConverter;
-    float4 UvTexel;
-};
+// The ground's triangles, each edge cut by how long it is on screen. An edge's factor comes from its two ends alone, the same
+// whichever triangle asks, so neighbours cut their shared edge alike and no crack opens between them.
+#define TESSELLATION_DOMAIN 1
+#include "terrain_material.hlsli"
+#include "tessellate.hlsli"
 
-struct ControlPoint
+float EdgeFactor(ControlPoint a, ControlPoint b)
 {
-    float4 virtualUv : TEXCOORD0;
-};
+    // Uncut where the geometry would carry no relief even at the nearer end.
+    if (Carried(CellMetres(min(a.position.w, b.position.w))) <= 0.0f) return 1.0f;
 
-struct PatchConstants
+    const float metres = length((a.virtualUv.xy - b.virtualUv.xy) * WorldMetres);
+    return clamp(metres / CellMetres(0.5f * (a.position.w + b.position.w)), 1.0f, MostFactor);
+}
+
+// Wholly off one side of the view, with a metre of clip space spare for the relief's lift.
+bool IsOutside(InputPatch<ControlPoint, 3> patch)
 {
-    float edges[4] : SV_TessFactor;
-    float inside[2] : SV_InsideTessFactor;
-};
+    bool4 outside = true;
+    bool behind = true;
+    [unroll] for (int i = 0; i < 3; ++i)
+    {
+        const float4 p = patch[i].position;
+        outside = outside && bool4(p.x > p.w + 1.0f, p.x < -p.w - 1.0f, p.y > p.w + 1.0f, p.y < -p.w - 1.0f);
+        behind = behind && p.w < -1.0f;
+    }
+    return any(outside) || behind;
+}
 
-PatchConstants PatchConstant(InputPatch<ControlPoint, 4> patch, uint id : SV_PrimitiveID)
+PatchConstants PatchConstant(InputPatch<ControlPoint, 3> patch)
 {
-    const float factor = max(Tess.x, 1.0f);
-
     PatchConstants constants;
-    constants.edges[0] = constants.edges[1] = constants.edges[2] = constants.edges[3] = factor;
-    constants.inside[0] = constants.inside[1] = factor;
+    if (IsOutside(patch))
+    {
+        constants.edges[0] = constants.edges[1] = constants.edges[2] = constants.inside = 0.0f;
+        return constants;
+    }
+
+    // Edge i lies across from control point i.
+    constants.edges[0] = EdgeFactor(patch[1], patch[2]);
+    constants.edges[1] = EdgeFactor(patch[2], patch[0]);
+    constants.edges[2] = EdgeFactor(patch[0], patch[1]);
+    constants.inside = max(constants.edges[0], max(constants.edges[1], constants.edges[2]));
     return constants;
 }
 
-[domain("quad")]
-[partitioning("integer")]
+[domain("tri")]
+[partitioning("fractional_odd")]
 [outputtopology("triangle_cw")]
-[outputcontrolpoints(4)]
+[outputcontrolpoints(3)]
 [patchconstantfunc("PatchConstant")]
-ControlPoint main(InputPatch<ControlPoint, 4> patch, uint id : SV_OutputControlPointID)
+[maxtessfactor(64.0)]
+ControlPoint main(InputPatch<ControlPoint, 3> patch, uint id : SV_OutputControlPointID)
 {
     return patch[id];
 }

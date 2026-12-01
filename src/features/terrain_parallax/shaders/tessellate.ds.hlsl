@@ -1,97 +1,54 @@
-// The ground's detail patch, placed and displaced: each tessellated vertex sits where the game's own terrain vertex shader
-// would put that point of the heightmap, lifted by the relief the ground's shader reads from the materials' heights. It is
-// drawn before the game's ground, at a depth nearer wherever it rises, so the ground's own pass finds its pixel taken.
+// A tessellated point of the ground: placed as the game's vertex shader placed the triangle's corners, then lifted up out of the
+// ground by the relief the ground's pixel shader reads from the materials' heights.
 #define TESSELLATION_DOMAIN 1
 #include "terrain_material.hlsli"
+#include "tessellate.hlsli"
 
-cbuffer Tessellate : register(b9)
+cbuffer cVSObject : register(b5) // The terrain vertex shader's b5
 {
-    float4 Rect;        // xy the grid's corner of the virtual heightmap, zw its opposite corner
-    float4 WorldScale;  // The terrain draw's c10: the heightmap's metres per unit, y the height's
-    float4 WorldOffset; // Its c11: the heightmap's corner in the world
-    float4 Tess;        // x the tessellation factor of a patch, y the relief's fade at the grid's edge in metres, z the patches across
-    float4 TessPadding0;
-    float4 TessPadding1;
+    float4 m_viewWorldRows[4];
 };
 
-cbuffer HeightMap : register(b10)
-{
-    float4 HeightConverter; // The heightmap's page converter
-    float4 HeightTexel;     // Its texel correction
-};
-
-Texture2D<float4> HeightPages : register(t14); // The heightmap's page table, the terrain vertex shader's t0
-Texture2D<float> HeightTexels : register(t15); // And its heights, its t1
-
-struct ControlPoint
-{
-    float4 virtualUv : TEXCOORD0;
-};
-
-struct PatchConstants
-{
-    float edges[4] : SV_TessFactor;
-    float inside[2] : SV_InsideTessFactor;
-};
-
-struct PixelInput
-{
-    float4 virtualUv : TEXCOORD0;
-    float lodParam : TEXCOORD1;
-    float3 physicalUv : TEXCOORD2;
-    float3 tangentToView0 : TEXCOORD5;
-    float3 tangentToView1 : TEXCOORD6;
-    float3 tangentToView2 : TEXCOORD7;
-    float reliefCarried : TEXCOORD8; // How much of the relief the geometry carries here, 0 at the grid's edge, 1 inside
-    float4 position : SV_Position;
-};
-
-// The game's height at virtual heightmap coordinates, before its scale: the resident tile's texel in the height atlas.
-float GroundHeight(float2 virtualUv)
-{
-    const float3 tile = floor(HeightPages.SampleLevel(g_samplerPoint_Wrap, virtualUv, 0.0f).xyz * 255.4f);
-    const float2 tileUv = frac(virtualUv * HeightConverter.xy * exp2(-tile.z)) + tile.xy;
-    const float2 physical = tileUv * HeightConverter.zw + HeightTexel.xy;
-    return HeightTexels.SampleLevel(g_samplerLinear_Wrap, physical, 0.0f);
-}
-
-// How far the relief stands out of the ground here, in metres: the same height the ground's own shader marches through.
-float ReliefHeight(float4 virtualUv)
+// How far the relief stands out of the ground here, in metres, read as smooth as a cell `cellMetres` wide can show.
+float ReliefHeight(float4 virtualUv, float cellMetres)
 {
     const Surface surface = SurfaceAt(virtualUv);
     const Atlas atlas = AtlasAt(0.0f);
     const float2 tile0 = TileOf(surface.materialIndex.x, atlas), tile1 = TileOf(surface.materialIndex.y, atlas);
     const float2 repeat = virtualUv.xy * m_materials[2].xy;
     const float2 heights = float2(MaterialDepth(surface.materialIndex.x), MaterialDepth(surface.materialIndex.y));
-    const float bottom = GroundDepth(repeat, tile0, tile1, surface.materialWeight * heights, 0.0f, 0.0f, atlas.scale);
+    // A cell across, in the atlas, less the blur GroundDepth adds for the march: finer heights than the cells would alias.
+    const float cell = cellMetres * max(m_materials[2].x, m_materials[2].y) / WorldMetres * atlas.scale / exp2(HeightBlur);
+    const float bottom = GroundDepth(repeat, tile0, tile1, surface.materialWeight * heights, float2(cell, 0.0f), float2(0.0f, cell),
+        atlas.scale);
 
     return dot(surface.materialWeight, heights) - bottom;
 }
 
-[domain("quad")]
-PixelInput main(OutputPatch<ControlPoint, 4> patch, const PatchConstants constants, float2 at : SV_DomainLocation)
+[domain("tri")]
+TessellatedPixel main(const OutputPatch<ControlPoint, 3> patch, const PatchConstants constants, float3 at : SV_DomainLocation)
 {
-    const float4 virtualUv = lerp(lerp(patch[0].virtualUv, patch[1].virtualUv, at.x), lerp(patch[2].virtualUv, patch[3].virtualUv, at.x), at.y);
-    float3 world = float3(virtualUv.x, GroundHeight(virtualUv.xy), virtualUv.y) * WorldScale.xyz + WorldOffset.xyz;
+#define AT(field) (patch[0].field * at.x + patch[1].field * at.y + patch[2].field * at.z)
+    TessellatedPixel output;
+    output.virtualUv = AT(virtualUv);
+    output.lodParam = AT(lodParam);
+    output.physicalUv = AT(physicalUv);
+    output.tangentToView0 = AT(tangentToView0);
+    output.tangentToView1 = AT(tangentToView1);
+    output.tangentToView2 = AT(tangentToView2);
+    const float4 position = AT(position);
+#undef AT
 
-    // The relief fades to nothing at the grid's edge, where it meets the ground the game draws.
-    const float2 edge = min(virtualUv.xy - Rect.xy, Rect.zw - virtualUv.xy) * abs(WorldScale.xz);
-    const float fade = saturate(min(edge.x, edge.y) / max(Tess.y, 1e-4f));
-    world.y += ReliefHeight(virtualUv) * fade;
+    const float cell = CellMetres(position.w);
+    output.reliefCarried = Carried(cell);
+    float lift = 0.0f;
+    [branch] if (output.reliefCarried > 0.0f) lift = output.reliefCarried * ReliefHeight(output.virtualUv, cell);
 
-    // The game's own projection times view, straight from its scene constants, so the patch lands where its ground does.
-    const float4x4 projectionView = float4x4(m_sceneRows[0], m_sceneRows[1], m_sceneRows[2], m_sceneRows[3]);
-    const float3x3 toView = float3x3(m_sceneRows[8].xyz, m_sceneRows[9].xyz, m_sceneRows[10].xyz);
-
-    PixelInput output;
-    output.virtualUv = virtualUv;
-    output.lodParam = 0.0f;
-    output.physicalUv = 0.0f;
-    output.reliefCarried = fade;
-    // The patch's own frame as the game's ground has it: its tangent along +u, its bitangent along -v, up out of the ground.
-    output.tangentToView0 = normalize(mul(toView, float3(1.0f, 0.0f, 0.0f)));
-    output.tangentToView1 = normalize(mul(toView, float3(0.0f, 0.0f, -1.0f)));
-    output.tangentToView2 = normalize(mul(toView, float3(0.0f, 1.0f, 0.0f)));
-    output.position = mul(projectionView, float4(world, 1.0f));
+    // A metre up in the terrain's own space, into clip space as its vertex shader turns a position: the view times its world, then
+    // the projection. Linear, so the lift adds to the corners' clip positions.
+    const float4x4 viewWorld = float4x4(m_viewWorldRows[0], m_viewWorldRows[1], m_viewWorldRows[2], m_viewWorldRows[3]);
+    const float4x4 projection = float4x4(m_sceneRows[4], m_sceneRows[5], m_sceneRows[6], m_sceneRows[7]);
+    const float4 up = mul(projection, mul(viewWorld, float4(0.0f, 1.0f, 0.0f, 0.0f)));
+    output.position = position + up * lift;
     return output;
 }
