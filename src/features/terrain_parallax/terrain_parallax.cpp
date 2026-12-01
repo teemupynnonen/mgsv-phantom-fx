@@ -125,6 +125,27 @@ struct TessStates
     ComPtr<ID3D11RasterizerState> gameRaster, raster;
 };
 TessStates tessStates;
+// The depth as it stood before the tessellated ground, the flat ground and the objects, for the decals the game lays on the ground
+// next (drawDecal): tested against the lifted ground, the stones bury them.
+// Read by the tessellated ground too (IsUnderObject), beside the flat ground's own depth.
+struct DepthCopy
+{
+    ComPtr<ID3D11Texture2D> texture;
+    ComPtr<ID3D11DepthStencilView> view;
+    ComPtr<ID3D11ShaderResourceView> read;
+};
+DepthCopy flatDepth;
+// The flat ground's depth alone, the depth prepass drawn again into it (drawGroundOnly), to tell where the game drew objects on
+// the ground before it.
+DepthCopy groundOnlyDepth;
+std::atomic<std::uint64_t> groundOnlyClearedAt{~0ull};
+// NewTerrain_Depth's pixel shader, the ground's depth prepass.
+constexpr std::string_view PrepassChecksum{"45bc53d23272dbfcd9108a611174c65a"};
+std::atomic<IUnknown*> prepassShader{};
+ComPtr<ID3D11BlendState> noColourBlend; // Writes no colour: the litter's depth alone (drawDecal)
+constexpr UINT SceneDepthSlot = 13; // And the flat ground's own depth at 14
+std::atomic<ID3D11DepthStencilView*> groundDepthView{}; // The G-buffer's depth view the ground draws into, compared by identity alone
+std::atomic<std::uint64_t> flatDepthCopiedAt{~0ull};
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
@@ -274,6 +295,8 @@ void ensurePipeline()
         }
         tessPixels[0] = pixelShader(device.Get(), shaders::TessellatePixel, "terrain-parallax-tessellate-ps");
         tessPixels[1] = pixelShader(device.Get(), shaders::TessellateNearPixel, "terrain-parallax-tessellate-near-ps");
+        D3D11_BLEND_DESC noColour{};
+        check(device->CreateBlendState(&noColour, noColourBlend.ReleaseAndGetAddressOf()), "Creating the ground relief's depth-only blend");
 
         // Last, so they mark a complete pipeline.
         replacements[1] = pixelShader(device.Get(), shaders::Near, "terrain-parallax-near");        replacements[0] = pixelShader(device.Get(), shaders::Terrain, "terrain-parallax");
@@ -470,6 +493,10 @@ void detach() noexcept
     tessDomain.Reset();
     for (auto& shader : tessPixels) shader.Reset();
     tessStates = {};
+    flatDepth = {};
+    groundOnlyDepth = {};
+    noColourBlend.Reset();
+    groundDepthView = nullptr;
     device.Reset();
     made.reset();
     {
@@ -503,6 +530,7 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
         const auto hex = toHex(*hash);
         for (std::size_t i = 0; i < gameShaders.size(); ++i)
             if (hex == Checksums[i]) gameShaders[i].store(shader, std::memory_order_relaxed);
+        if (hex == PrepassChecksum) prepassShader.store(shader, std::memory_order_relaxed);
     }
     catch (...)
     {
@@ -613,6 +641,16 @@ bool drawTessellated(ID3D11DeviceContext* context, const ui_redirect::DrawCall& 
     context->HSGetShader(gameHull.GetAddressOf(), nullptr, nullptr);
     context->DSGetShader(gameDomain.GetAddressOf(), nullptr, nullptr);
 
+    // The flat depths that tell where the game drew objects on the ground (IsUnderObject), when both are this frame's.
+    std::array<ID3D11ShaderResourceView*, 2> depths{};
+    if (presents.load(std::memory_order_relaxed) - groundOnlyClearedAt.load(std::memory_order_relaxed) <= 1)
+    {
+        std::lock_guard lock(resourceMutex);
+        depths = {flatDepth.read.Get(), groundOnlyDepth.read.Get()};
+    }
+    if (!depths[0] || !depths[1]) depths = {};
+    context->PSSetShaderResources(SceneDepthSlot, 2, depths.data());
+
     context->DSSetShaderResources(0, Views, views.data());
     context->DSSetSamplers(0, Views, samplers.data());
     context->DSSetConstantBuffers(0, Buffers, buffers.data());
@@ -634,6 +672,7 @@ bool drawTessellated(ID3D11DeviceContext* context, const ui_redirect::DrawCall& 
     const std::array<ID3D11Buffer*, Buffers> noBuffers{};
     context->DSSetConstantBuffers(0, Buffers, noBuffers.data());
     context->HSSetConstantBuffers(0, Buffers, noBuffers.data());
+    context->PSSetShaderResources(SceneDepthSlot, 2, views.data() + SceneDepthSlot);
     context->HSSetShader(gameHull.Get(), nullptr, 0);
     context->DSSetShader(gameDomain.Get(), nullptr, 0);
     context->IASetPrimitiveTopology(topology);
@@ -641,6 +680,196 @@ bool drawTessellated(ID3D11DeviceContext* context, const ui_redirect::DrawCall& 
     context->RSSetState(gameRaster.Get());
 
     logOnce("Ground relief: the ground drawn as tessellated geometry.");
+    return true;
+}
+
+// The format a depth texture is read in, by its typeless format; unknown when it cannot be read.
+DXGI_FORMAT readFormatOf(DXGI_FORMAT format) noexcept
+{
+    switch (format)
+    {
+    case DXGI_FORMAT_R32G8X24_TYPELESS: return DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+    case DXGI_FORMAT_R32_TYPELESS: return DXGI_FORMAT_R32_FLOAT;
+    case DXGI_FORMAT_R24G8_TYPELESS: return DXGI_FORMAT_R24_UNORM_X8_TYPELESS;
+    default: return DXGI_FORMAT_UNKNOWN;
+    }
+}
+
+// `kept`, made again when it is not a depth of `desc`'s size and format, written and read as the game's depth view `like` is.
+// Null when it cannot be (logged).
+ComPtr<ID3D11Texture2D> ensureDepthCopy(DepthCopy& kept, const D3D11_TEXTURE2D_DESC& desc, ID3D11DepthStencilView* like, const char* what)
+{
+    ComPtr<ID3D11Device> on;
+    {
+        std::lock_guard lock(resourceMutex);
+        on = device;
+        if (kept.texture)
+        {
+            D3D11_TEXTURE2D_DESC was{};
+            kept.texture->GetDesc(&was);
+            if (was.Width == desc.Width && was.Height == desc.Height && was.Format == desc.Format && was.MipLevels == desc.MipLevels
+                && was.ArraySize == desc.ArraySize && was.SampleDesc.Count == desc.SampleDesc.Count)
+                return kept.texture;
+        }
+    }
+
+    const auto readFormat = readFormatOf(desc.Format);
+    if (!on || readFormat == DXGI_FORMAT_UNKNOWN || desc.SampleDesc.Count != 1 || desc.ArraySize != 1)
+    {
+        logOnce(std::format("Ground relief: cannot keep {} (depth format {}); the stones may cover what lies on the ground.", what,
+            static_cast<int>(desc.Format)));
+        return {};
+    }
+    D3D11_TEXTURE2D_DESC copyDesc = desc;
+    copyDesc.Usage = D3D11_USAGE_DEFAULT;
+    copyDesc.BindFlags = D3D11_BIND_DEPTH_STENCIL | D3D11_BIND_SHADER_RESOURCE;
+    copyDesc.CPUAccessFlags = 0;
+    copyDesc.MiscFlags = 0;
+    D3D11_DEPTH_STENCIL_VIEW_DESC viewDesc{};
+    like->GetDesc(&viewDesc);
+    viewDesc.Flags = 0;
+    D3D11_SHADER_RESOURCE_VIEW_DESC readDesc{};
+    readDesc.Format = readFormat;
+    readDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    readDesc.Texture2D.MipLevels = 1;
+    readDesc.Texture2D.MostDetailedMip = viewDesc.Texture2D.MipSlice;
+
+    DepthCopy fresh{};
+    if (FAILED(on->CreateTexture2D(&copyDesc, nullptr, fresh.texture.GetAddressOf()))
+        || FAILED(on->CreateDepthStencilView(fresh.texture.Get(), &viewDesc, fresh.view.GetAddressOf()))
+        || FAILED(on->CreateShaderResourceView(fresh.texture.Get(), &readDesc, fresh.read.GetAddressOf())))
+    {
+        logOnce(std::string("Ground relief: could not make ") + what + "; the stones may cover what lies on the ground.");
+        return {};
+    }
+    std::lock_guard lock(resourceMutex);
+    kept = fresh;
+    return fresh.texture;
+}
+
+D3D11_TEXTURE2D_DESC depthTextureDesc(ID3D11DepthStencilView* view, ComPtr<ID3D11Texture2D>& texture)
+{
+    ComPtr<ID3D11Resource> resource;
+    view->GetResource(resource.GetAddressOf());
+    D3D11_TEXTURE2D_DESC desc{};
+    if (SUCCEEDED(resource.As(&texture))) texture->GetDesc(&desc);
+    return desc;
+}
+
+// The depth as it stands before the frame's first tessellated ground draw: the flat ground and the objects on it, for the decals
+// (drawDecal) and to tell the objects (IsUnderObject). False when it cannot be (logged).
+bool keepFlatDepth(ID3D11DeviceContext* context, ID3D11DepthStencilView* depthView)
+{
+    ComPtr<ID3D11Texture2D> depthTexture;
+    const auto desc = depthTextureDesc(depthView, depthTexture);
+    if (!depthTexture) return false;
+    const auto copy = ensureDepthCopy(flatDepth, desc, depthView, "the flat ground's depth");
+    if (!copy) return false;
+
+    context->CopyResource(copy.Get(), depthTexture.Get());
+    return true;
+}
+
+// The ground's depth prepass drawn again into a depth of its own, the flat ground's alone (IsUnderObject); the game's draw follows
+// as ever. Only into the G-buffer's depth, which the tessellated ground draws with.
+void drawGroundOnly(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
+{
+    auto* ground = groundDepthView.load(std::memory_order_relaxed);
+    if (!ground) return;
+
+    std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+    ID3D11DepthStencilView* depth{};
+    context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), &depth);
+    std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> heldTargets;
+    for (std::size_t i = 0; i < targets.size(); ++i) heldTargets[i].Attach(targets[i]);
+    ComPtr<ID3D11DepthStencilView> heldDepth;
+    heldDepth.Attach(depth);
+    if (depth != ground) return;
+
+    ComPtr<ID3D11Texture2D> depthTexture;
+    const auto desc = depthTextureDesc(depth, depthTexture);
+    if (!depthTexture || !ensureDepthCopy(groundOnlyDepth, desc, depth, "the flat ground's own depth")) return;
+    ComPtr<ID3D11DepthStencilView> ours;
+    {
+        std::lock_guard lock(resourceMutex);
+        ours = groundOnlyDepth.view;
+    }
+    if (!ours) return;
+
+    // Cleared at the frame's first: the prepass is one list of its own, recorded in the order it is drawn.
+    if (groundOnlyClearedAt.exchange(presents.load(std::memory_order_relaxed), std::memory_order_relaxed)
+        != presents.load(std::memory_order_relaxed))
+        context->ClearDepthStencilView(ours.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 0.0f, 0);
+
+    context->OMSetRenderTargets(0, nullptr, ours.Get());
+    if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
+    else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+    context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth);
+}
+
+// A decal or litter the game lays on the ground after it, drawn against the depth from before the ground was lifted, so it lies
+// where it always did, over the stones rather than buried under them: a blended draw testing depth, into the depth the ground was
+// drawn into. False for any other draw.
+bool drawDecal(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
+{
+    auto* ground = groundDepthView.load(std::memory_order_relaxed);
+    if (!ground || presents.load(std::memory_order_relaxed) - flatDepthCopiedAt.load(std::memory_order_relaxed) > 1) return false;
+
+    std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets{};
+    ID3D11DepthStencilView* depth{};
+    context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), &depth);
+    std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> heldTargets;
+    for (std::size_t i = 0; i < targets.size(); ++i) heldTargets[i].Attach(targets[i]);
+    ComPtr<ID3D11DepthStencilView> heldDepth;
+    heldDepth.Attach(depth);
+    if (depth != ground) return false;
+
+    ComPtr<ID3D11DepthStencilState> depthState;
+    UINT stencilReference{};
+    context->OMGetDepthStencilState(depthState.GetAddressOf(), &stencilReference);
+    if (!depthState) return false;
+    D3D11_DEPTH_STENCIL_DESC depthDesc{};
+    depthState->GetDesc(&depthDesc);
+    if (!depthDesc.DepthEnable) return false;
+
+    ComPtr<ID3D11BlendState> blend;
+    context->OMGetBlendState(blend.GetAddressOf(), nullptr, nullptr);
+    if (!blend) return false;
+    D3D11_BLEND_DESC blendDesc{};
+    blend->GetDesc(&blendDesc);
+    if (!blendDesc.RenderTarget[0].BlendEnable) return false;
+
+    ComPtr<ID3D11DepthStencilView> flat;
+    ComPtr<ID3D11BlendState> depthOnly;
+    {
+        std::lock_guard lock(resourceMutex);
+        flat = flatDepth.view;
+        depthOnly = noColourBlend;
+    }
+    const bool writesDepth = depthDesc.DepthWriteMask != D3D11_DEPTH_WRITE_MASK_ZERO;
+    if (!flat || (writesDepth && !depthOnly)) return false;
+
+    const auto drawIt = [&] {
+        if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
+        else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+    };
+    context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), flat.Get());
+    drawIt();
+    context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets.data(), depth);
+    // One that writes depth (the twigs and litter strewn on the ground) writes it into the real depth too, colourless, where it
+    // stands clear of the stones, so the passes after see it there.
+    if (writesDepth)
+    {
+        float blendFactor[4]{};
+        UINT sampleMask{};
+        ComPtr<ID3D11BlendState> gameBlend;
+        context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
+        context->OMSetBlendState(depthOnly.Get(), blendFactor, sampleMask);
+        drawIt();
+        context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
+    }
+
+    logOnce("Ground relief: the decals on the ground drawn against its flat depth.");
     return true;
 }
 
@@ -657,7 +886,16 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         std::size_t variant = gameShaders.size();
         for (std::size_t i = 0; i < gameShaders.size(); ++i)
             if (gameShaders[i].load(std::memory_order_relaxed) == bound) variant = i;
-        if (variant == gameShaders.size()) return false;
+        if (variant == gameShaders.size())
+        {
+            if (settings.method != TerrainMethod::Tessellation) return false;
+            if (bound == prepassShader.load(std::memory_order_relaxed))
+            {
+                drawGroundOnly(context, call);
+                return false; // The game draws its own
+            }
+            return drawDecal(context, call);
+        }
 
         const auto object = constant_capture::pixelShaderReads<ObjectConstants>(context);
         if (!object) return false;
@@ -762,6 +1000,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
         // The main view's ground as geometry, once the relief's constants and heights are bound, which its hull, domain and pixel
         // shaders read; any other view's, or when it cannot be, flat and marched.
+        if (shadow && settings.method == TerrainMethod::Tessellation
+            && flatDepthCopiedAt.load(std::memory_order_relaxed) != presents.load(std::memory_order_relaxed) && keepFlatDepth(context, depth))
+        {
+            flatDepthCopiedAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
+            groundDepthView.store(depth, std::memory_order_relaxed);
+        }
         const bool isTessellated = shadow && settings.method == TerrainMethod::Tessellation && drawTessellated(context, call, variant);
         if (!isTessellated)
         {

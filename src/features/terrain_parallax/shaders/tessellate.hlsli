@@ -48,6 +48,20 @@ float CellMetres(float viewDepth)
     return max(TargetPixels / pixelsPerMetre, FinestCellMetres);
 }
 
+// The depth before the ground's material pass (the flat ground and the objects the game drew on it), and the flat ground's alone,
+// as the depth prepass drew it. Unbound, both read 0 and nothing is over an object.
+Texture2D<float> SceneDepth : register(t13);
+Texture2D<float> GroundDepthOnly : register(t14);
+
+// Whether an object was drawn over the flat ground at this pixel before the ground's pass: a twig, a track or a stone the game
+// laid on it, which the lifted ground must not bury. Reversed-Z: nearer is greater.
+bool IsUnderObject(float2 pixel)
+{
+    const int3 at = int3(pixel, 0);
+    const float ground = GroundDepthOnly.Load(at);
+    return SceneDepth.Load(at) > ground + ground * 1e-6f;
+}
+
 // How much of the relief geometry of that cell carries, 0 to 1.
 float Carried(float cellMetres)
 {
