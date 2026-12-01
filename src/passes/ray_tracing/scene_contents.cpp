@@ -1188,6 +1188,8 @@ std::pair<std::string, std::uint64_t> SceneContents::describeRay(const std::arra
             text += std::format(" mesh {} {} (alpha {:#04x} shadow {:#04x}), {} {} triangles", part.mesh, isCutOut(part.role) ? "cut-out" : "opaque",
                 part.alphaBits, part.shadowBits, !part.baseTexture ? "no base texture" : isTextured ? "its texture copied" : "its texture not copied yet",
                 part.indices.size() / 3);
+            // Its textures by path hash, for the dev line save_texture.
+            text += std::format(" (textures: base {:x} normal {:x} srm {:x})", part.baseTexture, part.normalTexture, part.specularTexture);
         }
 
         for (const auto& mesh : record.geometry->dropped)
