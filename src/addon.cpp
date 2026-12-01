@@ -100,6 +100,8 @@ void registerDrawOwners()
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);
     drawOwners.add(80, "upscaler", upscaler::draw);
+    // Last: it draws the game's velocity itself, which the upscaler must have seen first.
+    drawOwners.add(90, "ground relief depth", terrain_parallax::liftDepth);
 
     // A point or spot light's draws have two; the ray-traced lights come first, so the local light
     // pass never draws a light the rays shadow.

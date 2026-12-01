@@ -107,10 +107,26 @@ struct Made
 };
 std::optional<Made> made;
 // The stones' shadow on the sun, drawn beside the G-buffer for the sun pass (sunShadow): x how much of the sun they take, y the
-// depth the terrain drew it at, so a pixel something else drew over later is left alone. Not in the albedo: there it took the
-// sky's light too, and shadowed stones in the game's own shadows.
+// depth the eye meets the relief at, z the mesh's, so a pixel something else drew over later is left alone. Not in the albedo:
+// there it took the sky's light too, and shadowed stones in the game's own shadows.
 DrawTarget shadowTarget;
 std::atomic<std::uint64_t> presents{}, shadowDrawnAt{~0ull};
+
+// ---- The relief's depth, written after the G-buffer (liftDepth, shaders/relief_depth.ps.hlsl) ----
+// The G-buffer's depth the terrain drew into, a copy the pass reads while it writes it, and a view that writes it: the game's own
+// at the velocity draw is read only.
+struct ReliefDepth
+{
+    ComPtr<ID3D11Resource> depth;
+    ComPtr<ID3D11Texture2D> copy;
+    ComPtr<ID3D11ShaderResourceView> copyView;
+    ComPtr<ID3D11DepthStencilView> writable;
+};
+ReliefDepth reliefDepth;
+ComPtr<ID3D11PixelShader> reliefDepthShader;
+ComPtr<ID3D11VertexShader> wholeTarget;
+ComPtr<ID3D11DepthStencilState> writeDepth;
+ComPtr<ID3D11RasterizerState> noCulling;
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
@@ -246,6 +262,20 @@ void ensurePipeline()
         if (!hot[0]) hot[0] = std::make_unique<HotShader>(PHANTOM_FX_TERRAIN_HLSL, "ps_5_0");
         if (!hot[1]) hot[1] = std::make_unique<HotShader>(PHANTOM_FX_TERRAIN_NEAR_HLSL, "ps_5_0");
 #endif
+        reliefDepthShader = pixelShader(device.Get(), shaders::ReliefDepth, "terrain-parallax-relief-depth");
+        wholeTarget = vertexShader(device.Get(), shaders::WholeTarget, "terrain-parallax-whole-target");
+        // The relief's depth goes in wherever the pass draws; the stencil is the game's and stays.
+        D3D11_DEPTH_STENCIL_DESC depthDesc{};
+        depthDesc.DepthEnable = TRUE;
+        depthDesc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+        depthDesc.DepthFunc = D3D11_COMPARISON_ALWAYS;
+        check(device->CreateDepthStencilState(&depthDesc, writeDepth.ReleaseAndGetAddressOf()), "Creating the ground relief's depth state");
+        D3D11_RASTERIZER_DESC rasterDesc{};
+        rasterDesc.FillMode = D3D11_FILL_SOLID;
+        rasterDesc.CullMode = D3D11_CULL_NONE;
+        rasterDesc.DepthClipEnable = TRUE;
+        check(device->CreateRasterizerState(&rasterDesc, noCulling.ReleaseAndGetAddressOf()), "Creating the ground relief's raster state");
+
         // Last, so they mark a complete pipeline.
         replacements[1] = pixelShader(device.Get(), shaders::Near, "terrain-parallax-near");
         replacements[0] = pixelShader(device.Get(), shaders::Terrain, "terrain-parallax");
@@ -438,6 +468,11 @@ void detach() noexcept
     for (auto& shader : replacements) shader.Reset();
     maps.clear();
     shadowTarget = {};
+    reliefDepth = {};
+    reliefDepthShader.Reset();
+    wholeTarget.Reset();
+    writeDepth.Reset();
+    noCulling.Reset();
     device.Reset();
     made.reset();
     {
@@ -567,8 +602,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
                 std::lock_guard lock(resourceMutex);
                 if (device)
                 {
-                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32_FLOAT, "Creating the terrain's sun shadow");
+                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT, "Creating the terrain's sun shadow");
                     shadow = shadowTarget.target;
+                    // The depth the relief's goes into after the G-buffer.
+                    ComPtr<ID3D11Resource> depthResource;
+                    depth->GetResource(depthResource.GetAddressOf());
+                    if (reliefDepth.depth != depthResource) reliefDepth = {.depth = std::move(depthResource)};
                 }
                 logOnce(std::format("Ground relief: its stones' shadow on the sun drawn at {}x{}.", width, height));
             }
@@ -609,6 +648,150 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     catch (const std::exception& error)
     {
         logOnce(std::string("Ground relief: the game draws the ground this frame: ") + error.what());
+        return false;
+    }
+}
+
+bool liftDepth(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
+{
+    try
+    {
+        if (call.indexed || !latch.frame().isRunning) return false;
+        const auto* row = shader.row();
+        if (!row || row->pass != game_shaders::GamePass::CameraVelocity || !viewportFillsTarget(context)) return false;
+        // Only after this frame's ground: the fourth target holds what the terrain drew since the last present.
+        if (shadowDrawnAt.load(std::memory_order_relaxed) != presents.load(std::memory_order_relaxed)) return false;
+
+        ComPtr<ID3D11Resource> depthResource;
+        ComPtr<ID3D11Texture2D> copy;
+        ComPtr<ID3D11ShaderResourceView> copyView, relief;
+        ComPtr<ID3D11DepthStencilView> writable;
+        ComPtr<ID3D11PixelShader> pixel;
+        ComPtr<ID3D11VertexShader> vertex;
+        ComPtr<ID3D11DepthStencilState> depthState;
+        ComPtr<ID3D11RasterizerState> rasterState;
+        UINT width{}, height{};
+        {
+            std::lock_guard lock(resourceMutex);
+            if (!device || !reliefDepth.depth || !reliefDepthShader || !shadowTarget.view) return false;
+
+            const auto desc = textureDesc(reliefDepth.depth.Get());
+            if (desc.Format != DXGI_FORMAT_R32G8X24_TYPELESS || desc.SampleDesc.Count != 1 || desc.Width != shadowTarget.width
+                || desc.Height != shadowTarget.height)
+            {
+                logOnce("Ground relief: the G-buffer's depth is not the game's; the relief's depth is not written.");
+                return false;
+            }
+            if (!reliefDepth.copy)
+            {
+                auto copyDesc = desc;
+                copyDesc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                copyDesc.Usage = D3D11_USAGE_DEFAULT;
+                copyDesc.CPUAccessFlags = 0;
+                copyDesc.MiscFlags = 0;
+                check(device->CreateTexture2D(&copyDesc, nullptr, reliefDepth.copy.ReleaseAndGetAddressOf()), "Creating the ground relief's depth copy");
+                D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+                viewDesc.Format = DXGI_FORMAT_R32_FLOAT_X8X24_TYPELESS;
+                viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                viewDesc.Texture2D.MipLevels = 1;
+                check(device->CreateShaderResourceView(reliefDepth.copy.Get(), &viewDesc, reliefDepth.copyView.ReleaseAndGetAddressOf()),
+                    "Creating the ground relief's depth copy");
+                D3D11_DEPTH_STENCIL_VIEW_DESC targetDesc{};
+                targetDesc.Format = DXGI_FORMAT_D32_FLOAT_S8X24_UINT;
+                targetDesc.ViewDimension = D3D11_DSV_DIMENSION_TEXTURE2D;
+                check(device->CreateDepthStencilView(reliefDepth.depth.Get(), &targetDesc, reliefDepth.writable.ReleaseAndGetAddressOf()),
+                    "Creating the ground relief's depth view");
+                log(std::format("Ground relief: its depth written into the G-buffer's at {}x{}.", desc.Width, desc.Height));
+            }
+
+            depthResource = reliefDepth.depth;
+            copy = reliefDepth.copy;
+            copyView = reliefDepth.copyView;
+            writable = reliefDepth.writable;
+            relief = shadowTarget.view;
+            pixel = reliefDepthShader;
+            vertex = wholeTarget;
+            depthState = writeDepth;
+            rasterState = noCulling;
+            width = desc.Width;
+            height = desc.Height;
+        }
+
+        const performance::Timed timed(context, performance::Pass::TerrainParallax);
+        context->CopyResource(copy.Get(), depthResource.Get());
+
+        // The game's state for its velocity draw, put back after. Its depth is bound both read only and as a view its shader
+        // reads, which binding it for writing unbinds, so the views go back after the targets.
+        constexpr UINT Views = D3D11_COMMONSHADER_INPUT_RESOURCE_SLOT_COUNT;
+        ComPtr<ID3D11VertexShader> gameVertex;
+        ComPtr<ID3D11PixelShader> gamePixel;
+        ComPtr<ID3D11InputLayout> gameLayout;
+        D3D11_PRIMITIVE_TOPOLOGY gameTopology{};
+        std::array<ID3D11RenderTargetView*, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> gameTargets{};
+        ID3D11DepthStencilView* gameDepth{};
+        ComPtr<ID3D11DepthStencilState> gameDepthState;
+        UINT stencilReference{};
+        ComPtr<ID3D11RasterizerState> gameRaster;
+        std::array<ID3D11ShaderResourceView*, Views> gameViews{};
+        context->VSGetShader(gameVertex.GetAddressOf(), nullptr, nullptr);
+        context->PSGetShader(gamePixel.GetAddressOf(), nullptr, nullptr);
+        context->IAGetInputLayout(gameLayout.GetAddressOf());
+        context->IAGetPrimitiveTopology(&gameTopology);
+        context->OMGetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets.data(), &gameDepth);
+        context->OMGetDepthStencilState(gameDepthState.GetAddressOf(), &stencilReference);
+        context->RSGetState(gameRaster.GetAddressOf());
+        context->PSGetShaderResources(0, Views, gameViews.data());
+        std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> heldTargets;
+        for (std::size_t i = 0; i < gameTargets.size(); ++i) heldTargets[i].Attach(gameTargets[i]);
+        ComPtr<ID3D11DepthStencilView> heldDepth;
+        heldDepth.Attach(gameDepth);
+        std::array<ComPtr<ID3D11ShaderResourceView>, Views> heldViews;
+        for (std::size_t i = 0; i < gameViews.size(); ++i) heldViews[i].Attach(gameViews[i]);
+
+        {
+            const WholeTargetViewport viewport(context, width, height);
+            std::array<ID3D11ShaderResourceView*, 2> none{};
+            context->PSSetShaderResources(0, static_cast<UINT>(none.size()), none.data());
+            context->OMSetRenderTargets(0, nullptr, writable.Get());
+            context->OMSetDepthStencilState(depthState.Get(), 0);
+            context->RSSetState(rasterState.Get());
+            context->IASetInputLayout(nullptr);
+            context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+            context->VSSetShader(vertex.Get(), nullptr, 0);
+            context->PSSetShader(pixel.Get(), nullptr, 0);
+            std::array<ID3D11ShaderResourceView*, 2> views{copyView.Get(), relief.Get()};
+            context->PSSetShaderResources(0, static_cast<UINT>(views.size()), views.data());
+            context->Draw(3, 0);
+            context->PSSetShaderResources(0, static_cast<UINT>(none.size()), none.data());
+        }
+
+        context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets.data(), gameDepth);
+        context->OMSetDepthStencilState(gameDepthState.Get(), stencilReference);
+        context->RSSetState(gameRaster.Get());
+        context->IASetInputLayout(gameLayout.Get());
+        context->IASetPrimitiveTopology(gameTopology);
+        context->VSSetShader(gameVertex.Get(), nullptr, 0);
+        context->PSSetShader(gamePixel.Get(), nullptr, 0);
+        context->PSSetShaderResources(0, Views, gameViews.data());
+
+        // The game's velocity, from the relief's depth, so the upscaler moves the stones with the ground.
+        context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+
+        // Then the mesh's depth back. The light passes rebuild each pixel's point from the depth and test it against the sun's
+        // shadow map and the rays' scene, which hold the mesh: a point under it shadows itself, differently each jittered frame.
+        // The stones' own shadow on the sun comes from the relief already (the fourth target).
+        std::array<ID3D11ShaderResourceView*, Views> none{};
+        context->PSSetShaderResources(0, Views, none.data());
+        context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets.data(), nullptr);
+        context->CopyResource(depthResource.Get(), copy.Get());
+        context->OMSetRenderTargets(D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT, gameTargets.data(), gameDepth);
+        context->PSSetShaderResources(0, Views, gameViews.data());
+
+        return true; // The velocity is drawn
+    }
+    catch (const std::exception& error)
+    {
+        logOnce(std::string("Ground relief: its depth is not written this frame: ") + error.what());
         return false;
     }
 }

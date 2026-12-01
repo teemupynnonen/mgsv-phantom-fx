@@ -15,6 +15,9 @@
   the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and
   the ground reads as shape rather than as a picture. The shadows take only the sun's light, so they stay lit by the sky and
   vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat.
+  The relief's depth reaches the game's depth buffer too, for the frame's velocity alone: the upscaler reads where motion
+  vectors come from, so the stones and the cracks between them stop smearing as the camera moves, then the ground's flat
+  depth goes back for the light and shadow passes.
 - **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
   MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
   over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the

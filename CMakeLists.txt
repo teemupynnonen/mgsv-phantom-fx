@@ -367,6 +367,7 @@ set(PHANTOM_FX_SHADERS
     water_caustics|src/features/water_caustics/shaders/caustics.ps.hlsl|ps_5_0
     terrain_parallax|src/features/terrain_parallax/shaders/terrain.ps.hlsl|ps_5_0
     terrain_parallax_near|src/features/terrain_parallax/shaders/terrain_near.ps.hlsl|ps_5_0
+    terrain_parallax_relief_depth|src/features/terrain_parallax/shaders/relief_depth.ps.hlsl|ps_5_0
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0

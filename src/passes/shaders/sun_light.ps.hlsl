@@ -61,7 +61,7 @@ Texture2D<float> g_ShadowTexture : register(t3);
 Texture2D<float4> g_CloudTexture : register(t4);
 Texture2D<float> g_RayTracedShadow : register(t6);
 Texture2D<float> g_ScreenSpaceShadow : register(t7);
-Texture2D<float2> g_ReliefShadow : register(t13); // features/terrain_parallax: x how much of the sun its stones take, y the depth drawn at
+Texture2D<float4> g_ReliefShadow : register(t13); // features/terrain_parallax: x how much of the sun its stones take, y the relief's depth, z the mesh's
 Texture3D<float4> g_lut2 : register(t8);
 Texture2D<float4> g_lut1 : register(t9);
 Texture2D<float4> g_MaterialTexture : register(t10);
@@ -367,8 +367,10 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     {
         // The ground relief's stones take the sun alone, so the sky still lights their shadows and the game's own shadow is not
         // shadowed again. Only where the terrain is what the G-buffer holds: the depth it drew its shadow at is this pixel's.
-        const float2 relief = g_ReliefShadow.Load(int3(position.xy, 0));
-        if (abs(relief.y - depth) <= max(depth * 1e-4, 2e-7))
+        // y the relief's depth, which the buffer holds once the ground relief has written it; z the mesh's, which it holds otherwise.
+        const float3 relief = g_ReliefShadow.Load(int3(position.xy, 0)).xyz;
+        const float tolerance = max(depth * 1e-4, 2e-7);
+        if (abs(relief.y - depth) <= tolerance || abs(relief.z - depth) <= tolerance)
         {
             shadow *= 1 - relief.x;
             specularShadow *= 1 - relief.x;

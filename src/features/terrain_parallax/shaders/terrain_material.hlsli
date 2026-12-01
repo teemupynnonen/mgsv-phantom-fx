@@ -136,6 +136,7 @@ struct Output
     float4 color2 : SV_Target2;
     // The stones' shadow, for the sun pass alone (terrain_parallax::sunShadow): x how much of the sun they take, y this depth.
     // Only the main view binds it; elsewhere it goes nowhere.
+    // z the depth the mesh was drawn at, for the pass that writes y into the depth buffer after the G-buffer (relief_depth.ps.hlsl).
     float4 sunShadow : SV_Target3;
 };
 
@@ -179,6 +180,8 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     float2 marched = repeat;
     float repeatMetres = 0.0f, reliefDepth = 0.0f; // For the views
     float shadow = 1.0f; // What the sun's light reaches of the relief here
+    // Where the eye meets the relief, in the game's reversed depth: the mesh's until the march finds it, never in front of it.
+    float marchedDepth = position.z;
     {
         // The surface in view space (metres), from this pixel, and the repeat's gradients along it, in repeats a metre. The
         // gradients come from the game's tangent frame (its tangent along +u, its bitangent along -v, measured in free roam)
@@ -256,6 +259,10 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 reliefDepth = ray;
             }
             reliefDepth /= deepest;
+            // Out along the eye's ray from the surface by the height it fell: the same ray the march walked, whose slope is
+            // held to about 70 degrees from straight down.
+            const float marchedZ = surface.z - toEye.z * (reliefDepth * deepest / max(facing, 0.35f));
+            marchedDepth = min(m_projectionParam.z / marchedZ + m_projectionParam.w, position.z);
         }
 
         // ---- The sun: how far ahead of the point the relief rises into its way ----
@@ -326,6 +333,8 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.color0 = float4(albedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), 0.0f);
     output.color2 = float4(srm, topMaterialIndex, 0.0f);
-    output.sunShadow = float4(1.0f - shadow, position.z, 0.0f, 0.0f);
+    // The game draws this pass testing equal against its depth prepass, so it cannot write the relief's depth itself; the pass
+    // after the G-buffer does, where the mesh's depth is still what the buffer holds.
+    output.sunShadow = float4(1.0f - shadow, marchedDepth, position.z, 0.0f);
     return output;
 }
