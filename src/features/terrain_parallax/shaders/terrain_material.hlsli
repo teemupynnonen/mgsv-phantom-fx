@@ -169,7 +169,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     const float2 repeat = virtualUv.xy * m_materials[2].xy;
     const float2 repeatDx = ddx_coarse(repeat), repeatDy = ddy_coarse(repeat);
     const float maxDifferential = max(dot(repeatDx, repeatDx), dot(repeatDy, repeatDy));
-    const Atlas atlas = AtlasAt(max(0.5f * log2(maxDifferential * 960.0f * 960.0f), 0.0f));
+    // The material LOD: the fades go by it, not by atlas.lod, which past LOD 5 restarts from 0 in the packed mini-atlas.
+    const float materialLod = max(0.5f * log2(maxDifferential * 960.0f * 960.0f), 0.0f);
+    const Atlas atlas = AtlasAt(materialLod);
     const float2 tile0 = TileOf(materialIndex.x, atlas), tile1 = TileOf(materialIndex.y, atlas);
     const float2 dx = repeatDx * atlas.scale, dy = repeatDy * atlas.scale;
 
@@ -201,7 +203,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         repeatMetres = 1.0f / max(repeatsPerMetre.x, 1e-6f);
         // Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), under the game's own fade to the world
         // texture, and on ground seen edge on.
-        const float fade = saturate((4.0f - atlas.lod) / 1.5f) * (atlas.lod < 5.0f ? 1.0f : 0.0f) * (1.0f - saturate(lodParam))
+        const float fade = saturate((4.0f - materialLod) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
         const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
@@ -259,7 +261,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         // ---- The sun: how far ahead of the point the relief rises into its way ----
         // Further than the relief itself: past a few metres the eye no longer sees the texture move, but a dune's ripples still
         // cast shadows the length of a ripple. Gone by material LOD 4.5, about 22 texels a pixel.
-        const float shadowFade = saturate((4.5f - atlas.lod) / 1.5f) * (atlas.lod < 5.0f ? 1.0f : 0.0f) * (1.0f - saturate(lodParam))
+        const float shadowFade = saturate((4.5f - materialLod) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float shadowDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * shadowFade * ShadowGain;
         // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.

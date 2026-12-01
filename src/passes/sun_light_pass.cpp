@@ -344,6 +344,10 @@ void detach() noexcept
 
     device.Reset();
     pipelineFailed = false;
+
+    // A new device's sun passes carry their own; until one has run, the ground relief casts nothing rather than an old sun's.
+    std::lock_guard sunLock(sunDirectionMutex);
+    lastSunDirection.reset();
 }
 
 void configure(const Configuration& configuration) noexcept
@@ -389,22 +393,29 @@ Health rayTracedShadowHealth()
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
-    if (!active.load(std::memory_order_relaxed) || call.indexed || call.instances != 1 || call.count != 3) return false;
+    if (call.indexed || call.instances != 1 || call.count != 3) return false;
+    const bool isActive = active.load(std::memory_order_relaxed);
+    const bool wantsSun = latch.latest().reliefShadows;
+    if (!isActive && !wantsSun) return false;
 
     try
     {
         const auto* sun = shader.row();
         if (!sun || (sun->pass != GamePass::Sun && sun->pass != GamePass::SkySpecular)) return false;
 
+        // The sun in the world, turned as ray_tracing::noteSun turns it, for the ground relief's shadows: even when the
+        // replacement shaders are off (their pipeline failed), so the game's own sun draw still carries it.
+        if (sun->pass == GamePass::Sun && wantsSun)
+        {
+            const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
+            const auto light = constant_capture::pixelShaderReads<game_constants::SunLightConstants>(context);
+            if (scene && light) recordSunDirection(game_constants::toWorld(*scene, light->direction, 0));
+        }
+        if (!isActive) return false;
+
         const auto composition = latch.frame();
         // Indoors, the sky's specular alone: path tracing's reflections take its place.
         if (sun->pass == GamePass::SkySpecular) return isPathTraced(context);
-
-        // The sun in the world, turned as ray_tracing::noteSun turns it, for the ground relief's shadows; before any effect's
-        // early return.
-        const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
-        const auto light = constant_capture::pixelShaderReads<game_constants::SunLightConstants>(context);
-        if (scene && light) recordSunDirection(game_constants::toWorld(*scene, light->direction, 0));
 
         return drawSun(context, call, *sun, shader.object(), composition);
     }

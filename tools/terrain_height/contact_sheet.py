@@ -1,7 +1,7 @@
 """Puts the ground relief's captures of views.json side by side: a row a view, a column a setting, each the middle of the frame
 where the ground is, so a change to the heights or the shader is judged on the same views every time.
 
-    uv run --with pillow python contact_sheet.py <captures folder> <sheet.jpg> [--maps afgh mafr]
+    uv run --with numpy --with pillow python tools/terrain_height/contact_sheet.py <captures folder> <sheet.jpg> [--maps afgh mafr]
 
 A capture missing from the folder leaves its cell grey.
 """

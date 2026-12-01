@@ -2692,8 +2692,9 @@ Repeat). Up close the stones and cracks of the ground's materials stand out of i
   targets, the viewport filling them) a fourth target of ours is bound beside them for the stones' shadow (see "The shadow takes the sun alone").
 - **Heights.** One R8_UNORM atlas a map (`PhantomFX/Terrain/<map>.dds`, Afghanistan and Africa), laid out as the game's packed
   material atlas: 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter, every mip. 1 is the top of a
-  material's relief, 0 its bottom. A trailer after the mips (`PFXR`, 16 floats) gives each material's relief in metres, at most
-  12 cm, so the depths travel with the heights they were measured from; `layoutOf` rejects a file without it. A terrain draw's map
+  material's relief, 0 its bottom. A trailer after the mips (`PFXR`, 16 floats) gives each material's relief in metres (12 cm
+  at most by `deepest_metres`' default; a tile's own setting may go up to the metre `layoutOf` accepts), so the depths travel
+  with the heights they were measured from; `layoutOf` rejects a file without it. A terrain draw's map
   comes from its world scale and offset (`cPSObject` c10 and c11, `mapOf`); one without an atlas is drawn by the game and logged
   once. The atlases are made offline by `tools/terrain_height` (see its README) from the game's own normal atlases, and a
   dev build reloads them, and the shaders, as they are written. A material's relief is what its normals measure, times its

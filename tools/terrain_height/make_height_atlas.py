@@ -1,7 +1,7 @@
 """Makes the maps' terrain height atlases for the ground relief (src/features/terrain_parallax) from the game's packed normal and
 albedo atlases, tuned per material by materials.json beside this script.
 
-    uv run --with numpy --with pillow python make_height_atlas.py --unpacked <game files> --out <folder> [--out <folder>...]
+    uv run --with numpy --with pillow python tools/terrain_height/make_height_atlas.py --unpacked <game files> --out <folder> [--out <folder>...]
         [--preview <folder>] [--maps afgh mafr]
 
 <game files> is the game unpacked (GzsTool and FtexTool, mgsvmoddingwiki.github.io), with each map's
@@ -111,7 +111,11 @@ def fidelity(z, p, q):
     made /= np.linalg.norm(made, axis=-1, keepdims=True)
     given /= np.linalg.norm(given, axis=-1, keepdims=True)
     angle = np.degrees(np.arccos(np.clip((made * given).sum(-1), -1, 1))).mean()
-    agreement = np.corrcoef(np.concatenate([dx.ravel(), dy.ravel()]), np.concatenate([p.ravel(), q.ravel()]))[0, 1]
+    made_slopes, given_slopes = np.concatenate([dx.ravel(), dy.ravel()]), np.concatenate([p.ravel(), q.ravel()])
+    # Flat heights or flat normals have no slope to agree with: none, rather than NaN.
+    if made_slopes.std() == 0 or given_slopes.std() == 0:
+        return float(angle), 0.0
+    agreement = np.corrcoef(made_slopes, given_slopes)[0, 1]
     return float(angle), float(agreement)
 
 
@@ -193,15 +197,16 @@ def make_map(map_name, unpacked, config):
             z = -z
 
         low, high = np.percentile(z, 0.1), np.percentile(z, 99.9)
-        height = np.clip((z - low) / (high - low), 0, 1) ** settings["gamma"]
+        span = max(float(high - low), 1e-6)  # A flat tile: all its heights at the bottom, not NaN
+        height = np.clip((z - low) / span, 0, 1) ** settings["gamma"]
         height = plateaus(height, settings["plateau"])
         atlas[tile] = np.pad(height, GUTTER, mode="wrap")
         # `scale` exaggerates a shallow material past what its normals measure: a dune's ripples measure 2 cm and read flat.
         relief.append(min(float(high - low) * repeat_metres / PERIOD * settings["scale"], settings["deepest_metres"]))
 
-        angle, agreement = fidelity(height * (high - low), p, q)
+        angle, agreement = fidelity(height * span, p, q)
         report.append(f"  {index:2}  relief {relief[-1] * 100:5.1f} cm  normals off by {angle:4.1f} deg  slopes agree {agreement:+.2f}")
-        previews.append((index, rgb[tile][inside], height, lit(p, q), lit(*gradient(height * (high - low)))))
+        previews.append((index, rgb[tile][inside], height, lit(p, q), lit(*gradient(height * span))))
 
     return atlas, relief, report, previews
 

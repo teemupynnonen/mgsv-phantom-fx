@@ -15,6 +15,7 @@
 #include "hot_shader.hpp"
 #endif
 
+#include <algorithm>
 #include <array>
 #include <cstddef>
 #include <atomic>
@@ -114,6 +115,7 @@ std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
 std::array<std::unique_ptr<HotShader>, 2> hot; // [the gameShaders index]
+std::vector<std::pair<const TerrainMap*, std::filesystem::file_time_type>> tried; // Atlases that failed to load, as last written
 std::chrono::steady_clock::time_point lastLook;
 #endif
 
@@ -221,8 +223,16 @@ void ensurePipeline()
     {
         for (const auto& map : knownMaps())
         {
-            auto heights = loadHeights(device.Get(), folder / map.file);
-            if (heights.view) maps.push_back({.map = &map, .heights = std::move(heights), .written = writtenAt(folder / map.file)});
+            // A broken atlas costs its map alone: the game draws that map's ground, the others keep their relief.
+            try
+            {
+                auto heights = loadHeights(device.Get(), folder / map.file);
+                if (heights.view) maps.push_back({.map = &map, .heights = std::move(heights), .written = writtenAt(folder / map.file)});
+            }
+            catch (const std::exception& error)
+            {
+                log(std::string("Ground relief: the game draws the ground where ") + map.file + " was meant for: " + error.what());
+            }
         }
 
         if (maps.empty())
@@ -285,41 +295,74 @@ void reloadChanged()
         std::lock_guard lock(resourceMutex);
         if (!replacements[0]) return;
         on = device;
-        for (const auto& resources : maps)
-            if (const auto written = writtenAt(folder / resources.map->file); written != resources.written) changed.emplace_back(resources.map, written);
+        // Every known map, so an atlas written after start-up is taken in too.
+        for (const auto& map : knownMaps())
+        {
+            const auto written = writtenAt(folder / map.file);
+            if (written == std::filesystem::file_time_type::min()) continue; // No atlas
+            auto seen = std::filesystem::file_time_type::min();
+            for (const auto& resources : maps)
+                if (resources.map == &map) seen = resources.written;
+            for (const auto& [triedMap, triedWritten] : tried)
+                if (triedMap == &map) seen = std::max(seen, triedWritten);
+            if (written != seen) changed.emplace_back(&map, written);
+        }
     }
 
     std::array<ComPtr<ID3D11PixelShader>, 2> fresh;
     for (std::size_t i = 0; i < hot.size(); ++i)
         if (hot[i]) fresh[i] = hot[i]->takePixelShader(on.Get());
 
-    std::vector<std::pair<const TerrainMap*, Heights>> loaded;
+    std::vector<MapResources> loaded;
+    std::vector<std::pair<const TerrainMap*, std::filesystem::file_time_type>> broken;
     for (const auto& [map, written] : changed)
     {
         try
         {
-            if (auto heights = loadHeights(on.Get(), folder / map->file); heights.view) loaded.emplace_back(map, std::move(heights));
+            if (auto heights = loadHeights(on.Get(), folder / map->file); heights.view)
+                loaded.push_back({.map = map, .heights = std::move(heights), .written = written});
         }
         catch (const std::exception& error)
         {
-            log(std::string("Ground relief: kept the heights in use: ") + error.what());
+            log(std::string("Ground relief: kept the heights in use for ") + map->file + ": " + error.what());
+            broken.emplace_back(map, written);
         }
     }
 
     std::lock_guard lock(resourceMutex);
     for (std::size_t i = 0; i < fresh.size(); ++i)
         if (fresh[i]) replacements[i] = std::move(fresh[i]);
-    for (auto& resources : maps)
-        for (const auto& [map, written] : changed)
-            if (resources.map == map) resources.written = written;
-    for (auto& [map, heights] : loaded)
-        for (auto& resources : maps)
-            if (resources.map == map)
+    // A broken atlas is not read again until it is written again.
+    for (const auto& [map, written] : broken)
+    {
+        std::erase_if(tried, [map](const auto& entry) { return entry.first == map; });
+        tried.emplace_back(map, written);
+    }
+    for (auto& fresher : loaded)
+    {
+        // The heights and their constants together, or neither: a buffer that fails leaves the ones in use, and the atlas is
+        // tried again at the next look.
+        if (made)
+        {
+            try
             {
-                resources.heights = std::move(heights);
-                log(std::string("Ground relief: reloaded ") + map->file + ".");
+                fresher.parallax = makeParallax(fresher, *made, made->sun);
             }
-    if (!loaded.empty()) made.reset();
+            catch (const std::exception& error)
+            {
+                log(std::string("Ground relief: kept the heights in use for ") + fresher.map->file + ": " + error.what());
+                continue;
+            }
+        }
+
+        const auto* map = fresher.map;
+        const auto in = std::find_if(maps.begin(), maps.end(), [map](const MapResources& resources) { return resources.map == map; });
+        if (in != maps.end()) *in = std::move(fresher);
+        else maps.push_back(std::move(fresher));
+        std::erase_if(tried, [map](const auto& entry) { return entry.first == map; });
+        hasNoHeights = false;
+        log(std::string("Ground relief: loaded ") + map->file + ".");
+    }
     ensureParallax(latch.latest().settings);
 }
 #endif
@@ -397,8 +440,14 @@ void detach() noexcept
     shadowTarget = {};
     device.Reset();
     made.reset();
+    {
+        // A new device's terrain waits for a sun pass of its own.
+        std::lock_guard sunLock(sunMutex);
+        sunWorld = {};
+    }
 #if PHANTOM_FX_DEV_TOOLS
     for (auto& shader : hot) shader.reset();
+    tried.clear();
 #endif
     hasPipelineFailed = false;
     hasNoHeights = false;
@@ -471,7 +520,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
                 }
             ours = replacements[variant];
         }
-        if (!heights || !parallax) return false;
+        if (!heights)
+        {
+            logOnce(std::format("Ground relief: no {} in {}; the game draws that map's ground.", map->file, folder.string()));
+            return false;
+        }
+        if (!parallax) return false; // Its constants are not made yet, or failed (logged): the game draws it meanwhile
 
         // The sun, and with it the constants when it has moved: a buffer made whole, never one written mid frame.
         {
