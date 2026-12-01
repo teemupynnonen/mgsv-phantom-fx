@@ -85,6 +85,8 @@ ComPtr<ID3D11ShaderResourceView> whiteView; // 1x1, the resolve's occlusion whil
 // The game's diffuse light with SSGI's or the global illumination's added, read by the resolve in
 // its place.
 visibility_bitmask::Target diffuseWithLight;
+// The game's specular light, dimmed with the global illumination's light (light_combine::combine).
+visibility_bitmask::Target occludedSpecular;
 
 // Makes the shaders (from their precompiled bytecode; compiled from source in a dev build) and the fixed resources once; call with resourceMutex held. Returns
 // false when they are unavailable.
@@ -316,7 +318,7 @@ void noteForRayTracing(ID3D11DeviceContext* context, const GameShader& shader)
 }
 
 // The resolve while the global illumination runs: the diffuse light with the traced light in place
-// of the game's probe light, white in place of the game's occlusion; or, for the diagnostics, the
+// of the game's probe light, the specular light dimmed with it, white in place of the game's occlusion; or, for the diagnostics, the
 // global illumination's output alone. False leaves the draw to the game.
 bool drawResolveForGlobal(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, const Composition& composition, const GameShader& resolve,
     ID3D11PixelShader* gameShader)
@@ -346,11 +348,13 @@ bool drawResolveForGlobal(ID3D11DeviceContext* context, const ui_redirect::DrawC
         return true;
     }
 
-    // Path tracing's reflections join the specular light.
-    auto* specularWithReflections = path_tracing::addReflections(context, specular.Get(), size);
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline()) return false;
-    if (!light_combine::combine(context, diffuse.Get(), light, size, diffuseWithLight)) return false;
+    // Path tracing's sun pass has no sky reflection and its reflections are traced, so its specular light is left as it is.
+    const bool dimsSpecular = !ray_tracing::isPathTracing();
+    if (!light_combine::combine(context, diffuse.Get(), specular.Get(), light, size, dimsSpecular, diffuseWithLight, occludedSpecular)) return false;
+    // Path tracing's reflections join the specular light after its occlusion: the rays already occlude them.
+    auto* specularWithReflections = path_tracing::addReflections(context, occludedSpecular.view.Get(), size);
 
     context->PSGetShaderResources(OcclusionSlot, 1, gameOcclusion.GetAddressOf());
     if (composition.showGlobalIllumination)
@@ -362,6 +366,7 @@ bool drawResolveForGlobal(ID3D11DeviceContext* context, const ui_redirect::DrawC
 
     context->PSSetShaderResources(OcclusionSlot, 1, whiteView.GetAddressOf());
     if (specularWithReflections) context->PSSetShaderResources(SpecularLightSlot, 1, &specularWithReflections);
+    else context->PSSetShaderResources(SpecularLightSlot, 1, occludedSpecular.view.GetAddressOf());
     // With the traced reflections in the specular light, the rain's reflection of the sky goes: no specular
     // intensity (a null view reads 0), as the sun pass leaves its own out.
     const bool leavesRainReflection = specularWithReflections && resolve.hasRainReflection;
@@ -422,6 +427,7 @@ void detach() noexcept
         showSceneShader.Reset();
         whiteView.Reset();
         diffuseWithLight = {};
+        occludedSpecular = {};
         device.Reset();
         pipelineFailed = false;
     }

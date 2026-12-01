@@ -153,6 +153,7 @@ struct Diagnostics
     DebugView debugView{};
     bool noJitter{};
     bool gameFxaa{}; // Comparison: leave the frame to the game's FXAA, keeping DLSS ready
+    bool skipUiFill{}; // A fault, for checking the guard against it: the UI target never gets the engine's scene (issue #188)
     bool onlyScreenSpaceShadows{}; // The sun shadowed by the screen-space shadows alone
     bool showAmbientOcclusion{};   // GTVBAO's occlusion alone in place of the lit scene
     bool showIndirectLight{};      // VB-SSGI's light alone in place of the lit scene

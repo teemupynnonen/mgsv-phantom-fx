@@ -37,6 +37,10 @@
   recorder, keyboard-free automation of a game copy, and an MCP server; `--preset tools` builds it without Phantom FX's
   changes to the frame. It is built from source and is not in the download.
 
+- **Clouds shaped from Perlin-Worley and Worley noise.** The billows are soft and round, fading in over hundreds of
+  metres instead of ending in a hard shell, and far clouds melt into the sky with distance. The noise and the density
+  ramp are adapted from [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
+
 - **Clouds: a Full resolution switch.** Under Clouds, **Full resolution** draws them at the game's render size instead
   of half of it, with any Quality: sharper edges and finer billows, for about four times the clouds' cost. Off by
   default.
@@ -54,7 +58,8 @@
   between billows are darker than their rounded faces, and a cloud's underside and inner folds take less of the sky's
   light than its top, so a cumulus reads as a heap of billows instead of one cut-out shape.
 - **Clouds show from the ACC.** The helicopter's sky has no cloud draw of its own, so with Clouds on its windows looked
-  out on an empty sky. With Physical sky the clouds are now drawn there too; without it the game's own clouds stay.
+  out on an empty sky. The clouds are now drawn there too, with or without Physical sky; without it they follow the
+  ACC's own sun and moon as its clock changes, and show once you have been out in the field.
 - **Cloudy, foggy and rainy weather fill the sky.** Coverage now sets a fair day's sky, and the weather moves it from
   there towards an overcast: cloudy about 40% of the way, fog about half, rain two thirds. Before, a cloudy sky looked
   the same as a sunny one at the usual coverage.
@@ -121,6 +126,16 @@
 
 ### Fixed
 
+- **Dark places no longer shine with the game's own specular in ray tracing.** Only in the normal Ray Tracing mode
+  (path tracing traces its own reflections), shelves, crates and floors in a room the rays leave dark kept the game's
+  full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
+  the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface. Path
+  tracing is unchanged.
+- **A fallback for the game's image missing under the HUD in a window larger than the game's resolution.** When
+  the game renders below its window's size (borderless, or Windows display scaling), Phantom FX draws the HUD at the
+  window's size over the game's image. If that image is found missing for a few frames in a row, the game now draws
+  the HUD itself, as in exclusive fullscreen, and the log says so. This may be what #188 showed (the HUD over black),
+  but that report's cause is not known, so it may not cover it.
 - **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
   now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
   so they looked like cut-outs pasted on the sky.

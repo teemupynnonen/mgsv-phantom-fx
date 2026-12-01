@@ -36,8 +36,11 @@ cbuffer cCloudSettings : register(b7)
 };
 
 // Where the clouds are seen from. The ACC keeps its cabin 1.2 km up, inside the layer, and its windows looked out on a white
-// wall; the world outside is only a sky, so the eye is put where a helicopter flies, under the deck.
-static const float SkyOnlyEyeHeight = 300;
+// wall; the world outside is only a sky, so the eye is put where a helicopter flies, just under the deck. At 300 m the windows,
+// which look about level, met the deck only 60 km out or more, where it fades into the sky: they showed none of it.
+static const float SkyOnlyEyeHeight = 700;
+// The ACC's least cover (CloudBaseCover), short of an overcast's 0.55.
+static const float SkyOnlyCover = 0.45;
 float3 CloudEye()
 {
     float3 eye = m_scene[20].xyz;
@@ -47,23 +50,54 @@ float3 CloudEye()
 
 // The add-on's own trilinear, wrapping sampler over every mip (clouds.cpp), bound for the draw.
 SamplerState NoiseSampler : register(s12);
-// The add-on's 64-cube of gradient-noise fbm and its mips (clouds.cpp), bound over the game's texture at t14 for the draw.
-Texture3D<float> CloudNoise : register(t14);
+// The add-on's 64-cube and its mips (clouds.cpp, cloud_noise.hpp bakeShape), bound over the game's texture at t14 for the draw:
+// x the gradient-noise fbm, y the Perlin-Worley, z and w Worley at 8 and 16 cells (1 at a cell's point).
+Texture3D<float4> CloudNoise : register(t14);
 
 // lod: log2 of how many of the cube's voxels one sample stands for. A far sample reads the mean of what its pixel and its step
 // cover, not one speck of it: with the full-detail cube there, neighbouring pixels caught different specks and the deck grained.
+float4 Cube(float3 p, float lod)
+{
+    return CloudNoise.SampleLevel(NoiseSampler, p, max(lod, 0));
+}
+
 float Noise3D(float3 p, float lod)
 {
-    return CloudNoise.SampleLevel(NoiseSampler, p, max(lod, 0)).x;
+    return Cube(p, lod).x;
 }
 
 // The cube, turned about the vertical and scaled. The cube repeats every unit, and seen across a 100 km deck that repeat lines the
 // clouds up in rows; two lookups whose lattices are turned and scaled apart never repeat together.
-float Turned(float3 p, float angle, float scale, float offset, float lod)
+float4 TurnedCube(float3 p, float angle, float scale, float offset, float lod)
 {
     float c = cos(angle), s = sin(angle);
-    return Noise3D(float3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) * scale + offset, lod + log2(scale));
+    return Cube(float3(c * p.x - s * p.z, p.y, s * p.x + c * p.z) * scale + offset, lod + log2(scale));
 }
+
+float Turned(float3 p, float angle, float scale, float offset, float lod)
+{
+    return TurnedCube(p, angle, scale, offset, lod).x;
+}
+
+// The clouds' shape: 0 the gradient fbm's (the field the add-on shipped), 1 skygl's (kotivas/skygl, shaders/clouds_pass.frag: the
+// Perlin-Worley, lifted by the Worley fbm, then eroded by Worley). Between them is a blend of both, to judge the two on one frame.
+static const float ShapeBlend = 1;
+// skygl's base is the Perlin-Worley remapped from [-(1 - low), 1] to [0, 1], which squeezes its spread to about 1 / (2 - low) and
+// puts its middle at 0.79 (measured on the baked cube: 10th to 90th 0.62 to 0.88) where the fbm's is 0.5; the thresholds below were
+// set for the fbm's, so it is brought back to them.
+static const float SkyCentre = 0.79, SkyGain = 1.5;
+// The fine erosion's Worley: its middle is 0.47 (measured) and its spread narrower than the fbm's, which the erosion was tuned on.
+static const float SkyDetailCentre = 0.47, SkyDetailGain = 1.8;
+// skygl's proportions. Its base cube spans 25 km, so a Perlin-Worley cell is about 1.5 km and the Worley fbm's 780 and 390 m; the
+// fbm's lookup spans 6.8 km at Size 150%, where the same cells were 850 m and thresholded hard they read as beads. At 0.7 they are
+// 1.2 km and 600 m: at 0.5 each 1.7 km cell rounded off into one smooth pillow (Afghanistan, 2026-11-30).
+static const float SkyShapeScale = 0.7;
+// Its density is a ramp over the whole of the shape above the coverage's mark, times at most 1, at 0.01 per metre: a cloud fades
+// over hundreds of metres. Ours reached 1 a hundredth of the shape past the mark and the march takes it four times over, so a
+// cloud's edge was a hard shell, about five times as opaque. SkyDensity brings the four times back to about skygl's.
+static const float SkyDensity = 0.35;
+// Its fine erosion takes at most a tenth off the shape (detailStrength); the fbm's took up to 0.45.
+static const float SkyErosion = 0.3;
 
 // How much faster than the true ground speed the clouds travel; 1 is the real wind.
 static const float WindSpeed = 1;
@@ -104,7 +138,11 @@ float CloudBaseCover(float domeAlpha)
     chosen *= wind.w > 0.5 ? lerp(FairFewest, FairMost, saturate((wind.z - GameCoverClear) / (GameCoverFair - GameCoverClear))) : 1;
     // The weather's pull, not the game's coverage alone: that is 1 for both a cloudy and a rainy sky.
     float pull = saturate((g_cloudWeather - FairWeather) * WeatherPull);
-    return saturate((chosen + pull * (1 - chosen)) * domeAlpha);
+    float cover = saturate((chosen + pull * (1 - chosen)) * domeAlpha);
+    // The ACC's windows show a narrow band of sky just over the horizon: a fair day's few clouds seldom fell in it, and the windows
+    // showed bare sky. There it has at least this much cover, short of an overcast's.
+    if (g_cloudSkyOnly > 0.5) cover = max(cover, SkyOnlyCover);
+    return cover;
 }
 
 // The density at one point of the world. Everything (the weather's coverage, the column's top, the shape) is looked
@@ -125,11 +163,14 @@ float CloudMark(float fill, float group, float overcast, float sparse)
 }
 // Whether a cloud stands here at all, 0 to 1: a cloud-sized pattern of its own, the same up the column, of which the cover lets
 // more through. With the cover only moving the mark, a cloudy sky was the fair day's clouds swollen, never more of them.
-float CloudPresent(float3 p, float cover, float lod)
+// With skygl's soft shape the gate's own edge shows: the same at every height and cut over a narrow band, it stood up as a straight
+// vertical wall through the cloud. Its edge is widened there and drifts a little with the height, so it leans and frays.
+float CloudPresent(float3 p, float cover, float lod, float height)
 {
-    float presence = Turned(float3(p.x, 0.43, p.z), 0.61, 0.6, 0.71, lod);
+    float presence = Turned(float3(p.x, 0.43 + height * 0.25 * ShapeBlend, p.z), 0.61, 0.6, 0.71, lod);
     float gate = lerp(0.68, 0.25, saturate(cover * 1.25));
-    return smoothstep(gate - 0.06, gate + 0.06, presence);
+    float edge = lerp(0.06, 0.2, ShapeBlend);
+    return smoothstep(gate - edge, gate + edge, presence);
 }
 
 float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, float footprint, bool coarse = false)
@@ -150,16 +191,26 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     p.y *= 1.6;
     // The mip the footprint covers at the cube's own scale; each finer lookup adds its scale's log2 (Turned).
     float lod = log2(max(footprint * 64 * 0.00022 * frequency, 1e-6));
-    float broad = 0.5 + (Noise3D(p, lod) + Turned(p, 0.83, 0.87, 0.29, lod) - 1) * 0.7;
-    // Clear air, known before the finer lookup: the shape is at most broad * 0.65 + 0.35, and the mark it must pass is never below the
-    // one at full cover. Most samples of a fair sky stop here.
+    float broad = 0.5;
+    if (ShapeBlend < 1) broad = 0.5 + (Noise3D(p, lod) + Turned(p, 0.83, 0.87, 0.29, lod) - 1) * 0.7;
+    // skygl's base: the Perlin-Worley (two lookups, as the fbm's, so the deck's rows do not line up) remapped from [-(1 - low), 1]
+    // to [0, 1], low being the Worley fbm that hollows it between the cells. At skygl's scale, not the fbm's.
+    float3 shapeAt = p * SkyShapeScale;
+    float shapeLod = lod + log2(SkyShapeScale);
+    float4 cubeA = Cube(shapeAt, shapeLod), cubeB = TurnedCube(shapeAt, 0.83, 0.87, 0.29, shapeLod);
+    float perlinWorley = 0.5 + (cubeA.y + cubeB.y - 1) * 0.7;
+    float low = dot((cubeA.zw + cubeB.zw) * 0.5, float2(0.625, 0.25) / 0.875);
+    float skyBase = 0.5 + ((perlinWorley + 1 - low) / (2 - low) - SkyCentre) * SkyGain;
+    // Clear air, known before the finer lookup: the shape is at most broad * 0.65 + 0.35 (or skyBase), and the mark it must pass is
+    // never below the one at full cover. Most samples of a fair sky stop here.
     float overcast = Overcast(cover);
     // Only at the slider's very low end: how few clouds a low cover has comes from CloudPresent, and a mark lifted below a quarter
     // emptied the clearest fair days.
     float sparse = (1 - saturate(cover * 10)) * 0.3;
     float lowestMark = CloudMark(cover, group, overcast, sparse);
-    if (broad * 0.65 + 0.35 <= lowestMark) return 0;
-    float base = broad * 0.65 + Turned(p, 2.07, 2.3, 0.37, lod) * 0.35;
+    if (lerp(broad * 0.65 + 0.35, skyBase, ShapeBlend) <= lowestMark) return 0;
+    float base = skyBase;
+    if (ShapeBlend < 1) base = lerp(broad * 0.65 + Turned(p, 2.07, 2.3, 0.37, lod) * 0.35, skyBase, ShapeBlend);
     // One base for the whole layer reads as a shelf across the sky and one top as a lid: both take their height from the column's own
     // shape and its group, over a third of the layer or more, so a far deck ends at many heights instead of two planes.
     float baseShift = saturate(0.02 + 0.35 * (1 - group) + 0.45 * (base - 0.5));
@@ -181,18 +232,29 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     // tightens with height and the top is a dome over a broad base.
     float fill = cover * lerp(1.0, 0.55, saturate(height / max(columnTop, 0.05)));
     // An absent cloud's shape is lifted out of reach; under an overcast every cell has its cloud.
-    float threshold = CloudMark(fill, group, overcast, sparse) + (1 - CloudPresent(p, cover, lod)) * 0.35 * (1 - overcast);
+    float threshold = CloudMark(fill, group, overcast, sparse) + (1 - CloudPresent(p, cover, lod, height)) * 0.35 * (1 - overcast);
     // A rain deck has no cumulus outline: its edges spread over a wider band of the shape and fade instead of cutting off.
-    float mass = saturate((base - threshold) / lerp(0.12, 0.35, overcast)) * profile;
+    // skygl's ramp runs from the mark to the top of the shape (remap(base, 1 - coverage, 1, 0, 1)), not a fixed band past it.
+    float width = lerp(lerp(0.12, 0.35, overcast), max(1 - threshold, 0.35), ShapeBlend);
+    float mass = saturate((base - threshold) / width) * profile;
     if (mass <= 0) return 0;
-    float erosion = lerp(0.45, 0.2, overcast);
+    float erosion = lerp(lerp(0.45, 0.2, overcast), SkyErosion, ShapeBlend);
+    float density = lerp(1, SkyDensity, ShapeBlend);
     // Erosion only at the rim: ragged wisps low down, rounded billows higher up. Two octaves, the second three times finer, so a
     // near cloud's edge has small curls on its billows and not one smooth brush-stroke outline.
-    if (coarse) return saturate((mass - 0.5 * erosion) / (1 - 0.5 * erosion));
+    if (coarse) return saturate((mass - 0.5 * erosion) / (1 - 0.5 * erosion)) * density;
     float3 churn = p + wind * 0.33;
-    float detail = Turned(churn, 1.39, 6.0, 0.11, lod) * 0.65 + Turned(churn, 2.71, 17.0, 0.53, lod) * 0.35;
+    float detail = 0;
+    if (ShapeBlend < 1) detail = Turned(churn, 1.39, 6.0, 0.11, lod) * 0.65 + Turned(churn, 2.71, 17.0, 0.53, lod) * 0.35;
+    if (ShapeBlend > 0)
+    {
+        // skygl's detail is Worley at three rising frequencies (summed 0.625, 0.25, 0.125); two here, the cube's 8 and 16 cells
+        // scaled up as the fbm's lookups are.
+        float skyDetail = TurnedCube(churn, 1.39, 6.0, 0.11, lod).z * 0.65 + TurnedCube(churn, 2.71, 17.0, 0.53, lod).w * 0.35;
+        detail = lerp(detail, saturate(0.5 + (skyDetail - SkyDetailCentre) * SkyDetailGain), ShapeBlend);
+    }
     float erode = lerp(detail, 1 - detail, saturate(height * 3));
-    return saturate((mass - erode * erosion) / (1 - erode * erosion));
+    return saturate((mass - erode * erosion) / (1 - erode * erosion)) * density;
 }
 // The shadow map's centre: the eye, snapped to a texel so the map does not shimmer as the camera moves.
 float2 CloudShadowCentre(float3 eye)
