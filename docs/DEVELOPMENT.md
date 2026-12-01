@@ -2723,7 +2723,7 @@ Repeat). Up close the stones and cracks of the ground's materials stand out of i
   clear is needed. Ground relief running makes the sun pass draw with its replacement shaders. `terrain_parallax::sunShadow` gives
   the target when the main view drew it this frame or the last: the game records the sun pass and the terrain on threads of their
   own, so the sun pass can be recorded first. A blend state that would blend or mask the fourth target is logged and the stones
-  cast nothing. Not yet seen working in game: the first build checked only this frame, and the sun pass never took the shadow.
+  cast nothing. The first build took only this frame's, and the sun pass never took the shadow at all.
 - **The sun.** The direction the sun pass (`sun_light_pass`) carries in its light constants, turned to the world by that pass's
   view as the ray tracing's `noteSun` turns it (`sunDirectionWorld`), recorded before the pass's early returns; ground relief
   keeps the sun pass running, so it is there with no other sun effect on. The world, not view space: the main camera and the
