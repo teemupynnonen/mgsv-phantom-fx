@@ -172,25 +172,59 @@ inline std::vector<std::uint8_t> bake(const Recipe& recipe)
     return voxels;
 }
 
+// The shape cube, four channels (after kotivas/skygl's base noise, shaders/clouds/base_noise.comp, itself Schneider's from Horizon
+// Zero Dawn): R the fbm `recipe` bakes, as ever, so the group and presence lookups keep their field; G the Perlin-Worley, the fbm
+// lifted from a Worley cell's inverted distance up to 1, which turns the fbm's lumps into rounded billows; B and A Worley (cells'
+// distance inverted, 1 at the point) at 8 and 16 cells across, which the shader sums into the billows' low erosion and, scaled
+// up, their fine one.
+inline std::vector<std::uint8_t> bakeShape(Recipe recipe)
+{
+    const std::vector<std::uint8_t> fbm = bake(recipe);
+    // The Perlin-Worley wants the fbm's own spread, not the contrast the clouds' R carries: at a gain of 6 it is nearly two-valued
+    // and the lift has nothing to round.
+    recipe.gain = 2.5f;
+    const std::vector<std::uint8_t> soft = bake(recipe);
+
+    const int size = std::max(4, recipe.size);
+    std::vector<std::uint8_t> voxels(fbm.size() * 4);
+    for (int z = 0; z < size; ++z)
+        for (int y = 0; y < size; ++y)
+            for (int x = 0; x < size; ++x)
+            {
+                const std::size_t at = (static_cast<std::size_t>(z) * size + y) * size + x;
+                const float u = static_cast<float>(x) / size, v = static_cast<float>(y) / size, w = static_cast<float>(z) / size;
+                // 0.866 is the distance across a cell's far corner, where the lift would otherwise start to go negative.
+                const float lift = std::clamp(1 - cellularNoise(u * 8, v * 8, w * 8, 8) / 0.866f, 0.0f, 1.0f);
+                const float perlin = soft[at] / 255.0f;
+                const auto byte = [](float value) { return static_cast<std::uint8_t>(std::clamp(value, 0.0f, 1.0f) * 255 + 0.5f); };
+                voxels[at * 4 + 0] = fbm[at];
+                voxels[at * 4 + 1] = byte(lift + perlin * (1 - lift));
+                voxels[at * 4 + 2] = byte(1 - cellularNoise(u * 8, v * 8, w * 8, 8));
+                voxels[at * 4 + 3] = byte(1 - cellularNoise(u * 16, v * 16, w * 16, 16));
+            }
+    return voxels;
+}
+
 // The cube's mip chain, each level the mean of eight voxels of the one above, wrapping like the sampler. A far sample reads the level
 // its pixel and its step cover: the full-detail cube there gives each pixel a different speck of it, which is grain.
-inline std::vector<std::vector<std::uint8_t>> mips(const std::vector<std::uint8_t>& top, int size)
+inline std::vector<std::vector<std::uint8_t>> mips(const std::vector<std::uint8_t>& top, int size, int channels = 1)
 {
     std::vector<std::vector<std::uint8_t>> levels{top};
     for (int from = size; from > 1; from /= 2)
     {
         const std::vector<std::uint8_t>& above = levels.back();
         const int to = from / 2;
-        std::vector<std::uint8_t> level(static_cast<std::size_t>(to) * to * to);
+        std::vector<std::uint8_t> level(static_cast<std::size_t>(to) * to * to * channels);
         for (int z = 0; z < to; ++z)
             for (int y = 0; y < to; ++y)
                 for (int x = 0; x < to; ++x)
-                {
-                    int sum = 0;
-                    for (int k = 0; k < 8; ++k)
-                        sum += above[(static_cast<std::size_t>(2 * z + (k >> 2)) * from + 2 * y + ((k >> 1) & 1)) * from + 2 * x + (k & 1)];
-                    level[(static_cast<std::size_t>(z) * to + y) * to + x] = static_cast<std::uint8_t>((sum + 4) / 8);
-                }
+                    for (int c = 0; c < channels; ++c)
+                    {
+                        int sum = 0;
+                        for (int k = 0; k < 8; ++k)
+                            sum += above[((static_cast<std::size_t>(2 * z + (k >> 2)) * from + 2 * y + ((k >> 1) & 1)) * from + 2 * x + (k & 1)) * channels + c];
+                        level[((static_cast<std::size_t>(z) * to + y) * to + x) * channels + c] = static_cast<std::uint8_t>((sum + 4) / 8);
+                    }
         levels.push_back(std::move(level));
     }
     return levels;

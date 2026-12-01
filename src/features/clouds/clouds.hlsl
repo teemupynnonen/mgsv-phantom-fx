@@ -27,6 +27,21 @@ static const float FarReach = 150000;
 // overcast, at the base's height). Rain's fog faded the deck into the pale sky behind it and the rain sky read nearly white; under a
 // full deck that fog is lit by the deck, not by an open sky, so it is grey.
 static const float DeckFogLight = 0.25;
+// How far the clouds fade by 1/e into the sky behind them without the physical sky: skygl's 21 km is its 128 km reach over six;
+// a little longer here, as the game's fog already takes up to half.
+static const float HazeDistance = 30000, HazeReach = 70000;
+// The game's moonlight at the sky's dome, cPSObject [10] (luminance): about 8 on a clear night, 4 under cloud (frame log,
+// 2026-12-01). Its noon sun is 22000.
+static const float DomeMoonLight = 6;
+// Where a ray stops: once this little of the sky behind gets through, the rest of the cloud barely shows (skygl stops near 0.06).
+// At 0.01, a thin cloud took a ray much deeper, every step with its seven lookups towards the sun and the sky.
+static const float StopTransmittance = 0.05;
+// How many lit steps share one reading of the light (the march's loop, below).
+static const int LightEvery = 2;
+// The fine steps inside a cloud, in coarse steps, and how many go on past its edge (two coarse steps' worth). A quarter kept a hard
+// cloud's dense core from turning into a halftone; skygl's soft clouds have no such core, and half is enough for them.
+static const float FineStep = 0.5;
+static const int FineSteps = (int)(2 / FineStep);
 
 float HG(float mu, float g)
 {
@@ -157,6 +172,10 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     tExit = min(min(tExit, tEnter + FarReach), sceneDistance);
     float span = tExit - tEnter;
     float farFade = 1 - smoothstep(60000, 150000, tEnter);
+    // Without the physical sky the haze leaves under a tenth of a cloud past HazeReach, yet a ray along the horizon marched on through
+    // a hundred kilometres of the layer, every cloud there with its lookups towards the sun. It stops there now; the steps keep the
+    // length the whole chord gives them, or the march spent the same count of steps, finer, on the near part.
+    if (world.w < -0.5 && g_cloudFog > 0.5 && SkyParameters.Load(int3(CloudSunTexel, 0, 0)).a <= 0.5) tExit = min(tExit, HazeReach);
 
     float2 windXZ = CloudWindXZ();
     float3 wind = CloudWind();
@@ -170,6 +189,23 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     // an orange sky at dusk and bright against a dark one after it.
     float4 deckSun = SkyParameters.Load(int3(CloudSunTexel, 0, 0));
     bool physical = deckSun.a > 0.5;
+    // The ACC without the physical sky: its dome has no cloud material bound, so the cloud light's make-up (the sun's scale, the
+    // ambient against the sun) is the world's last cloud draw's (cloud_wind.cs.hlsl). Its sun is the dome's own, this hour's: its
+    // cPSObject [10] the sun's or the moon's light and cPSMaterial [0] towards it. The kept sun stayed whatever hour the field had,
+    // and the ACC's clock moves on its own: from a night field the day's clouds were dark, from a day field the night's glowed.
+    // Before the world has drawn its clouds once there is none, and the deck is left out.
+    if (g_cloudSkyOnly > 0.5 && !physical)
+    {
+        if (CloudWindState[3].w < 0.5) return Out(0, 0);
+        float3 sunNow = m_object[10].xyz;
+        // Between sunset and moonrise the game's light is 0; the sky is lit still, as by the moon at least.
+        float follow = max(dot(sunNow, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight)
+            / max(dot(CloudWindState[3].xyz, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight);
+        sunLight = sunNow * CloudWindState[2].w * exposure;
+        ambient = CloudWindState[2].xyz * follow * exposure + 0.00025 * sunLight;
+        ambient = lerp(ambient, dot(ambient, float3(0.2126, 0.7152, 0.0722)).xxx, 0.65);
+        towardsSun = normalize(m_materials[0].xyz);
+    }
     if (physical)
     {
         sunLight = deckSun.rgb * (PhysicalSunScale / SunScale);
@@ -202,13 +238,16 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         // enough not to turn into a halftone.
         float t = tEnter + stepLength * jitter;
         int fineLeft = 0; // fine steps left before going back to coarse ones
+        // The light last read (towards the sun, from above, and the overcast's deck above), and how many lit steps ago.
+        float lightDepth = 0, lightAbove = 0, lightAbove2 = 0;
+        int lightAge = LightEvery;
         for (int i = 0; i < steps * 2 && t < tExit; ++i)
         {
             float3 level = eye + ray * t;
             float3 where = Curved(level, eye);
             // What one sample stands for: its pixel across (about a milliradian), and far out the step along, where steps are hundreds
             // of metres and the jitter alone would pick a different bit of the noise for each pixel.
-            float footprint = max(t * 0.001, stepLength * 0.25 * smoothstep(10000, 60000, t));
+            float footprint = max(t * 0.001, stepLength * FineStep * smoothstep(10000, 60000, t));
             float density = saturate(CloudDensity(where, windXZ, wind, baseCover, footprint) * 4) * farFade * smoothstep(30, 250, t);
             peak = max(peak, density);
             // Every pixel's steps landed at the same depths, so a cloud's slabs read as rings around it. Each step's length varies by
@@ -220,27 +259,48 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
                 // A coarse step landed inside: go back and come in finely, so the edge is found at the same place
                 // by every pixel and not wherever the dither put its coarse step.
                 t = max(t - stepLength, tEnter);
-                fineLeft = 8;
+                fineLeft = FineSteps;
                 continue;
             }
-            float dt = stepLength * 0.25 * wobble;
+            float dt = stepLength * FineStep * wobble;
             t += dt;
-            fineLeft = density > 0.004 ? 8 : fineLeft - 1;
-            if (density <= 0.004) continue;
-            // Towards the sun in world space, through the bulk of the same density: four steps lengthening to ~5.5 km.
-            // Six full lookups here, every fine step, were most of the clouds' cost.
-            // The billows' own shadows: one full-detail lookup 120 m towards the sun. The coarse steps below start 175 m out and see
-            // only the bulk, so every billow on a lit side was lit alike and the cloud read as one flat white shape.
-            float billow = saturate(CloudDensity(Curved(level + towardsSun * 120, eye), windXZ, wind, baseCover, footprint) * 4);
-            float opticalDepth = billow * 240 * SelfShadow, reach = 0;
-            [unroll] for (int k = 0; k < 4; ++k)
+            fineLeft = density > 0.004 ? FineSteps : fineLeft - 1;
+            if (density <= 0.004)
             {
-                float len = 1 + 1.9 * k;
-                float3 lightPos = Curved(level + towardsSun * lightStep * (reach + 0.5 * len), eye);
-                reach += len;
-                opticalDepth += saturate(CloudDensity(lightPos, windXZ, wind, baseCover, max(footprint, 200), true) * 4) * len * lightStep;
+                lightAge = LightEvery; // Out of the cloud: the next one is lit afresh, not with this one's light
+                continue;
             }
-            opticalDepth *= Extinction;
+            // The light towards the sun and from above, every LightEvery lit steps: its lookups reach 120 m to 5.5 km out, and the fine
+            // steps are tens of metres apart, so the step after reads nearly the same light. Every step, these seven or eight lookups
+            // were most of the clouds' cost, and more so with skygl's thinner clouds, which a ray goes deeper into.
+            if (lightAge >= LightEvery)
+            {
+                lightAge = 0;
+                // Towards the sun in world space, through the bulk of the same density: four steps lengthening to ~5.5 km.
+                // The billows' own shadows: one full-detail lookup 120 m towards the sun. The coarse steps below start 175 m out and see
+                // only the bulk, so every billow on a lit side was lit alike and the cloud read as one flat white shape.
+                float billow = saturate(CloudDensity(Curved(level + towardsSun * 120, eye), windXZ, wind, baseCover, footprint) * 4);
+                float depth = billow * 240 * SelfShadow, reach = 0;
+                [unroll] for (int k = 0; k < 4; ++k)
+                {
+                    float len = 1 + 1.9 * k;
+                    float3 lightPos = Curved(level + towardsSun * lightStep * (reach + 0.5 * len), eye);
+                    reach += len;
+                    depth += saturate(CloudDensity(lightPos, windXZ, wind, baseCover, max(footprint, 200), true) * 4) * len * lightStep;
+                }
+                lightDepth = depth * Extinction;
+                // The sky's light comes from above: what lies over a point shades it, so a cloud's underside and the folds inside it
+                // go grey-blue while its tops stay bright. Two bulk lookups straight up.
+                lightAbove = saturate(CloudDensity(Curved(level + float3(0, 200, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 400
+                    + saturate(CloudDensity(Curved(level + float3(0, 700, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 600;
+                // Under an overcast the deck above is kilometres thick and takes most of the sky's light everywhere, not only under a
+                // billow: a rain cloud's base is an even dark grey.
+                lightAbove2 = Overcast(baseCover) > 0
+                    ? saturate(CloudDensity(Curved(level + float3(0, 1800, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 1500
+                    : 0;
+            }
+            ++lightAge;
+            float opticalDepth = lightDepth;
             // Three octaves of ever-softer extinction (Wrenninge's approximation): a floor that high and that flat (0.7) lit every
             // side alike, and the clouds read as flat paint. Now the lit side stands out and the depth still keeps a shaded side grey.
             float sunT = 0.55 * exp(-opticalDepth) + 0.3 * exp(-opticalDepth * 0.25) + 0.15 * exp(-opticalDepth * 0.06);
@@ -249,20 +309,11 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             float powder = 1 - exp(-density * Extinction * PowderDepth);
             sunT *= lerp(1, lerp(PowderFloor, 1, powder), saturate(0.5 - 0.5 * mu));
 
-            // The sky's light comes from above: what lies over a point shades it, so a cloud's underside and the folds inside it
-            // go grey-blue while its tops stay bright. Two bulk lookups straight up.
-            float above = saturate(CloudDensity(Curved(level + float3(0, 200, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 400
-                + saturate(CloudDensity(Curved(level + float3(0, 700, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 600;
-            float skyT = lerp(SkyFloor, 1, exp(-above * Extinction * SkyOcclusion));
-            // Under an overcast the deck above is kilometres thick and takes most of the sky's light everywhere, not only under a
-            // billow: a rain cloud's base is an even dark grey. Fair weather's range (a full 1 where nothing lay just above) lit the deck
-            // in rain as pale as the sky behind it, in hard light and dark blobs.
+            float skyT = lerp(SkyFloor, 1, exp(-lightAbove * Extinction * SkyOcclusion));
+            // Fair weather's range (a full 1 where nothing lay just above) lit the deck in rain as pale as the sky behind it, in hard
+            // light and dark blobs.
             float overcast = Overcast(baseCover);
-            if (overcast > 0)
-            {
-                float above2 = saturate(CloudDensity(Curved(level + float3(0, 1800, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 1500;
-                skyT = lerp(skyT, lerp(0.3, 0.45, exp(-(above + above2) * Extinction * 0.3)), overcast);
-            }
+            if (overcast > 0) skyT = lerp(skyT, lerp(0.3, 0.45, exp(-(lightAbove + lightAbove2) * Extinction * 0.3)), overcast);
 
             float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
             float3 scatter = sunLight * phase * sunT * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
@@ -275,7 +326,7 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             sunSeen += taken * sunT;
             farWeight += taken * t;
             transmittance *= stepT;
-            if (transmittance < 0.01) break;
+            if (transmittance < StopTransmittance) break;
         }
     }
 
@@ -283,7 +334,9 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     // where it does not. Multiplying it by the sun again, as this did, clipped every cloud to white or left only the ambient.
     float3 outColor = light / max(1 - transmittance, 1e-4);
 
-    float alpha = saturate((1 - transmittance) * domeAlpha);
+    // A ray stopped at StopTransmittance counts as fully covered, and the rest are stretched to meet it, so a stopped ray does not let
+    // the sky show through and there is no step between the rays that stopped and the ones that ran out of cloud just short of it.
+    float alpha = saturate((1 - saturate((transmittance - StopTransmittance) / (1 - StopTransmittance))) * domeAlpha);
     if (DebugView == 1) outColor = (sunSeen / max(1 - transmittance, 1e-4)).xxx;
     if (DebugView == 2) return Out(float4(alpha.xxx, 1), 0);
     if (DebugView == 3) return Out(float4(peak, saturate(peak * 10), 0, 1), 0);
@@ -339,7 +392,13 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         // Painted over with the fog's light instead, a far cloud kept its full cover in the fog's flat blue, with no lit top or
         // shaded base left (2026-11-29, Afghanistan at 13:05: the low clouds a blue cut-out against the sky). With all of it they
         // all but vanished: the game's fog, made to fade the ground, lets almost nothing through that far.
-        alpha *= lerp(1, fog.a, 0.5);
+        // Not in the ACC: what is bound at t12 at its dome is not the game's fog volume.
+        if (g_cloudSkyOnly < 0.5) alpha *= lerp(1, fog.a, 0.5);
+        // The air's own haze over the distance, as skygl's (kotivas/skygl, clouds_pass.frag: exp(-d / 21 km)): the game's fog,
+        // made for the ground, takes at most half here, and a ray along the horizon crosses a hundred kilometres of the layer, so
+        // the far deck piled up into a white wall ending in a flat line above the mountains.
+        // Faded out over the last stretch before HazeReach, where the march stops, so its end is not a line across the sky.
+        alpha *= exp(-cloudDistance / HazeDistance) * saturate((HazeReach - cloudDistance) / (0.3 * HazeReach));
     }
 
     float3 encoded = Encode(max(outColor, 0));

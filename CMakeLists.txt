@@ -483,7 +483,7 @@ install(FILES "${RESHADE_DIR}/imgui/LICENSE.txt" DESTINATION PhantomFX RENAME Im
 # GTVBAO is ported from three-gtvbao, with XeGTAO's noise and denoiser; VB-SSGI is ported from the RenoDX MGSV add-on's indirect lighting.
 install(FILES licenses/AMD-FidelityFX-LICENSE.txt licenses/Bend-Studio-SSS-LICENSE.txt licenses/three-gtvbao-LICENSE.txt
     licenses/XeGTAO-LICENSE.txt licenses/SSRT3-LICENSE.txt licenses/RenoDX-LICENSE.txt
-    licenses/UnrealEngineSkyAtmosphere-LICENSE.txt licenses/Capsaicin-LICENSE.txt DESTINATION PhantomFX COMPONENT addon)
+    licenses/UnrealEngineSkyAtmosphere-LICENSE.txt licenses/Capsaicin-LICENSE.txt licenses/skygl-LICENSE.txt DESTINATION PhantomFX COMPONENT addon)
 
 if(BUILD_TESTING)
     add_executable(settings_tests tests/settings_tests.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES})
