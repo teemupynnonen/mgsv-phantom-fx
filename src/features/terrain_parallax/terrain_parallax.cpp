@@ -62,8 +62,9 @@ struct Parallax
 {
     float depth[MaterialCount]; // In metres
     float steps, view, worldMetres;
-    // A float3 may not straddle a 16-byte register in the shader, so this fills one first and the sun starts at c5.
-    float padding0;
+    // 1 when the relief stands out of the ground rather than sinking into it, to meet the tessellated patch, which rises out of it.
+    // It also fills c4, as a float3 may not straddle a 16-byte register in the shader and the sun starts at c5.
+    float standOut;
     float sun[3]; // Towards the sun, in the world; each draw turns it by its own view matrix
     float padding1;
 };
@@ -102,6 +103,7 @@ struct Made
 {
     float depth;
     TerrainView view;
+    TerrainMethod method;
     std::array<float, 3> sun;
     bool operator==(const Made&) const = default;
 };
@@ -184,6 +186,7 @@ ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& set
     values.view = static_cast<float>(settings.view);
 #endif
     for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
+    values.standOut = settings.method == TerrainMethod::Tessellation ? 1.0f : 0.0f;
 
     D3D11_BUFFER_DESC desc{};
     desc.ByteWidth = sizeof(Parallax);
@@ -320,7 +323,7 @@ void ensureParallax(const TerrainParallax& settings)
         std::lock_guard lock(sunMutex);
         sun = sunWorld;
     }
-    const Made wanted{settings.depth, settings.view, sun};
+    const Made wanted{settings.depth, settings.view, settings.method, sun};
     if (!replacements[0] || made == wanted) return;
 
     try

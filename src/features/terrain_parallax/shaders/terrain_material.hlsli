@@ -5,9 +5,9 @@
 //
 // The game's atlas holds 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter; past
 // material LOD 5 it reads a mini-atlas in tile 15. The height atlas (terrain_parallax.hpp) has the same layout.
-#if !defined(TESSELLATED_PATCH)
-#define TESSELLATED_PATCH 0
-#endif
+// What of the relief the march draws: all of it, but on the tessellated patch only what its geometry has faded out of
+// (tessellate.ps.hlsl sets it), so the patch hands over to the march around it without a seam.
+static float PatchMarch = 1.0f;
 
 cbuffer cPSScene : register(b2)
 {
@@ -36,8 +36,10 @@ cbuffer Parallax : register(b8)
     float Steps;     // The most steps the march takes, looking straight down a third of them
     float View;      // TerrainView: 0 the ground, 1 its heights, 2 the texture's offset, 3 a repeat's size
     float WorldMetres; // The terrain's size, which its coordinates span from 0 to 1 (cPSObject c10.x)
-    // A float3 may not straddle a 16-byte register, so this fills c4 first and the sun starts at c5.
-    float Padding0;
+    // 1 when the relief stands out of the mesh rather than sinking into it (TerrainMethod::Tessellation), so the ground
+    // around the tessellated patch, which rises out of it, meets it. It also fills c4, as a float3 may not straddle a
+    // register and the sun starts at c5.
+    float StandOut;
     float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
     float Padding1;
 };
@@ -239,28 +241,30 @@ Output TerrainMaterial(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1,
         repeatMetres = 1.0f / max(repeatsPerMetre.x, 1e-6f);
         // Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), under the game's own fade to the world
         // texture, and on ground seen edge on.
+        // Times what the march still owes: all of it on the ground, none where the tessellated patch is the relief itself.
         const float fade = saturate((4.0f - materialLod) / 1.5f) * (1.0f - saturate(lodParam))
-            * (facing > 0.02f ? 1.0f : 0.0f);
+            * (facing > 0.02f ? 1.0f : 0.0f) * PatchMarch;
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
         const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
-        // The tessellated patch (tessellate.ps.hlsl) is the relief itself, so it shades where it stands, unmarched; the ground
-        // around it, and where the patch dips under it, marches as ever.
-        if (deepest > 1e-5f && !TESSELLATED_PATCH)
+        if (deepest > 1e-5f)
         {
             // Along the surface per metre of depth, in repeats: the ray's slope, steep where it grazes. Held to about 2.7
             // times the depth (70 degrees from straight down): further, the texture smears across the ground.
             const float2 slope = -float2(dot(gradientU, toEye), dot(gradientV, toEye)) / max(facing, 0.35f);
             const int steps = (int)lerp(Steps, Steps / 3.0f, facing);
+            // Where the ray enters the relief: at the mesh, or, when the relief stands out of it (StandOut, around the tessellated
+            // patch, which rises out of the ground), the relief's depth back towards the eye, so the mesh is its bottom.
+            const float2 start = repeat - slope * (deepest * StandOut);
 
             // How far below the top of the two materials' relief the ground lies at a point, in metres.
             const float2 relief = materialWeight * float2(depth0, depth1) * fade;
-            float2 previous = repeat;
+            float2 previous = start;
             float previousRay = 0.0f;
-            float previousGround = GroundDepth(repeat, tile0, tile1, relief, dx, dy, atlas.scale);
+            float previousGround = GroundDepth(start, tile0, tile1, relief, dx, dy, atlas.scale);
             [loop] for (int i = 1; i <= steps; ++i)
             {
                 const float ray = deepest * i / steps;
-                const float2 at = repeat + slope * ray;
+                const float2 at = start + slope * ray;
                 const float ground = GroundDepth(at, tile0, tile1, relief, dx, dy, atlas.scale);
                 if (ground <= ray)
                 {
@@ -270,7 +274,7 @@ Output TerrainMaterial(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1,
                     [unroll] for (int j = 0; j < 5; ++j)
                     {
                         const float middleRay = 0.5f * (lowRay + highRay);
-                        const float middleGround = GroundDepth(repeat + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale);
+                        const float middleGround = GroundDepth(start + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale);
                         if (middleGround <= middleRay)
                         {
                             highRay = middleRay;
@@ -284,7 +288,7 @@ Output TerrainMaterial(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1,
                     }
                     const float before = lowGround - lowRay, after = highGround - highRay;
                     reliefDepth = lerp(lowRay, highRay, before / max(before - after, 1e-6f));
-                    marched = repeat + slope * reliefDepth;
+                    marched = start + slope * reliefDepth;
                     break;
                 }
                 previous = at;

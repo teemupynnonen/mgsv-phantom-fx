@@ -42,6 +42,7 @@ struct PixelInput
     float3 tangentToView0 : TEXCOORD5;
     float3 tangentToView1 : TEXCOORD6;
     float3 tangentToView2 : TEXCOORD7;
+    float reliefCarried : TEXCOORD8; // How much of the relief the geometry carries here, 0 at the grid's edge, 1 inside
     float4 position : SV_Position;
 };
 
@@ -86,6 +87,7 @@ PixelInput main(OutputPatch<ControlPoint, 4> patch, const PatchConstants constan
     output.virtualUv = virtualUv;
     output.lodParam = 0.0f;
     output.physicalUv = 0.0f;
+    output.reliefCarried = fade;
     // The patch's own frame as the game's ground has it: its tangent along +u, its bitangent along -v, up out of the ground.
     output.tangentToView0 = normalize(mul(toView, float3(1.0f, 0.0f, 0.0f)));
     output.tangentToView1 = normalize(mul(toView, float3(0.0f, 0.0f, -1.0f)));
