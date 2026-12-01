@@ -1239,6 +1239,24 @@ void swayVegetation(std::vector<scene_description::ModelInstance>& instances, co
 }
 }
 
+std::vector<std::uint64_t> texturePaths(const std::vector<std::uintptr_t>& objects)
+{
+    std::vector<std::uint64_t> paths(objects.size());
+    if (!base || objects.empty()) return paths;
+
+    try
+    {
+        std::unordered_map<std::uintptr_t, std::uint64_t> named;
+        namePaths(objects, named);
+        for (std::size_t i = 0; i < objects.size(); ++i) paths[i] = named[objects[i]];
+    }
+    catch (...)
+    {
+    }
+
+    return paths;
+}
+
 std::vector<LoadedTexture> loadedTextures(const std::vector<std::uint64_t>& paths)
 {
     std::vector<LoadedTexture> found;

@@ -4,6 +4,11 @@
 
 ### New
 
+- **Building relief: bricks stand out of walls.** The game's plain model shader is rebuilt with parallax occlusion mapping
+  for the walls that have heights, made offline from each wall's own normal map (`tools/model_height`) and found by the
+  normal map's path in the game, so the bricks stand out of the wall and shift as you move instead of looking painted on.
+  First on the brick walls in Africa; any other model is drawn by the game. **Depth** scales the relief (1 by default).
+
 - **Ground relief: the terrain's stones and cracks now stand out of the ground.** The ground's shaders are rebuilt with
   parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the
   surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
