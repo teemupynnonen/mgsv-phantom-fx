@@ -30,10 +30,10 @@ Health health();
 // The upscale, drawn aside into the probe light's target first; the game then draws it as always.
 void drawProbeLightAside(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call);
 // The game's diffuse light with the traced `light` in place of its probe light, into `lit` at
-// `size`; and the game's `specular` light dimmed as much as that light dims the diffuse, into
-// `occludedSpecular`. False leaves the resolve the game's light this frame.
+// `size`; and the game's `specular` light into `occludedSpecular`, dimmed as much as that light dims the diffuse
+// when `dimsSpecular`, as it is otherwise. False leaves the resolve the game's light this frame.
 bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* light,
-    std::pair<UINT, UINT> size, visibility_bitmask::Target& lit, visibility_bitmask::Target& occludedSpecular);
+    std::pair<UINT, UINT> size, bool dimsSpecular, visibility_bitmask::Target& lit, visibility_bitmask::Target& occludedSpecular);
 
 // What the last combine read, for the forward draws after it (river_light.hpp): the traced light at its strength in place of
 // the game's probe light, both at the render size. None when the combine has not run in the last few frames.

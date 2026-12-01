@@ -350,7 +350,9 @@ bool drawResolveForGlobal(ID3D11DeviceContext* context, const ui_redirect::DrawC
 
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline()) return false;
-    if (!light_combine::combine(context, diffuse.Get(), specular.Get(), light, size, diffuseWithLight, occludedSpecular)) return false;
+    // Path tracing's sun pass has no sky reflection and its reflections are traced, so its specular light is left as it is.
+    const bool dimsSpecular = !ray_tracing::isPathTracing();
+    if (!light_combine::combine(context, diffuse.Get(), specular.Get(), light, size, dimsSpecular, diffuseWithLight, occludedSpecular)) return false;
     // Path tracing's reflections join the specular light after its occlusion: the rays already occlude them.
     auto* specularWithReflections = path_tracing::addReflections(context, occludedSpecular.view.Get(), size);
 

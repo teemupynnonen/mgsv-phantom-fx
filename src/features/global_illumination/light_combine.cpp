@@ -142,7 +142,7 @@ Health health()
 }
 
 bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* light,
-    std::pair<UINT, UINT> size, visibility_bitmask::Target& lit, visibility_bitmask::Target& occludedSpecular)
+    std::pair<UINT, UINT> size, bool dimsSpecular, visibility_bitmask::Target& lit, visibility_bitmask::Target& occludedSpecular)
 {
     const auto settings = latch.frame();
 
@@ -156,7 +156,7 @@ bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID
     // Before the first upscale at this size, nothing is taken out.
     const bool hasProbeLight = gameProbeLight.width == width && gameProbeLight.height == height;
     const visibility_bitmask::Parameters parameters{{width, height}, 0, visibility_bitmask::MaxRadiusShare * static_cast<float>(height), 1,
-        settings.strength, settings.shownAlone ? 0.0f : 1.0f, 0};
+        settings.strength, settings.shownAlone ? 0.0f : 1.0f, dimsSpecular ? 1.0f : 0.0f};
     check(write(context, parameterBuffer.Get(), parameters), "Writing the combine constants");
 
     const performance::Timed timed(context, performance::Pass::GiCombine);

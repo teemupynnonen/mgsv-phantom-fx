@@ -28,8 +28,9 @@ void main(uint2 pixel : SV_DispatchThreadID)
     // The game's specular as dark as the traced diffuse light made the pixel, never brighter. The resolve's occlusion is
     // white while the traced light runs, and the sky reflection's shadow floor is 1, so a room the rays leave dark kept
     // the game's full sheen of the sky. Lit by the sun or a lamp, the direct light is in both and the ratio stays near 1.
+    // Path tracing leaves it alone: its sun pass has no sky reflection, and its reflections are traced.
     float game = Luminance(diffuse.rgb);
-    float occlusion = game > 1e-5 ? saturate(Luminance(lit) / game) : 1;
+    float occlusion = game > 1e-5 && SpecularOcclusion > 0.5f ? saturate(Luminance(lit) / game) : 1;
     float4 specular = Specular[pixel];
     OutSpecular[pixel] = float4(specular.rgb * occlusion, specular.a);
 }

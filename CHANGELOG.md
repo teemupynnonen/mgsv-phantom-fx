@@ -112,7 +112,8 @@
 - **Dark places no longer shine with the game's own specular in ray tracing.** Only in the normal Ray Tracing mode
   (path tracing traces its own reflections), shelves, crates and floors in a room the rays leave dark kept the game's
   full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
-  the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface.
+  the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface. Path
+  tracing is unchanged.
 - **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
   now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
   so they looked like cut-outs pasted on the sky.
