@@ -36,8 +36,11 @@ cbuffer cCloudSettings : register(b7)
 };
 
 // Where the clouds are seen from. The ACC keeps its cabin 1.2 km up, inside the layer, and its windows looked out on a white
-// wall; the world outside is only a sky, so the eye is put where a helicopter flies, under the deck.
-static const float SkyOnlyEyeHeight = 300;
+// wall; the world outside is only a sky, so the eye is put where a helicopter flies, just under the deck. At 300 m the windows,
+// which look about level, met the deck only 60 km out or more, where it fades into the sky: they showed none of it.
+static const float SkyOnlyEyeHeight = 700;
+// The ACC's least cover (CloudBaseCover), short of an overcast's 0.55.
+static const float SkyOnlyCover = 0.45;
 float3 CloudEye()
 {
     float3 eye = m_scene[20].xyz;
@@ -135,7 +138,11 @@ float CloudBaseCover(float domeAlpha)
     chosen *= wind.w > 0.5 ? lerp(FairFewest, FairMost, saturate((wind.z - GameCoverClear) / (GameCoverFair - GameCoverClear))) : 1;
     // The weather's pull, not the game's coverage alone: that is 1 for both a cloudy and a rainy sky.
     float pull = saturate((g_cloudWeather - FairWeather) * WeatherPull);
-    return saturate((chosen + pull * (1 - chosen)) * domeAlpha);
+    float cover = saturate((chosen + pull * (1 - chosen)) * domeAlpha);
+    // The ACC's windows show a narrow band of sky just over the horizon: a fair day's few clouds seldom fell in it, and the windows
+    // showed bare sky. There it has at least this much cover, short of an overcast's.
+    if (g_cloudSkyOnly > 0.5) cover = max(cover, SkyOnlyCover);
+    return cover;
 }
 
 // The density at one point of the world. Everything (the weather's coverage, the column's top, the shape) is looked
