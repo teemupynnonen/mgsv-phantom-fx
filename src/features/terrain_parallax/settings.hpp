@@ -12,8 +12,9 @@ namespace phantom_fx
 // or a material repeat's size on the ground.
 enum class TerrainView : std::uint8_t { Ground, Heights, Offset, Repeat };
 // How the relief is drawn: marched into each pixel's texture coordinates (parallax occlusion mapping), or built as real geometry
-// over the player, which the pixel shader then shades (the tessellation in shaders/tessellate.*.hlsl).
-enum class TerrainMethod : std::uint8_t { Parallax, Tessellation };
+// from the game's own ground draws, which the pixel shader then shades (the tessellation in shaders/tessellate.*.hlsl), or marched
+// standing out of the surface rather than sunk into it.
+enum class TerrainMethod : std::uint8_t { Parallax, Tessellation, ParallaxOut };
 
 struct TerrainParallax
 {

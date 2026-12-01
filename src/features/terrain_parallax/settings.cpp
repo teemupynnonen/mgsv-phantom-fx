@@ -8,6 +8,7 @@ constexpr TerrainParallax Defaults{};
 constexpr SettingChoice Methods[]{
     {static_cast<int>(TerrainMethod::Parallax), "Parallax", "parallax"},
     {static_cast<int>(TerrainMethod::Tessellation), "Tessellation", "tessellation"},
+    {static_cast<int>(TerrainMethod::ParallaxOut), "Parallax, out", "parallax_out"},
 };
 constexpr SettingChoice Views[]{
     {static_cast<int>(TerrainView::Ground), "Ground", "ground"},

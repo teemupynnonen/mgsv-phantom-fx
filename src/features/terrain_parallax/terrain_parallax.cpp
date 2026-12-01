@@ -193,7 +193,7 @@ ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& set
     values.view = static_cast<float>(settings.view);
 #endif
     for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
-    values.standOut = settings.method == TerrainMethod::Tessellation ? 1.0f : 0.0f;
+    values.standOut = settings.method == TerrainMethod::Parallax ? 0.0f : 1.0f;
 
     D3D11_BUFFER_DESC desc{};
     desc.ByteWidth = sizeof(Parallax);

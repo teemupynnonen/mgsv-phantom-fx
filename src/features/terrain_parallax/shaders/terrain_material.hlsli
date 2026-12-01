@@ -36,8 +36,8 @@ cbuffer Parallax : register(b8)
     float Steps;     // The most steps the march takes, looking straight down a third of them
     float View;      // TerrainView: 0 the ground, 1 its heights, 2 the texture's offset, 3 a repeat's size
     float WorldMetres; // The terrain's size, which its coordinates span from 0 to 1 (cPSObject c10.x)
-    // 1 when the relief stands out of the mesh rather than sinking into it (TerrainMethod::Tessellation), so the ground
-    // around the tessellated patch, which rises out of it, meets it. It also fills c4, as a float3 may not straddle a
+    // 1 when the relief stands out of the mesh rather than sinking into it (TerrainMethod::Tessellation, whose geometry rises
+    // out of it, and ParallaxOut). It also fills c4, as a float3 may not straddle a
     // register and the sun starts at c5.
     float StandOut;
     float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
