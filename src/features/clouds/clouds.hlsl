@@ -30,6 +30,9 @@ static const float DeckFogLight = 0.25;
 // How far the clouds fade by 1/e into the sky behind them without the physical sky: skygl's 21 km is its 128 km reach over six;
 // a little longer here, as the game's fog already takes up to half.
 static const float HazeDistance = 30000, HazeReach = 70000;
+// The game's moonlight at the sky's dome, cPSObject [10] (luminance): about 8 on a clear night, 4 under cloud (frame log,
+// 2026-12-01). Its noon sun is 22000.
+static const float DomeMoonLight = 6;
 // Where a ray stops: once this little of the sky behind gets through, the rest of the cloud barely shows (skygl stops near 0.06).
 // At 0.01, a thin cloud took a ray much deeper, every step with its seven lookups towards the sun and the sky.
 static const float StopTransmittance = 0.05;
@@ -186,15 +189,22 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     // an orange sky at dusk and bright against a dark one after it.
     float4 deckSun = SkyParameters.Load(int3(CloudSunTexel, 0, 0));
     bool physical = deckSun.a > 0.5;
-    // The ACC without the physical sky: its dome has no cloud material bound, so the light is the world's last cloud draw's
-    // (cloud_wind.cs.hlsl). Before the world has drawn its clouds once there is none, and the deck is left out.
+    // The ACC without the physical sky: its dome has no cloud material bound, so the cloud light's make-up (the sun's scale, the
+    // ambient against the sun) is the world's last cloud draw's (cloud_wind.cs.hlsl). Its sun is the dome's own, this hour's: its
+    // cPSObject [10] the sun's or the moon's light and cPSMaterial [0] towards it. The kept sun stayed whatever hour the field had,
+    // and the ACC's clock moves on its own: from a night field the day's clouds were dark, from a day field the night's glowed.
+    // Before the world has drawn its clouds once there is none, and the deck is left out.
     if (g_cloudSkyOnly > 0.5 && !physical)
     {
         if (CloudWindState[3].w < 0.5) return Out(0, 0);
-        sunLight = CloudWindState[3].xyz * CloudWindState[2].w * exposure;
-        ambient = CloudWindState[2].xyz * exposure + 0.00025 * sunLight;
+        float3 sunNow = m_object[10].xyz;
+        // Between sunset and moonrise the game's light is 0; the sky is lit still, as by the moon at least.
+        float follow = max(dot(sunNow, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight)
+            / max(dot(CloudWindState[3].xyz, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight);
+        sunLight = sunNow * CloudWindState[2].w * exposure;
+        ambient = CloudWindState[2].xyz * follow * exposure + 0.00025 * sunLight;
         ambient = lerp(ambient, dot(ambient, float3(0.2126, 0.7152, 0.0722)).xxx, 0.65);
-        towardsSun = normalize(CloudWindState[1].xyz);
+        towardsSun = normalize(m_materials[0].xyz);
     }
     if (physical)
     {

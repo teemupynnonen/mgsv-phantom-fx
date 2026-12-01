@@ -46,8 +46,8 @@
   between billows are darker than their rounded faces, and a cloud's underside and inner folds take less of the sky's
   light than its top, so a cumulus reads as a heap of billows instead of one cut-out shape.
 - **Clouds show from the ACC.** The helicopter's sky has no cloud draw of its own, so with Clouds on its windows looked
-  out on an empty sky. The clouds are now drawn there too, with or without Physical sky; without it they keep the light
-  of the last sky outside, and show once you have been out in the field.
+  out on an empty sky. The clouds are now drawn there too, with or without Physical sky; without it they follow the
+  ACC's own sun and moon as its clock changes, and show once you have been out in the field.
 - **Cloudy, foggy and rainy weather fill the sky.** Coverage now sets a fair day's sky, and the weather moves it from
   there towards an overcast: cloudy about 40% of the way, fog about half, rain two thirds. Before, a cloudy sky looked
   the same as a sunny one at the usual coverage.
