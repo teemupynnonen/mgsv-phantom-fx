@@ -114,6 +114,11 @@
   full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
   the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface. Path
   tracing is unchanged.
+- **A fallback for the game's image missing under the HUD in a window larger than the game's resolution.** When
+  the game renders below its window's size (borderless, or Windows display scaling), Phantom FX draws the HUD at the
+  window's size over the game's image. If that image is found missing for a few frames in a row, the game now draws
+  the HUD itself, as in exclusive fullscreen, and the log says so. This may be what #188 showed (the HUD over black),
+  but that report's cause is not known, so it may not cover it.
 - **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
   now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
   so they looked like cut-outs pasted on the sky.

@@ -567,7 +567,10 @@ So lighting faults can be looked into without anyone sending pictures or numbers
 `.agents/skills/mgsv-automation` tells agents how to work with it. Dev builds only, with both `PhantomFX.addon64`
 and `DevKit.addon64` loaded (DevKit reads the key and the command files; PhantomFX plugs its lines and the case in):
 **F9** freezes the game where it is and records a case; F9 again lets it go. The game stays frozen in between, so
-more can be asked of the same frame. Aim the screen's centre at the fault first if there is one spot to look at.
+more can be asked of the same frame. F9 while the case still records stops it and lets the game go at its end: DevKit runs
+one script at a time and drops the key's while one runs, so before, F9 did nothing until the case finished. With the
+ray tracing off a case keeps only the frame, the game's own picture and the costs: the scene's records would each wait
+out their minute (3600 presents) for nothing, holding every other line up. Aim the screen's centre at the fault first if there is one spot to look at.
 An MCP client gets the same tools from `tools/automation/mcp_server.py` (`docs/AUTOMATION.md` has the command to
 register): its `start` installs, launches, presses the startup notices away and stops in free roam as one job; a long
 replay or scenario run is a job too, and a case comes back with its pictures. It closes a copy it started after ten minutes with no tool
@@ -1707,7 +1710,15 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   - Before the first command list that draws on it runs, it is filled: DLSS composites into it, or
     when DLSS did not run this frame (menus without a 3D view, loading screens, fallbacks) the
     render-size scene target is stretched into it bilinearly, as `GammaControl` would have. The
-    grading and the UI never draw over a stale frame.
+    grading and the UI never draw over a stale frame. A 2D draw on the immediate context, which runs
+    no command list, fills it first itself.
+  - The fill hangs on the command lists' notes. At each present, a frame whose `GammaControl` read
+    the target before anything filled it is counted (`UiFillWatch`); three in a row give the target
+    up until the output size changes, and the game draws its UI at the render size and stretches the
+    frame itself, as in exclusive fullscreen. Issue #188 (the UI over black, borderless at 1920x1080
+    in a 2048x1152 window) looks like such frames, but was never reproduced here, on 2.0.0 or later,
+    and its cause is not known. `diagnostic skip_ui_fill 1` makes the watched fault (2026-11-30: the
+    log says so after three frames, and the frame shows the game's image).
   - The grading's full-size draws go to it too, whoever draws them (the game, or HDR's grading).
     Their render target is swapped, without the depth-stencil; viewports and scissors are scaled by
     output / render; slot b0 gets a copy of the game's `cPSSystem`, made on the context before each
