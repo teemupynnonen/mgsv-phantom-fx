@@ -21,6 +21,7 @@
 #include "features/sun/settings.hpp"
 #include "features/upscaling/settings.hpp"
 #include "features/volumetric_fog/settings.hpp"
+#include "features/terrain_parallax/settings.hpp"
 #include "features/water_caustics/settings.hpp"
 
 #include <cstdint>
@@ -50,6 +51,7 @@ struct Settings
     Clouds clouds;
     Sea sea;
     WaterCaustics waterCaustics;
+    TerrainParallax terrainParallax;
     DepthOfField depthOfField;
     MotionBlur motionBlur;
     PhotoMode photoMode;
@@ -79,6 +81,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.clouds);
     visit(settings.sea);
     visit(settings.waterCaustics);
+    visit(settings.terrainParallax);
     visit(settings.depthOfField);
     visit(settings.motionBlur);
     visit(settings.photoMode);
@@ -169,6 +172,7 @@ struct Diagnostics
     // picture, so they are for measuring.
     bool lightBounces{true};  // The hits' bounce ray, the sky's or the cache's light after it
     bool lightHitLight{true}; // The light a hit's own surface and the game's lights give it
+    TerrainView groundReliefView{}; // What the ground relief's ground shows in place of its colour
 };
 
 // Effects a cost measurement's step runs without (performance.hpp), while the settings, PhantomFX.ini

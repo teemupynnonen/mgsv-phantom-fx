@@ -41,7 +41,8 @@ cbuffer cSunShadows : register(b6) // The add-on's options
     float g_screenSpaceShadows; // 1: the screen-space shadow in t7 multiplies the sun's shadow
     float g_rayTraced;          // 1: the ray-traced shadow in t6 is the sun's shadow (see SunShadow)
     float g_ownCloudShadow;     // 1: the ray-traced shadow already has the add-on's cloud shadow, so the game's cloud texture is left out
-    float2 g_padding;
+    float g_reliefShadow;       // 1: the ground relief's stones' shadow in t13 takes from the sun where the terrain drew it
+    float g_padding;
 };
 
 // The sea's sparkles: their brightness, and the metres from the camera where they start and reach full strength.
@@ -60,6 +61,7 @@ Texture2D<float> g_ShadowTexture : register(t3);
 Texture2D<float4> g_CloudTexture : register(t4);
 Texture2D<float> g_RayTracedShadow : register(t6);
 Texture2D<float> g_ScreenSpaceShadow : register(t7);
+Texture2D<float2> g_ReliefShadow : register(t13); // features/terrain_parallax: x how much of the sun its stones take, y the depth drawn at
 Texture3D<float4> g_lut2 : register(t8);
 Texture2D<float4> g_lut1 : register(t9);
 Texture2D<float4> g_MaterialTexture : register(t10);
@@ -361,6 +363,17 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     shadow = PathTracedShadow(viewPosition, rayTraced);
     specularShadow = shadow;
 #endif
+    [branch] if (g_reliefShadow)
+    {
+        // The ground relief's stones take the sun alone, so the sky still lights their shadows and the game's own shadow is not
+        // shadowed again. Only where the terrain is what the G-buffer holds: the depth it drew its shadow at is this pixel's.
+        const float2 relief = g_ReliefShadow.Load(int3(position.xy, 0));
+        if (abs(relief.y - depth) <= max(depth * 1e-4, 2e-7))
+        {
+            shadow *= 1 - relief.x;
+            specularShadow *= 1 - relief.x;
+        }
+    }
 
     // The sun as a disc: the light direction moves towards the reflection by its angular size.
     float LN = dot(lightDirection, normal);

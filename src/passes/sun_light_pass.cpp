@@ -7,6 +7,7 @@
 #include "dev_tools.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
+#include "features/terrain_parallax/terrain_parallax.hpp"
 #include "frame_latch.hpp"
 #include "log.hpp"
 #include "passes/contact_shadow_trace.hpp"
@@ -37,13 +38,14 @@ using game_shaders::GamePass, game_shaders::GameShader;
 constexpr UINT DepthSlot = 2;             // t2 of the light passes
 constexpr UINT RayTracedSlot = 6;         // t6 of the replacement shaders
 constexpr UINT ContactShadowSlot = 7;     // t7 of the replacement shaders
+constexpr UINT ReliefShadowSlot = 13;     // t13 of the replacement shaders
 constexpr UINT OptionsSlot = 6;           // b6 of the replacement shaders
 constexpr std::uint32_t PatternTurns = 64; // Frames before the soft shadows' samples repeat
 
 // cSunShadows (b6) of the replacement shaders.
 struct ShaderOptions
 {
-    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, padding[2];
+    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, reliefShadow, padding;
 };
 static_assert(sizeof(ShaderOptions) % 16 == 0);
 
@@ -60,8 +62,11 @@ struct Composition
     // The add-on's sea hands its sparkles over in the translucency, which the game's shader would light as leaves':
     // the replacement lights them, everywhere, with none of the shadow effects as the game's own shadow.
     bool sea{};
+    // The ground relief's stones shadow the sun alone, so the sun pass takes their shadow (terrain_parallax::sunShadow); it also
+    // carries the sun's direction to them.
+    bool reliefShadows{};
 
-    bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea; }
+    bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea || reliefShadows; }
 };
 
 FrameLatch<Composition> latch;
@@ -183,14 +188,14 @@ void reloadShadersIfSaved()
 
 // Writes the replacement shaders' options on `context`; call with resourceMutex held. With the
 // ray-traced shadow, the shadow map's part is always soft.
-void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced)
+void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow)
 {
     constexpr float DegreesToRadians = 3.14159265f / 180;
     const ShaderOptions values{composition.softShadows || rayTraced ? 1.0f : 0.0f, std::tan(composition.sun.diameterDegrees * 0.5f * DegreesToRadians),
         turnPattern.load(std::memory_order_relaxed) ? static_cast<float>(frame.load(std::memory_order_relaxed) % PatternTurns) : 0.0f,
         hasContactShadow ? 1.0f : 0.0f, rayTraced ? 1.0f : 0.0f,
         // The rays trace the add-on's clouds' shadow (clouds::shadowTexture) into theirs: the game's cloud texture would shade twice.
-        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, {}};
+        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, {}};
     check(write(context, optionsBuffer.Get(), values), "Writing the sun shadow options");
 }
 
@@ -198,6 +203,18 @@ void writeOptions(ID3D11DeviceContext* context, const Composition& composition, 
 bool isPathTraced(ID3D11DeviceContext* context)
 {
     return ray_tracing::isPathTracing() && viewportFillsTarget(context);
+}
+
+namespace
+{
+std::mutex sunDirectionMutex;
+std::optional<std::array<float, 3>> lastSunDirection;
+
+void recordSunDirection(const std::array<float, 3>& direction) noexcept
+{
+    std::lock_guard lock(sunDirectionMutex);
+    lastSunDirection = direction;
+}
 }
 
 // The sun pass, drawn with the replacement shaders.
@@ -218,8 +235,18 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
         rayTraced = ray_tracing::sunShadow(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
     }
 
+    // The ground relief's stones' shadow, drawn this frame by the main view's terrain at the depth's size.
+    ComPtr<ID3D11ShaderResourceView> reliefShadow;
+    if (composition.reliefShadows && depth && viewportFillsTarget(context))
+    {
+        const auto size = contact_shadow_trace::depthSize(depth.Get());
+        reliefShadow = terrain_parallax::sunShadow(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
+        if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
+    }
+
     // Beyond the shadow range there is no shadow map to soften; the sea's sparkles reach past it.
-    if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isPathTracedPass && !composition.sea)
+    if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isPathTracedPass && !composition.sea
+        && !reliefShadow)
         return false;
 
     const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
@@ -250,11 +277,12 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
     if (rayTraced && !composition.rayTraced.withGameShadows) isShadowMapped = false;
 
-    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr);
-    ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView;
+    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
+    ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView;
     ComPtr<ID3D11Buffer> gameOptions;
     context->PSGetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
     context->PSGetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
+    context->PSGetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
     context->PSGetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     // Path tracing reflects the sky itself (ray_tracing::reflection): its pass leaves the sky's reflection out,
     // and while the rays have no shadow yet the game's pass draws without it.
@@ -262,6 +290,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
     context->PSSetShaderResources(ContactShadowSlot, 1, &contactShadow);
     context->PSSetShaderResources(RayTracedSlot, 1, &rayTraced);
+    context->PSSetShaderResources(ReliefShadowSlot, 1, reliefShadow.GetAddressOf());
     context->PSSetConstantBuffers(OptionsSlot, 1, optionsBuffer.GetAddressOf());
     if constexpr (DevTools)
     {
@@ -272,7 +301,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
                 game_shadow::draw(device.Get(), context, call, static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
 
             context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
-            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr);
+            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
         }
     }
 
@@ -282,12 +311,19 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShader(gameShader, nullptr, 0);
     context->PSSetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
     context->PSSetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
+    context->PSSetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
     context->PSSetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     if (composition.softShadows) logOnce("Shadows: the sun pass draws with soft shadows.");
     if (rayTraced) logOnce("Shadows: the sun pass draws with ray-traced shadows.");
 
     return true;
 }
+}
+
+std::optional<std::array<float, 3>> sunDirectionWorld() noexcept
+{
+    std::lock_guard lock(sunDirectionMutex);
+    return lastSunDirection;
 }
 
 void attach(ID3D11Device* gameDevice) noexcept
@@ -308,6 +344,10 @@ void detach() noexcept
 
     device.Reset();
     pipelineFailed = false;
+
+    // A new device's sun passes carry their own; until one has run, the ground relief casts nothing rather than an old sun's.
+    std::lock_guard sunLock(sunDirectionMutex);
+    lastSunDirection.reset();
 }
 
 void configure(const Configuration& configuration) noexcept
@@ -321,6 +361,7 @@ void configure(const Configuration& configuration) noexcept
         .rayTraced = configuration.settings.rayTracedShadows,
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
         .sea = configuration.effects.runs(Effect::Sea),
+        .reliefShadows = configuration.effects.runs(Effect::TerrainParallax),
     };
 
     latch.set(composition);
@@ -352,12 +393,25 @@ Health rayTracedShadowHealth()
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
-    if (!active.load(std::memory_order_relaxed) || call.indexed || call.instances != 1 || call.count != 3) return false;
+    if (call.indexed || call.instances != 1 || call.count != 3) return false;
+    const bool isActive = active.load(std::memory_order_relaxed);
+    const bool wantsSun = latch.latest().reliefShadows;
+    if (!isActive && !wantsSun) return false;
 
     try
     {
         const auto* sun = shader.row();
         if (!sun || (sun->pass != GamePass::Sun && sun->pass != GamePass::SkySpecular)) return false;
+
+        // The sun in the world, turned as ray_tracing::noteSun turns it, for the ground relief's shadows: even when the
+        // replacement shaders are off (their pipeline failed), so the game's own sun draw still carries it.
+        if (sun->pass == GamePass::Sun && wantsSun)
+        {
+            const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
+            const auto light = constant_capture::pixelShaderReads<game_constants::SunLightConstants>(context);
+            if (scene && light) recordSunDirection(game_constants::toWorld(*scene, light->direction, 0));
+        }
+        if (!isActive) return false;
 
         const auto composition = latch.frame();
         // Indoors, the sky's specular alone: path tracing's reflections take its place.
