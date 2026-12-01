@@ -1,5 +1,6 @@
 // The ground's detail patch: every patch tessellated by the same factor, in cells whole enough that the grid's cells line up
-// across the patches (fractional odd keeps the edge from popping as the player moves).
+// across the patches. Integer partitioning cuts each patch in equal cells, so with the grid snapped to a cell every vertex keeps its
+// point of the ground as the player moves (fractional odd would cut 48 into 49 uneven parts).
 cbuffer Tessellate : register(b9)
 {
     float4 Rect;
@@ -32,7 +33,7 @@ PatchConstants PatchConstant(InputPatch<ControlPoint, 4> patch, uint id : SV_Pri
 }
 
 [domain("quad")]
-[partitioning("fractional_odd")]
+[partitioning("integer")]
 [outputtopology("triangle_cw")]
 [outputcontrolpoints(4)]
 [patchconstantfunc("PatchConstant")]

@@ -585,12 +585,18 @@ void drawPatch(ID3D11DeviceContext* context)
     const float forwardLength = std::sqrt(forwardX * forwardX + forwardZ * forwardZ);
     const float ahead = forwardLength > 1e-3f ? PatchAhead / forwardLength : 0.0f;
     const float centreX = eye[0] + forwardX * ahead, centreZ = eye[2] + forwardZ * ahead;
-    const float u = (centreX - offset[0]) / scale[0], v = (centreZ - offset[2]) / scale[2];
+    // The grid's corner snapped to a whole cell of the heightmap's own metres, so each vertex keeps its point of the ground as the
+    // grid follows the eye: a grid that slid with it would sample every stone a little elsewhere each frame, and the stones would
+    // swim. Only the grid's edge, where the relief has faded, steps along.
+    const double cell = static_cast<double>(PatchMetres) / (PatchAcross * PatchFactor);
+    const double cornerX = std::floor((static_cast<double>(centreX) - offset[0] - 0.5 * PatchMetres) / cell) * cell;
+    const double cornerZ = std::floor((static_cast<double>(centreZ) - offset[2] - 0.5 * PatchMetres) / cell) * cell;
+    const float u = static_cast<float>(cornerX / scale[0]), v = static_cast<float>(cornerZ / scale[2]);
     Tessellate values{};
-    values.rect[0] = std::clamp(u - halfU, 0.0f, 0.999756f);
-    values.rect[1] = std::clamp(v - halfV, 0.0f, 0.999756f);
-    values.rect[2] = std::clamp(u + halfU, 0.0f, 0.999756f);
-    values.rect[3] = std::clamp(v + halfV, 0.0f, 0.999756f);
+    values.rect[0] = std::clamp(u, 0.0f, 0.999756f);
+    values.rect[1] = std::clamp(v, 0.0f, 0.999756f);
+    values.rect[2] = std::clamp(u + 2.0f * halfU, 0.0f, 0.999756f);
+    values.rect[3] = std::clamp(v + 2.0f * halfV, 0.0f, 0.999756f);
     std::copy(scale, scale + 4, values.worldScale);
     std::copy(offset, offset + 4, values.worldOffset);
     values.tess[0] = PatchFactor;
