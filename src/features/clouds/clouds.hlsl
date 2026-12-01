@@ -186,6 +186,16 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     // an orange sky at dusk and bright against a dark one after it.
     float4 deckSun = SkyParameters.Load(int3(CloudSunTexel, 0, 0));
     bool physical = deckSun.a > 0.5;
+    // The ACC without the physical sky: its dome has no cloud material bound, so the light is the world's last cloud draw's
+    // (cloud_wind.cs.hlsl). Before the world has drawn its clouds once there is none, and the deck is left out.
+    if (g_cloudSkyOnly > 0.5 && !physical)
+    {
+        if (CloudWindState[3].w < 0.5) return Out(0, 0);
+        sunLight = CloudWindState[3].xyz * CloudWindState[2].w * exposure;
+        ambient = CloudWindState[2].xyz * exposure + 0.00025 * sunLight;
+        ambient = lerp(ambient, dot(ambient, float3(0.2126, 0.7152, 0.0722)).xxx, 0.65);
+        towardsSun = normalize(CloudWindState[1].xyz);
+    }
     if (physical)
     {
         sunLight = deckSun.rgb * (PhysicalSunScale / SunScale);
@@ -372,7 +382,8 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         // Painted over with the fog's light instead, a far cloud kept its full cover in the fog's flat blue, with no lit top or
         // shaded base left (2026-11-29, Afghanistan at 13:05: the low clouds a blue cut-out against the sky). With all of it they
         // all but vanished: the game's fog, made to fade the ground, lets almost nothing through that far.
-        alpha *= lerp(1, fog.a, 0.5);
+        // Not in the ACC: what is bound at t12 at its dome is not the game's fog volume.
+        if (g_cloudSkyOnly < 0.5) alpha *= lerp(1, fog.a, 0.5);
         // The air's own haze over the distance, as skygl's (kotivas/skygl, clouds_pass.frag: exp(-d / 21 km)): the game's fog,
         // made for the ground, takes at most half here, and a ray along the horizon crosses a hundred kilometres of the layer, so
         // the far deck piled up into a white wall ending in a flat line above the mountains.

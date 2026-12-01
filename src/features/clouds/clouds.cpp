@@ -230,12 +230,12 @@ void ensurePipeline() noexcept
         settingsBuffer = makeConstantBuffer(device.Get(), sizeof(ShaderSettings), "Creating the clouds' settings");
         windShader = computeShader(device.Get(), WindShader, "cloud-wind");
         D3D11_BUFFER_DESC windDesc{};
-        windDesc.ByteWidth = 32;
+        windDesc.ByteWidth = 4 * 16; // cloud_wind.cs.hlsl: the drift and the world's cloud light
         windDesc.Usage = D3D11_USAGE_DEFAULT;
         windDesc.BindFlags = D3D11_BIND_UNORDERED_ACCESS | D3D11_BIND_SHADER_RESOURCE;
         windDesc.MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED;
         windDesc.StructureByteStride = 16;
-        const float zeros[8]{};
+        const float zeros[16]{};
         const D3D11_SUBRESOURCE_DATA windData{zeros, 0, 0};
         check(device->CreateBuffer(&windDesc, &windData, windState.GetAddressOf()), "The clouds' wind");
         check(device->CreateUnorderedAccessView(windState.Get(), nullptr, windAccess.GetAddressOf()), "The clouds' wind access");
@@ -610,10 +610,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (!isOn.load(std::memory_order_relaxed)) return false;
         if (!isMainView(context) || std::exchange(cloudDrawSeen, false)) return true;
         // The main view's cloud draw did not come after the last dome: the ACC draws the dome alone (frame log, 2026-11-29), and
-        // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. Only with the physical sky:
-        // the game's cloud material, the sun and the sky light without it, is not bound at this draw, so the dome keeps its own.
-        if (!atmosphere::skyParametersView()) return false;
+        // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. The game's cloud material is not
+        // bound at this draw: without the physical sky the light is the one the world's last cloud draw kept (cloud_wind.cs.hlsl).
         atDome = true;
+        // Without the physical sky this dome is the ACC's only sky: it is drawn as the game draws it, and the deck over it.
+        if (isOn.load(std::memory_order_relaxed) && !atmosphere::skyParametersView())
+            context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
     }
     else if (CloudChecksum != row->checksum) return false;
 
@@ -689,10 +691,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             // The drift: the change in the game's cloud offset since the last draw, at the slider's rate.
             if (windShader && windAccess)
             {
-                ComPtr<ID3D11Buffer> material;
+                ComPtr<ID3D11Buffer> material, object;
                 context->PSGetConstantBuffers(4, 1, material.GetAddressOf());
+                context->PSGetConstantBuffers(5, 1, object.GetAddressOf());
                 SavedComputeState saved(context, {.buffers = 8, .accesses = 1});
-                ID3D11Buffer* const buffers[8]{nullptr, nullptr, nullptr, nullptr, material.Get(), nullptr, nullptr, buffer};
+                ID3D11Buffer* const buffers[8]{nullptr, nullptr, nullptr, nullptr, material.Get(), object.Get(), nullptr, buffer};
                 context->CSSetConstantBuffers(0, 8, buffers);
                 auto* access = windAccess.Get();
                 context->CSSetUnorderedAccessViews(0, 1, &access, nullptr);
