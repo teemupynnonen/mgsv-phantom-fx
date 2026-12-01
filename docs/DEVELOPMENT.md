@@ -567,7 +567,10 @@ So lighting faults can be looked into without anyone sending pictures or numbers
 `.agents/skills/mgsv-automation` tells agents how to work with it. Dev builds only, with both `PhantomFX.addon64`
 and `DevKit.addon64` loaded (DevKit reads the key and the command files; PhantomFX plugs its lines and the case in):
 **F9** freezes the game where it is and records a case; F9 again lets it go. The game stays frozen in between, so
-more can be asked of the same frame. Aim the screen's centre at the fault first if there is one spot to look at.
+more can be asked of the same frame. F9 while the case still records stops it and lets the game go at its end: DevKit runs
+one script at a time and drops the key's while one runs, so before, F9 did nothing until the case finished. With the
+ray tracing off a case keeps only the frame, the game's own picture and the costs: the scene's records would each wait
+out their minute (3600 presents) for nothing, holding every other line up. Aim the screen's centre at the fault first if there is one spot to look at.
 An MCP client gets the same tools from `tools/automation/mcp_server.py` (`docs/AUTOMATION.md` has the command to
 register): its `start` installs, launches, presses the startup notices away and stops in free roam as one job; a long
 replay or scenario run is a job too, and a case comes back with its pictures. It closes a copy it started after ten minutes with no tool
