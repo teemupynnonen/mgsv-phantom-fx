@@ -88,8 +88,6 @@ static const float HeightBlur = 1.5f;
 // centimetres long, which read as a faint smudge, so they are cast as if the stones stood half again as proud.
 static const int ShadowSteps = 10;
 static const float ShadowGain = 1.6f;
-// What a stone's shadow leaves of the ground's colour: the sky still lights it, so it is dimmed, not blacked out.
-static const float ShadowFloor = 0.6f;
 
 float MaterialDepth(float index)
 {
@@ -136,6 +134,9 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
+    // The stones' shadow, for the sun pass alone (terrain_parallax::sunShadow): x how much of the sun they take, y this depth.
+    // Only the main view binds it; elsewhere it goes nowhere.
+    float4 sunShadow : SV_Target3;
 };
 
 // Every input in the game's vertex shader's order, so each lands in its register.
@@ -198,9 +199,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         const float3 gradientU = alongU * repeatsPerMetre.x, gradientV = alongV * repeatsPerMetre.y;
         const float facing = dot(normal, toEye);
         repeatMetres = 1.0f / max(repeatsPerMetre.x, 1e-6f);
-        // Full up close, gone by material LOD 2.5 (about 6 texels a pixel, where a few centimetres of relief no longer
-        // show), under the game's own fade to the world texture, and on ground seen edge on.
-        const float fade = saturate((2.5f - atlas.lod) / 1.5f) * (atlas.lod < 5.0f ? 1.0f : 0.0f) * (1.0f - saturate(lodParam))
+        // Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), under the game's own fade to the world
+        // texture, and on ground seen edge on.
+        const float fade = saturate((4.0f - atlas.lod) / 1.5f) * (atlas.lod < 5.0f ? 1.0f : 0.0f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
         const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
@@ -253,18 +254,24 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 reliefDepth = ray;
             }
             reliefDepth /= deepest;
+        }
 
-            // ---- The sun: how far ahead of the point the relief rises into its way ----
-            // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.
-            const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
-            const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
-            const float sunAbove = dot(toSun, normal);
-            if (dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
-            {
-                const float2 sunPerRepeat = float2(dot(gradientU, toSun), dot(gradientV, toSun));
-                shadow = ReliefShadow(marched, tile0, tile1, relief * ShadowGain, dx, dy, atlas.scale, sunPerRepeat,
-                    reliefDepth * deepest * ShadowGain, sunAbove, deepest * ShadowGain);
-            }
+        // ---- The sun: how far ahead of the point the relief rises into its way ----
+        // Further than the relief itself: past a few metres the eye no longer sees the texture move, but a dune's ripples still
+        // cast shadows the length of a ripple. Gone by material LOD 4.5, about 22 texels a pixel.
+        const float shadowFade = saturate((4.5f - atlas.lod) / 1.5f) * (atlas.lod < 5.0f ? 1.0f : 0.0f) * (1.0f - saturate(lodParam))
+            * (facing > 0.02f ? 1.0f : 0.0f);
+        const float shadowDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * shadowFade * ShadowGain;
+        // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.
+        const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
+        const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
+        const float sunAbove = dot(toSun, normal);
+        if (shadowDeepest > 1e-5f && dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
+        {
+            const float2 shadowRelief = materialWeight * float2(depth0, depth1) * shadowFade * ShadowGain;
+            const float2 sunPerRepeat = float2(dot(gradientU, toSun), dot(gradientV, toSun));
+            const float own = GroundDepth(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale);
+            shadow = ReliefShadow(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale, sunPerRepeat, own, sunAbove, shadowDeepest);
         }
     }
 
@@ -280,8 +287,6 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     normal += DecodeNormalTexture(inNormalTexture.SampleGrad(g_samplerAnisotropic_Clamp, texcoord1, dx, dy).wy) * materialWeight.y;
     srm += inSrmTexture.SampleLevel(g_samplerLinear_Clamp, texcoord1, atlas.lod).yx * materialWeight.y;
 
-    // The stones' shadows, on the light the sun gives the ground; only up close, where the relief itself is drawn.
-    albedo *= lerp(ShadowFloor, 1.0f, shadow);
 
 #if WORLD_TEXTURE
     // ---- worldTextureBlend: far away, the world's own colour and a flat normal ----
@@ -319,5 +324,6 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.color0 = float4(albedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), 0.0f);
     output.color2 = float4(srm, topMaterialIndex, 0.0f);
+    output.sunShadow = float4(1.0f - shadow, position.z, 0.0f, 0.0f);
     return output;
 }

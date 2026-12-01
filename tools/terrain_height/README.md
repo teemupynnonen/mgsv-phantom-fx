@@ -31,5 +31,6 @@ The ground relief's height atlases (`src/features/terrain_parallax`), made from 
 | `albedo` | How much of the colour's detail is added as height; off, as it costs most materials their shape |
 | `gamma` | Above 1 narrows the tops, below 1 widens them |
 | `plateau` | Pushes the heights toward flat tops and flat ground (0 to 1): a smooth dome magnifies its texture into a blur |
+| `scale` | Multiplies the relief the normals measure, up to `deepest_metres`: afgh's dune ripples (1, 9) measure 2.5 cm and read flat |
 | `deepest_metres` | The deepest a material's relief goes |
 | `invert` | Turns a material's heights upside down |

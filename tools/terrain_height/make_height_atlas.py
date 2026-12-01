@@ -196,7 +196,8 @@ def make_map(map_name, unpacked, config):
         height = np.clip((z - low) / (high - low), 0, 1) ** settings["gamma"]
         height = plateaus(height, settings["plateau"])
         atlas[tile] = np.pad(height, GUTTER, mode="wrap")
-        relief.append(min(float(high - low) * repeat_metres / PERIOD, settings["deepest_metres"]))
+        # `scale` exaggerates a shallow material past what its normals measure: a dune's ripples measure 2 cm and read flat.
+        relief.append(min(float(high - low) * repeat_metres / PERIOD * settings["scale"], settings["deepest_metres"]))
 
         angle, agreement = fidelity(height * (high - low), p, q)
         report.append(f"  {index:2}  relief {relief[-1] * 100:5.1f} cm  normals off by {angle:4.1f} deg  slopes agree {agreement:+.2f}")

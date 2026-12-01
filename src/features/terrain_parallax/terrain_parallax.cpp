@@ -105,6 +105,11 @@ struct Made
     bool operator==(const Made&) const = default;
 };
 std::optional<Made> made;
+// The stones' shadow on the sun, drawn beside the G-buffer for the sun pass (sunShadow): x how much of the sun they take, y the
+// depth the terrain drew it at, so a pixel something else drew over later is left alone. Not in the albedo: there it took the
+// sky's light too, and shadowed stones in the game's own shadows.
+DrawTarget shadowTarget;
+std::atomic<std::uint64_t> presents{}, shadowDrawnAt{~0ull};
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
@@ -184,6 +189,21 @@ void readSun()
         if (moved) sunWorld = world;
     }
     if (moved) log(std::format("Ground relief: the sun at {} {} {} in the world.", world[0], world[1], world[2]));
+}
+
+// Whether the bound blend writes a fourth target whole: the game's terrain draws without blending, but a state that blends
+// or masks it would lose the shadow.
+bool writesFourthTarget(ID3D11DeviceContext* context)
+{
+    ComPtr<ID3D11BlendState> blend;
+    context->OMGetBlendState(blend.GetAddressOf(), nullptr, nullptr);
+    if (!blend) return true;
+
+    D3D11_BLEND_DESC desc{};
+    blend->GetDesc(&desc);
+    const auto& target = desc.RenderTarget[desc.IndependentBlendEnable ? 3 : 0];
+
+    return !target.BlendEnable && target.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
 }
 
 std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
@@ -305,6 +325,23 @@ void reloadChanged()
 #endif
 }
 
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sunShadow(UINT width, UINT height) noexcept
+{
+    // This frame's or the last: the game records the sun pass and the terrain on threads of their own, so the sun pass may be
+    // recorded before this frame's terrain is, though it is drawn after it.
+    if (!latch.latest().isRunning || presents.load(std::memory_order_relaxed) - shadowDrawnAt.load(std::memory_order_relaxed) > 1) return {};
+
+    std::lock_guard lock(resourceMutex);
+    if (shadowTarget.width != width || shadowTarget.height != height)
+    {
+        logOnce(std::format("Ground relief: its stones' shadow is {}x{}, the sun pass's depth {}x{}; they cast none.", shadowTarget.width,
+            shadowTarget.height, width, height));
+        return {};
+    }
+
+    return shadowTarget.view;
+}
+
 void initialize(const std::filesystem::path& addonDirectory) noexcept
 {
     folder = addonDirectory / "PhantomFX" / "Terrain";
@@ -334,6 +371,7 @@ void configure(const Configuration& configuration) noexcept
 
 void present() noexcept
 {
+    presents.fetch_add(1, std::memory_order_relaxed);
     latch.present();
 #if PHANTOM_FX_DEV_TOOLS
     // A second between looks: a file's time is cheap, but not every frame.
@@ -356,6 +394,7 @@ void detach() noexcept
     std::lock_guard lock(resourceMutex);
     for (auto& shader : replacements) shader.Reset();
     maps.clear();
+    shadowTarget = {};
     device.Reset();
     made.reset();
 #if PHANTOM_FX_DEV_TOOLS
@@ -449,7 +488,45 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             }
         }
 
+        // The main view's G-buffer takes the stones' shadow on the sun as a fourth target; another view's draws without it.
+        std::array<ID3D11RenderTargetView*, 4> targets{};
+        ID3D11DepthStencilView* depth{};
+        context->OMGetRenderTargets(3, targets.data(), &depth);
+        std::array<ComPtr<ID3D11RenderTargetView>, 3> heldTargets;
+        for (std::size_t i = 0; i < heldTargets.size(); ++i) heldTargets[i].Attach(targets[i]);
+        ComPtr<ID3D11DepthStencilView> heldDepth;
+        heldDepth.Attach(depth);
+        ComPtr<ID3D11RenderTargetView> shadow;
+        const bool isMainView = viewportFillsTarget(context);
+        if (isMainView && !isGBuffer(3, targets.data(), depth))
+        {
+            const auto first = textureDesc(targets[0]);
+            logOnce(std::format("Ground relief: the terrain draws into {}x{} (format {}, depth {}), not the G-buffer; its stones cast no shadows.",
+                first.Width, first.Height, static_cast<int>(first.Format), depth ? "bound" : "none"));
+        }
+        if (isMainView && isGBuffer(3, targets.data(), depth))
+        {
+            if (!writesFourthTarget(context)) logOnce("Ground relief: the terrain draws with a blend that would lose its stones' shadows; they cast none.");
+            else
+            {
+                const auto [width, height] = sizeOf(targets[0]);
+                std::lock_guard lock(resourceMutex);
+                if (device)
+                {
+                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32_FLOAT, "Creating the terrain's sun shadow");
+                    shadow = shadowTarget.target;
+                }
+                logOnce(std::format("Ground relief: its stones' shadow on the sun drawn at {}x{}.", width, height));
+            }
+        }
+
         const performance::Timed timed(context, performance::Pass::TerrainParallax);
+
+        if (shadow)
+        {
+            targets[3] = shadow.Get();
+            context->OMSetRenderTargets(4, targets.data(), depth);
+        }
 
         ComPtr<ID3D11PixelShader> gameShader;
         ComPtr<ID3D11Buffer> gameConstants;
@@ -467,6 +544,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
         context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
         context->PSSetShader(gameShader.Get(), nullptr, 0);
+        if (shadow)
+        {
+            context->OMSetRenderTargets(3, targets.data(), depth);
+            shadowDrawnAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
+        }
 
         return true;
     }

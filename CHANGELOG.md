@@ -8,12 +8,13 @@
   parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the
   surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
   from heights made offline from the game's own terrain normal atlases (`tools/terrain_height`), for Afghanistan and
-  Africa, at most 12 cm of relief and only up close: it fades out over the first few metres and leaves the game's distance
-  rendering alone. **Depth** scales the relief (1 by default), and a terrain without an atlas is drawn by the game.
+  Africa, at most 12 cm of relief and only near the player: it fades out over the first tens of metres and leaves the game's
+  distance rendering alone. **Depth** scales the relief (1 by default), and a terrain without an atlas is drawn by the game.
   Development builds add views of the heights, the texture's offset and a material repeat's size, hot reload of the
   shaders and the atlases, and `tools/terrain_height/materials.json` tunes each material on its own. The relief also takes
   the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and
-  the ground reads as shape rather than as a picture.
+  the ground reads as shape rather than as a picture. The shadows take only the sun's light, so they stay lit by the sky and
+  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat.
 - **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
   MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
   over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the
