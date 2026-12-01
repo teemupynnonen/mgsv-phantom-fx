@@ -3,10 +3,17 @@
 // draws the probe light aside as well, for this to take it out.
 #include "../../../shaders/visibility_march.hlsli"
 
-Texture2D<float4> Diffuse : register(t0); // The game's diffuse light, as the resolve reads it
-Texture2D<float4> Light : register(t1);   // The traced light, in the same units
-Texture2D<float4> Ambient : register(t2); // The game's probe light, which the upscale drew aside
+Texture2D<float4> Diffuse : register(t0);  // The game's diffuse light, as the resolve reads it
+Texture2D<float4> Light : register(t1);    // The traced light, in the same units
+Texture2D<float4> Ambient : register(t2);  // The game's probe light, which the upscale drew aside
+Texture2D<float4> Specular : register(t3); // The game's specular light, as the resolve reads it
 RWTexture2D<float4> OutDiffuse : register(u0);
+RWTexture2D<float4> OutSpecular : register(u1);
+
+float Luminance(float3 colour)
+{
+    return dot(colour, float3(0.2126, 0.7152, 0.0722));
+}
 
 [numthreads(8, 8, 1)]
 void main(uint2 pixel : SV_DispatchThreadID)
@@ -15,5 +22,14 @@ void main(uint2 pixel : SV_DispatchThreadID)
 
     float4 diffuse = Diffuse[pixel];
     float3 direct = max(diffuse.rgb - Ambient[pixel].rgb, 0.0f);
-    OutDiffuse[pixel] = float4(direct * DiffuseScale + Light[pixel].rgb * LightStrength, diffuse.a);
+    float3 lit = direct * DiffuseScale + Light[pixel].rgb * LightStrength;
+    OutDiffuse[pixel] = float4(lit, diffuse.a);
+
+    // The game's specular as dark as the traced diffuse light made the pixel, never brighter. The resolve's occlusion is
+    // white while the traced light runs, and the sky reflection's shadow floor is 1, so a room the rays leave dark kept
+    // the game's full sheen of the sky. Lit by the sun or a lamp, the direct light is in both and the ratio stays near 1.
+    float game = Luminance(diffuse.rgb);
+    float occlusion = game > 1e-5 ? saturate(Luminance(lit) / game) : 1;
+    float4 specular = Specular[pixel];
+    OutSpecular[pixel] = float4(specular.rgb * occlusion, specular.a);
 }
