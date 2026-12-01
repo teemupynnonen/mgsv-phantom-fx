@@ -21,7 +21,7 @@ namespace phantom_fx::visibility_bitmask
 struct Parameters
 {
     std::uint32_t size[2];
-    float radius, maxRadiusPixels, occlusionStrength, lightStrength, diffuseScale, padding;
+    float radius, maxRadiusPixels, occlusionStrength, lightStrength, diffuseScale, specularOcclusion;
 };
 
 using Target = ComputeTexture;

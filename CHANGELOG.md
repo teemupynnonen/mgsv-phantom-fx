@@ -109,6 +109,11 @@
 
 ### Fixed
 
+- **Dark places no longer shine with the game's own specular in ray tracing.** Only in the normal Ray Tracing mode
+  (path tracing traces its own reflections), shelves, crates and floors in a room the rays leave dark kept the game's
+  full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
+  the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface. Path
+  tracing is unchanged.
 - **A fallback for the game's image missing under the HUD in a window larger than the game's resolution.** When
   the game renders below its window's size (borderless, or Windows display scaling), Phantom FX draws the HUD at the
   window's size over the game's image. If that image is found missing for a few frames in a row, the game now draws
