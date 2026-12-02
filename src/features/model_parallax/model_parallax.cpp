@@ -56,12 +56,17 @@ FrameLatch<Latched> latch;
 constexpr UINT ParallaxSlot = 8, SceneSlot = 2, NormalSlot = 1;
 
 // The game's shaders by their DXBC checksum: the walls' fox3ddf_blin_ps, the ground decals' NewTerrain_Decal_ps, and the layered
-// models' fox3ddf_blin_layer_bl_mu_ps (roads), which is the walls' with a colour laid over by a mask; drawn as the walls are.
-enum Variant : std::size_t { Walls, Decals, Layered, VariantCount };
-constexpr std::string_view Checksums[VariantCount]{
-    "3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d", "6e420cff524a7a32de44c16086c96f74"};
+// models' fox3ddf_blin_layer_bl_mu_ps (roads), which is the walls' with a colour laid over by a mask; drawn as the walls are; and
+// the model decals' fox3ddf_blin_decal_ps (patches modelled over the ground), the walls' blended by its alpha; drawn as the ground
+// decals are.
+enum Variant : std::size_t { Walls, Decals, Layered, ModelDecals, VariantCount };
+constexpr std::string_view Checksums[VariantCount]{"3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d",
+    "6e420cff524a7a32de44c16086c96f74", "bc3d6c1b435069f9ec731febaa69eac7"};
 // Where each takes the heights: t3, but for the layered shader, whose layer is there (t0-t4, t15).
-constexpr UINT HeightSlots[VariantCount]{3, 3, 5};
+constexpr UINT HeightSlots[VariantCount]{3, 3, 5, 3};
+
+// The decals blend over what is below: the menu's decal toggle, the relief target written whole where they show, depth not written.
+constexpr bool isDecal(std::size_t variant) { return variant == Decals || variant == ModelDecals; }
 std::array<std::atomic<IUnknown*>, VariantCount> gameShaders{};
 
 struct Parallax
@@ -285,10 +290,12 @@ void ensurePipeline()
         if (!hot[Walls]) hot[Walls] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_BLIN_HLSL, "ps_5_0");
         if (!hot[Decals]) hot[Decals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_DECAL_HLSL, "ps_5_0");
         if (!hot[Layered]) hot[Layered] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_LAYER_HLSL, "ps_5_0");
+        if (!hot[ModelDecals]) hot[ModelDecals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_MODEL_DECAL_HLSL, "ps_5_0");
 #endif
         // The walls' last, so it marks a complete pipeline.
         replacements[Decals] = pixelShader(device.Get(), shaders::Decal, "model-parallax-decal");
         replacements[Layered] = pixelShader(device.Get(), shaders::Layer, "model-parallax-layer");
+        replacements[ModelDecals] = pixelShader(device.Get(), shaders::ModelDecal, "model-parallax-model-decal");
         replacements[Walls] = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
     }
     catch (const std::exception& error)
@@ -347,7 +354,7 @@ void nameWaiting()
     }
 
     std::vector<std::pair<std::uint64_t, Variant>> met;
-    std::vector<std::uint64_t> bare;
+    std::vector<std::pair<std::uint64_t, Variant>> bare;
     {
         std::lock_guard lock(namesMutex);
         for (std::size_t i = 0; i < objects.size(); ++i)
@@ -359,13 +366,14 @@ void nameWaiting()
             if (hasHeights[i] && logged.insert(paths[i]).second) met.emplace_back(paths[i], variant);
 #if PHANTOM_FX_DEV_TOOLS
             // The few ground decals' normal maps, to make heights for (save_texture, then tools/model_height); the walls are too many.
-            if (!hasHeights[i] && paths[i] && variant == Decals && loggedBare.insert(paths[i]).second) bare.push_back(paths[i]);
+            if (!hasHeights[i] && paths[i] && isDecal(variant) && loggedBare.insert(paths[i]).second) bare.emplace_back(paths[i], variant);
 #endif
         }
     }
+    const auto kind = [](Variant variant) { return variant == Decals ? "ground decal" : variant == ModelDecals ? "model decal" : "wall"; };
     for (const auto& [path, variant] : met)
-        log(std::format("Building relief: drawing the {} of normal map {:016x} with their relief.", variant == Decals ? "ground decals" : "walls", path));
-    for (const auto path : bare) log(std::format("Building relief: a ground decal's normal map {:016x} has no heights.", path));
+        log(std::format("Building relief: drawing the {}s of normal map {:016x} with their relief.", kind(variant), path));
+    for (const auto& [path, variant] : bare) log(std::format("Building relief: a {}'s normal map {:016x} has no heights.", kind(variant), path));
 }
 
 #if PHANTOM_FX_DEV_TOOLS
@@ -550,7 +558,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         std::size_t variant = VariantCount;
         for (std::size_t i = 0; i < gameShaders.size(); ++i)
             if (gameShaders[i].load(std::memory_order_relaxed) == bound) variant = i;
-        if (variant == VariantCount || (variant == Decals && !settings.decals)) return false;
+        if (variant == VariantCount || (isDecal(variant) && !settings.decals)) return false;
 
         ComPtr<ID3D11ShaderResourceView> normalView;
         context->PSGetShaderResources(NormalSlot, 1, normalView.GetAddressOf());
@@ -611,8 +619,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (viewportFillsTarget(context) && isGBuffer(3, targets.data(), depth))
         {
             const auto [width, height] = sizeOf(targets[0]);
-            if (variant != Decals && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
-            else if (variant == Decals)
+            if (!isDecal(variant) && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
+            else if (isDecal(variant))
             {
                 context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
                 shadowBlend = withShadow(context, gameBlend.Get());
@@ -622,7 +630,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
         ComPtr<ID3D11DepthStencilState> gameDepth, testDepth;
         UINT stencilRef{};
-        if (variant == Decals)
+        if (isDecal(variant))
         {
             context->OMGetDepthStencilState(gameDepth.GetAddressOf(), &stencilRef);
             testDepth = withoutDepthWrite(context, gameDepth.Get());

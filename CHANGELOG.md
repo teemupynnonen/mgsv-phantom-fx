@@ -4,6 +4,10 @@
 
 ### New
 
+- **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
+  relief too, so their surface stands out and shifts as you move instead of looking painted on. They blend into the
+  ground as the game draws them, and do not cut the decals lying over them.
+
 - **Relief on roads drawn with the game's layered shader, and ground decals that no longer cut each other.** Roads that
   blend a second texture over their own get their heights like walls do, and a ground decal's relief no longer writes
   depth, so a decal laid over another (a tyre-track road over gravel) is not clipped by it.

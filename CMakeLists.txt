@@ -370,6 +370,7 @@ set(PHANTOM_FX_SHADERS
     model_parallax_blin|src/features/model_parallax/shaders/blin.ps.hlsl|ps_5_0
     model_parallax_decal|src/features/model_parallax/shaders/decal.ps.hlsl|ps_5_0
     model_parallax_layer|src/features/model_parallax/shaders/layer.ps.hlsl|ps_5_0
+    model_parallax_model_decal|src/features/model_parallax/shaders/model_decal.ps.hlsl|ps_5_0
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0
