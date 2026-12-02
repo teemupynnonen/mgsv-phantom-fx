@@ -49,17 +49,49 @@ def height_bytes(mips, relief_repeats):
     return b"DDS " + bytes(header) + dx10 + texels + RELIEF_MAGIC + struct.pack("<f", relief_repeats)
 
 
-def make_height(normal, longest, plateau, scale):
+def despiked(z, radius, keep=95.0):
+    """`z` with its peaks over the ground around them (a Gaussian of `radius` texels, wrapping as the texture repeats) eased
+    down to the height most rises reach (the `keep` percentile), and its dents as they were. A rivet or pebble in the normal
+    map integrates into a spike the parallax stretches into a needle, while a crack is a dent and is never touched."""
+    h, w = z.shape
+    f2 = np.fft.fftfreq(w)[None, :] ** 2 + np.fft.fftfreq(h)[:, None] ** 2
+    ground = np.real(np.fft.ifft2(np.fft.fft2(z) * np.exp(-2 * np.pi ** 2 * radius ** 2 * f2)))
+    rise = z - ground
+    cap = max(float(np.percentile(rise[rise > 0], keep)), 1e-6) if (rise > 0).any() else 1e-6
+    return np.where(rise > 0, ground + cap * np.tanh(rise / cap), z)
+
+
+def make_height(normal, longest, plateau, scale, invert=False, despike=0, mirror=False, level=False):
     """Heights from 1 the top to 0 the bottom, the relief in repeats, and how well they hold the normals."""
-    size = normal.shape[0]
-    assert normal.shape[:2] == (size, size) and size & (size - 1) == 0, "the normal map is square, a power of two"
+    rows, width = normal.shape[:2]
+    assert all(n and n & (n - 1) == 0 for n in (rows, width)), "the normal map's sides are powers of two"
     p, q = terrain.slopes(normal[..., 3] * 2 - 1, -(normal[..., 1] * 2 - 1))
-    z = terrain.high_pass(terrain.integrate(p, q), longest * size)
+    if mirror:
+        # A texture that does not repeat across (a road's width): integrated wrapping, its two sides would be one seam, and
+        # the slope between them a ramp down to each edge. Beside its mirror image each side meets itself, so it lies flat.
+        z = terrain.integrate(np.concatenate([p, -p[:, ::-1]], 1), np.concatenate([q, q[:, ::-1]], 1))
+        z = terrain.high_pass(z, longest * max(rows, width))[:, :width]
+    else:
+        z = terrain.high_pass(terrain.integrate(p, q), longest * max(rows, width))
+    if level:
+        # A road's profile across its width (a bevel at its edge, the mean of each column) runs its whole length, and the
+        # parallax makes it a trench; a crack changes along the road and stays.
+        z = z - z.mean(0, keepdims=True)
+    if invert:
+        p, q, z = -p, -q, -z  # The slopes too, so the report still compares like with like
+    if despike > 0:
+        z = despiked(z, despike)
     low, high = np.percentile(z, 0.1), np.percentile(z, 99.9)
     span = max(float(high - low), 1e-6)
     height = terrain.plateaus(np.clip((z - low) / span, 0, 1), plateau)
     angle, agreement = terrain.fidelity(height * span, p, q)
-    return height, min(span / size * scale, DEEPEST_REPEATS), angle, agreement, (p, q)
+    if rows != width:
+        # The add-on's height maps are square (height_map.cpp's layoutOf); the shader samples them by the decal's UV, so a
+        # rectangular map's heights stretched to a square still land on its texels.
+        side = max(rows, width)
+        height = np.asarray(Image.fromarray(height.astype(np.float32), "F").resize((side, side), Image.BICUBIC))
+    # In repeats of the texture's width, the UV's u.
+    return height, min(span / width * scale, DEEPEST_REPEATS), angle, agreement, (p, q)
 
 
 def main():
@@ -70,13 +102,17 @@ def main():
     parser.add_argument("--longest", type=float, default=1.0, help="the longest swell kept, in repeats")
     parser.add_argument("--plateau", type=float, default=0.0, help="flat tops and steep edges, 0 none to 1 all")
     parser.add_argument("--scale", type=float, default=1.0, help="the relief times this")
+    parser.add_argument("--invert", action="store_true", help="the heights upside down: the normals' bumps become dents")
+    parser.add_argument("--despike", type=int, default=0, help="ease down peaks over the ground within this many texels, keeping the dents")
+    parser.add_argument("--mirror", action="store_true", help="the texture does not repeat across its width (a road): no slope from side to side")
+    parser.add_argument("--level", action="store_true", help="no profile across the width (a road's edge bevel), only what changes along it")
     args = parser.parse_args()
 
     terrain.check_integration()
     for entry in args.maps:
         name, _, file = entry.partition("=")
         path_hash = int(name, 16)
-        height, relief, angle, agreement, (p, q) = make_height(read_rgba(file), args.longest, args.plateau, args.scale)
+        height, relief, angle, agreement, (p, q) = make_height(read_rgba(file), args.longest, args.plateau, args.scale, args.invert, args.despike, args.mirror, args.level)
         data = height_bytes(terrain.mips_of(height), relief)
         for out in args.out:
             terrain.write_whole(Path(out) / f"{path_hash:016x}.dds", data)
