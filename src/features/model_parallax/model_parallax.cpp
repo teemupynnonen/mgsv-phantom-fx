@@ -464,6 +464,11 @@ void detach() noexcept
     device.Reset();
     made.reset();
     sunWorld = {};
+    {
+        // The game's blend states belong to the device that made them; a new device may reuse an address.
+        std::lock_guard blends(blendsMutex);
+        shadowBlends.clear();
+    }
 #if PHANTOM_FX_DEV_TOOLS
     for (auto& shader : hot) shader.reset();
 #endif
