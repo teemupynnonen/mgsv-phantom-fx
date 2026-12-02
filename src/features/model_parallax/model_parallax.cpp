@@ -14,6 +14,7 @@
 #include "hot_shader.hpp"
 #endif
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cstdint>
@@ -47,13 +48,14 @@ struct Latched
 
 FrameLatch<Latched> latch;
 
-// Slots fox3ddf_blin_ps leaves free (its disassembly: t0-t2, t15, b0, b4); b2 is the scene's constants, which it does not read but
-// the game binds for every draw of a view, and t1 its normal map.
+// Slots both game shaders leave free (their disassembly: fox3ddf_blin_ps t0-t2, t15, b0, b4; NewTerrain_Decal_ps t0-t2, t15, b3,
+// b4); b2 is the scene's constants, which neither reads but the game binds for every draw of a view, and t1 their normal map.
 constexpr UINT ParallaxSlot = 8, HeightSlot = 3, SceneSlot = 2, NormalSlot = 1;
 
-// fox3ddf_blin_ps by its DXBC checksum.
-constexpr std::string_view Checksum{"3942f4da227e6ac7c19daf284d4d7024"};
-std::atomic<IUnknown*> gameShader{};
+// The game's shaders by their DXBC checksum: the walls' fox3ddf_blin_ps, and the ground decals' NewTerrain_Decal_ps.
+enum Variant : std::size_t { Walls, Decals, VariantCount };
+constexpr std::string_view Checksums[VariantCount]{"3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d"};
+std::array<std::atomic<IUnknown*>, VariantCount> gameShaders{};
 
 struct Parallax
 {
@@ -71,7 +73,7 @@ std::filesystem::path folder;
 // ---- Direct3D, guarded by resourceMutex, never held through a Direct3D call on a recording thread ----
 std::mutex resourceMutex;
 ComPtr<ID3D11Device> device;
-ComPtr<ID3D11PixelShader> replacement;
+std::array<ComPtr<ID3D11PixelShader>, VariantCount> replacements;
 struct Material
 {
     ComPtr<ID3D11ShaderResourceView> heights;
@@ -84,8 +86,8 @@ std::unordered_map<std::uint64_t, Material> materials; // By their normal map's 
 std::optional<ModelParallax> made;
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
-// A dev build reloads the shader as it is saved, and a height file as tools/model_height writes it.
-std::unique_ptr<HotShader> hot;
+// A dev build reloads the shaders as they are saved, and a height file as tools/model_height writes it.
+std::array<std::unique_ptr<HotShader>, VariantCount> hot;
 std::chrono::steady_clock::time_point lastLook;
 #endif
 
@@ -100,8 +102,13 @@ struct Named
     std::uint64_t path{};
 };
 std::unordered_map<std::uintptr_t, Named> named;
-std::unordered_map<std::uintptr_t, ComPtr<ID3D11Resource>> waiting; // Met by a draw, named at the next present
-std::unordered_set<std::uint64_t> logged;                           // Paths with heights the log has named
+struct Met
+{
+    ComPtr<ID3D11Resource> texture;
+    Variant variant{};
+};
+std::unordered_map<std::uintptr_t, Met> waiting; // Met by a draw, named at the next present
+std::unordered_set<std::uint64_t> logged, loggedBare; // Paths the log has named, with heights and without
 constexpr std::size_t MostWaiting = 4096;
 constexpr std::uint64_t NamesKept = 600; // Presents, about ten seconds
 std::uint64_t presents{};
@@ -172,10 +179,10 @@ ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, co
     return buffer;
 }
 
-// Makes the shader and loads every height file once; call with resourceMutex held.
+// Makes the shaders and loads every height file once; call with resourceMutex held.
 void ensurePipeline()
 {
-    if (replacement || !device || hasPipelineFailed) return;
+    if (replacements[Walls] || !device || hasPipelineFailed) return;
 
     try
     {
@@ -196,15 +203,18 @@ void ensurePipeline()
         log(std::format("Building relief: the heights of {} materials in {}.", materials.size(), folder.string()));
 
 #if PHANTOM_FX_DEV_TOOLS
-        if (!hot) hot = std::make_unique<HotShader>(PHANTOM_FX_MODEL_BLIN_HLSL, "ps_5_0");
+        if (!hot[Walls]) hot[Walls] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_BLIN_HLSL, "ps_5_0");
+        if (!hot[Decals]) hot[Decals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_DECAL_HLSL, "ps_5_0");
 #endif
-        // Last, so it marks a complete pipeline.
-        replacement = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
+        // The walls' last, so it marks a complete pipeline.
+        replacements[Decals] = pixelShader(device.Get(), shaders::Decal, "model-parallax-decal");
+        replacements[Walls] = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
     }
     catch (const std::exception& error)
     {
         hasPipelineFailed = true;
         materials.clear();
+        for (auto& shader : replacements) shader.Reset();
         log(std::string("Building relief is unavailable: ") + error.what());
     }
 }
@@ -212,7 +222,7 @@ void ensurePipeline()
 // The constants follow the menu; call with resourceMutex held.
 void ensureParallax(const ModelParallax& settings)
 {
-    if (!replacement || made == settings) return;
+    if (!replacements[Walls] || made == settings) return;
 
     try
     {
@@ -229,7 +239,7 @@ void ensureParallax(const ModelParallax& settings)
 // The normal maps the draws met since the last present, named; and now and then the names that may have gone stale, forgotten.
 void nameWaiting()
 {
-    std::unordered_map<std::uintptr_t, ComPtr<ID3D11Resource>> taken;
+    std::unordered_map<std::uintptr_t, Met> taken;
     {
         std::lock_guard lock(namesMutex);
         taken.swap(waiting);
@@ -254,18 +264,26 @@ void nameWaiting()
         for (std::size_t i = 0; i < objects.size(); ++i) hasHeights[i] = paths[i] && materials.contains(paths[i]);
     }
 
-    std::vector<std::uint64_t> met;
+    std::vector<std::pair<std::uint64_t, Variant>> met;
+    std::vector<std::uint64_t> bare;
     {
         std::lock_guard lock(namesMutex);
         for (std::size_t i = 0; i < objects.size(); ++i)
         {
+            const auto& [texture, variant] = taken[objects[i]];
             auto& name = named[objects[i]];
             name = {.held = nullptr, .path = paths[i]};
-            if (hasHeights[i]) name.held = taken[objects[i]];
-            if (hasHeights[i] && logged.insert(paths[i]).second) met.push_back(paths[i]);
+            if (hasHeights[i]) name.held = texture;
+            if (hasHeights[i] && logged.insert(paths[i]).second) met.emplace_back(paths[i], variant);
+#if PHANTOM_FX_DEV_TOOLS
+            // The few ground decals' normal maps, to make heights for (save_texture, then tools/model_height); the walls are too many.
+            if (!hasHeights[i] && paths[i] && variant == Decals && loggedBare.insert(paths[i]).second) bare.push_back(paths[i]);
+#endif
         }
     }
-    for (const auto path : met) log(std::format("Building relief: drawing the walls of normal map {:016x} with their relief.", path));
+    for (const auto& [path, variant] : met)
+        log(std::format("Building relief: drawing the {} of normal map {:016x} with their relief.", variant == Decals ? "ground decals" : "walls", path));
+    for (const auto path : bare) log(std::format("Building relief: a ground decal's normal map {:016x} has no heights.", path));
 }
 
 #if PHANTOM_FX_DEV_TOOLS
@@ -276,7 +294,7 @@ void reloadChanged()
     std::vector<std::pair<std::uint64_t, std::filesystem::path>> changed;
     {
         std::lock_guard lock(resourceMutex);
-        if (!replacement) return;
+        if (!replacements[Walls]) return;
         on = device;
         for (const auto& [path, file] : heightFiles())
         {
@@ -285,8 +303,9 @@ void reloadChanged()
         }
     }
 
-    ComPtr<ID3D11PixelShader> fresh;
-    if (hot) fresh = hot->takePixelShader(on.Get());
+    std::array<ComPtr<ID3D11PixelShader>, VariantCount> fresh;
+    for (std::size_t i = 0; i < hot.size(); ++i)
+        if (hot[i]) fresh[i] = hot[i]->takePixelShader(on.Get());
     std::vector<std::pair<std::uint64_t, Material>> loaded;
     for (const auto& [path, file] : changed)
     {
@@ -303,7 +322,8 @@ void reloadChanged()
     }
 
     std::lock_guard lock(resourceMutex);
-    if (fresh) replacement = std::move(fresh);
+    for (std::size_t i = 0; i < fresh.size(); ++i)
+        if (fresh[i]) replacements[i] = std::move(fresh[i]);
     for (auto& [path, material] : loaded)
     {
         materials[path] = std::move(material);
@@ -376,12 +396,12 @@ void detach() noexcept
         waiting.clear();
     }
     std::lock_guard lock(resourceMutex);
-    replacement.Reset();
+    for (auto& shader : replacements) shader.Reset();
     materials.clear();
     device.Reset();
     made.reset();
 #if PHANTOM_FX_DEV_TOOLS
-    hot.reset();
+    for (auto& shader : hot) shader.reset();
 #endif
     hasPipelineFailed = false;
     hasNoHeights = false;
@@ -401,7 +421,11 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
     try
     {
         const auto hash = dxbcHashOf(code, size);
-        if (hash && toHex(*hash) == Checksum) gameShader.store(shader, std::memory_order_relaxed);
+        if (!hash) return;
+
+        const auto hex = toHex(*hash);
+        for (std::size_t i = 0; i < gameShaders.size(); ++i)
+            if (hex == Checksums[i]) gameShaders[i].store(shader, std::memory_order_relaxed);
     }
     catch (...)
     {
@@ -416,7 +440,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (!isRunning) return false;
 
         auto* bound = shader.object();
-        if (!bound || bound != gameShader.load(std::memory_order_relaxed)) return false;
+        if (!bound) return false;
+
+        std::size_t variant = VariantCount;
+        for (std::size_t i = 0; i < gameShaders.size(); ++i)
+            if (gameShaders[i].load(std::memory_order_relaxed) == bound) variant = i;
+        if (variant == VariantCount || (variant == Decals && !settings.decals)) return false;
 
         ComPtr<ID3D11ShaderResourceView> normalView;
         context->PSGetShaderResources(NormalSlot, 1, normalView.GetAddressOf());
@@ -432,7 +461,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             if (found == named.end())
             {
                 // Named at the next present; the game draws it meanwhile.
-                if (waiting.size() < MostWaiting) waiting.try_emplace(object, normalMap);
+                if (waiting.size() < MostWaiting) waiting.try_emplace(object, Met{normalMap, static_cast<Variant>(variant)});
                 return false;
             }
             path = found->second.path;
@@ -445,9 +474,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         {
             std::lock_guard lock(resourceMutex);
             const auto material = materials.find(path);
-            if (!replacement || material == materials.end() || !material->second.parallax) return false;
+            if (!replacements[variant] || material == materials.end() || !material->second.parallax) return false;
 
-            ours = replacement;
+            ours = replacements[variant];
             heights = material->second.heights;
             parallax = material->second.parallax;
         }

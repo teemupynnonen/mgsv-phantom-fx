@@ -368,6 +368,7 @@ set(PHANTOM_FX_SHADERS
     terrain_parallax|src/features/terrain_parallax/shaders/terrain.ps.hlsl|ps_5_0
     terrain_parallax_near|src/features/terrain_parallax/shaders/terrain_near.ps.hlsl|ps_5_0
     model_parallax_blin|src/features/model_parallax/shaders/blin.ps.hlsl|ps_5_0
+    model_parallax_decal|src/features/model_parallax/shaders/decal.ps.hlsl|ps_5_0
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0

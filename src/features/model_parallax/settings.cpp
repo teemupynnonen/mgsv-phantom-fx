@@ -30,6 +30,11 @@ void describe(ModelParallax& parallax, SettingVisitor& visit)
             .keywords = "parallax occlusion mapping pom building wall brick stone relief depth height",
             .effect = Effect::ModelParallax,
             .needsSupportedBuild = true});
+    visit.toggle(parallax.decals,
+        {.iniKey = "model_parallax_decals",
+            .label = "Ground decals",
+            .tip = "The same relief on the stone paths and patches laid over the ground, on the ones the add-on has heights for.",
+            .visible = parallax.on});
     visit.slider(parallax.depth,
         {.iniKey = "model_parallax_depth",
             .label = "Depth",

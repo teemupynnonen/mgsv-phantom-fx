@@ -9,6 +9,10 @@
   normal map's path in the game, so the bricks stand out of the wall and shift as you move instead of looking painted on.
   First on the brick walls in Africa; any other model is drawn by the game. **Depth** scales the relief (1 by default).
 
+- **Building relief: Ground decals, a toggle of its own.** The stone paths and patches the game lays over the ground get the
+  same relief, so a flagstone path's stones stand up out of the dirt instead of looking printed on it. Off by default, and
+  only on the decals that have heights; any other is drawn by the game.
+
 - **Ground relief: the terrain's stones and cracks now stand out of the ground.** The ground's shaders are rebuilt with
   parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the
   surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
