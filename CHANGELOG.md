@@ -28,7 +28,9 @@
   Development builds add hot reload of the shaders and the atlases, and `tools/terrain_height/materials.json` tunes each material on its own. The relief also takes
   the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and
   the ground reads as shape rather than as a picture. The shadows take only the sun's light, so they stay lit by the sky and
-  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat.
+  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat. With
+  **Ambient occlusion (GTVBAO)** on, the occlusion sees the relief too: the gaps between stones and the foot of rocks darken
+  under the sky's light, where before it saw the ground flat.
 - **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
   MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
   over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the
