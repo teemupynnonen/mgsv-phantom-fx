@@ -597,11 +597,36 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSGetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
         context->PSGetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
 
+        const auto drawGround = [&] {
+            if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
+            else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+        };
+
+        // Raised to the stones' tops under the characters alone, so the stones hide their feet but not the leaves lying among them
+        // (passes/relief_target.hpp, "Feet, not leaves"); at the mesh's depth elsewhere. Each pixel is shaded by one of the two.
+        ComPtr<ID3D11DepthStencilState> elsewhere, underCharacters;
+        if (reliefDepthState && relief_target::marksCharacters())
+        {
+            elsewhere = relief_target::onCharacters(reliefDepthState.Get(), false);
+            underCharacters = relief_target::onCharacters(reliefDepthState.Get(), true);
+        }
+
         context->PSSetShader(ours.Get(), nullptr, 0);
-        context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[isMainGBuffer ? 1 : 0].GetAddressOf());
         context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
-        if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
-        else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+        if (elsewhere && underCharacters)
+        {
+            context->OMSetDepthStencilState(elsewhere.Get(), relief_target::CharacterStencil);
+            context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[0].GetAddressOf());
+            drawGround();
+            context->OMSetDepthStencilState(underCharacters.Get(), relief_target::CharacterStencil);
+            context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[1].GetAddressOf());
+            drawGround();
+        }
+        else
+        {
+            context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[isMainGBuffer ? 1 : 0].GetAddressOf());
+            drawGround();
+        }
 
         context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
         context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());

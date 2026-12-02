@@ -113,6 +113,7 @@ void registerDrawOwners()
     drawIndexedOwners.add(55, "clouds", clouds::draw);
     drawIndexedOwners.add(57, "terrain parallax", terrain_parallax::draw);
     drawIndexedOwners.add(58, "model parallax", model_parallax::draw);
+    drawIndexedOwners.add(59, "relief character mark", relief_target::markCharacter);
     drawIndexedOwners.add(60, "upscaler", upscaler::draw);
 }
 

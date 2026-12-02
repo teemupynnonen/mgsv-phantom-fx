@@ -4,6 +4,15 @@
 #include <wrl/client.h>
 #include <cstdint>
 
+namespace phantom_fx::ui_redirect
+{
+struct DrawCall;
+}
+namespace phantom_fx::game_shaders
+{
+class DrawnShader;
+}
+
 // What the relief drawn into the main view's G-buffer knows and the lighting after it does not: the ground's and the walls'
 // parallax occlusion mapping (features/terrain_parallax, features/model_parallax) draw it as a fourth target beside the G-buffer.
 // x how much of the sun the stones take, y the depth the relief drew the pixel at, so a reader takes a pixel something else drew
@@ -32,6 +41,21 @@ void recorded(std::uint64_t into, std::uint64_t from) noexcept;
 void forget(std::uint64_t contextOrList) noexcept;
 // Before the immediate `context` runs `list`.
 void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept;
+
+// ---- Feet, not leaves ----
+// The game draws everything that stands on the ground before the ground. Raised to its stones' tops everywhere, the ground hides
+// the leaves and litter lying on it as it hides the feet among the stones. So the characters' draws mark this bit of the stencil
+// where they are drawn, the ground is raised there alone and drawn at its mesh's depth elsewhere, and the bit is cleared when the
+// ground's depth is put back (executing). The game's stencil reads never take it: a state that would is drawn unmarked (logged).
+constexpr UINT8 CharacterStencil = 0x80;
+// A draw owner, while the ground relief draws (as the game's object constants are kept for it): a skinned model's draw into the main
+// view's G-buffer, drawn with the bit set where it passes; false for any other, or when its state cannot carry the bit.
+bool markCharacter(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
+// Whether the characters are being marked: the ground is split by the bit, else raised everywhere as before.
+bool marksCharacters() noexcept;
+// The ground's depth state `state` tested, with the reference CharacterStencil, where a character was drawn (`characters`) or
+// where none was; null when `state` uses the stencil itself.
+Microsoft::WRL::ComPtr<ID3D11DepthStencilState> onCharacters(ID3D11DepthStencilState* state, bool characters);
 
 void present() noexcept;
 // Releases it; only when no Direct3D work can run (device teardown, unload).
