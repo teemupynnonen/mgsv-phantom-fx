@@ -8,6 +8,8 @@
 #include "hresult.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
+#include "passes/relief_target.hpp"
+#include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "shader_bytecode.hpp"
 #if PHANTOM_FX_DEV_TOOLS
@@ -61,9 +63,20 @@ struct Parallax
 {
     float relief; // In repeats, times the menu's depth
     float steps, view, heightSize;
+    std::array<float, 3> sun; // Towards it, in the world
+    float padding{};
 };
 
-static_assert(sizeof(Parallax) == 16, "The shader's Parallax is one register.");
+static_assert(sizeof(Parallax) == 32, "The shader's Parallax is two registers.");
+
+// What the constants were made from: the menu, and the sun, remade when it moves by more than a degree.
+struct Made
+{
+    ModelParallax settings;
+    std::array<float, 3> sun{};
+
+    bool operator==(const Made&) const = default;
+};
 
 // The march's most steps, at a grazing view; a third of them looking straight at the surface.
 constexpr float Steps = 24.0f;
@@ -83,7 +96,8 @@ struct Material
     std::filesystem::file_time_type written{};
 };
 std::unordered_map<std::uint64_t, Material> materials; // By their normal map's path hash
-std::optional<ModelParallax> made;
+std::optional<Made> made;
+std::array<float, 3> sunWorld{}; // Towards the sun, in the world; zero before a sun pass has carried it
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and a height file as tools/model_height writes it.
@@ -112,6 +126,37 @@ std::unordered_set<std::uint64_t> logged, loggedBare; // Paths the log has named
 constexpr std::size_t MostWaiting = 4096;
 constexpr std::uint64_t NamesKept = 600; // Presents, about ten seconds
 std::uint64_t presents{};
+
+// The game's decal blend states, each with a fourth target the decal writes whole where it shows, by an alpha of 0 or 1
+// (passes/relief_target.hpp; shaders/decal.ps.hlsl). Keyed by the game's state, held so its address is not reused for another.
+std::mutex blendsMutex;
+std::unordered_map<ID3D11BlendState*, std::pair<ComPtr<ID3D11BlendState>, ComPtr<ID3D11BlendState>>> shadowBlends;
+
+ComPtr<ID3D11BlendState> withShadow(ID3D11DeviceContext* context, ID3D11BlendState* game)
+{
+    if (!game) return {};
+    {
+        std::lock_guard lock(blendsMutex);
+        if (const auto found = shadowBlends.find(game); found != shadowBlends.end()) return found->second.second;
+    }
+
+    D3D11_BLEND_DESC desc{};
+    game->GetDesc(&desc);
+    if (!desc.IndependentBlendEnable)
+        for (std::size_t i = 1; i < 3; ++i) desc.RenderTarget[i] = desc.RenderTarget[0];
+    desc.IndependentBlendEnable = TRUE;
+    desc.RenderTarget[3] = {TRUE, D3D11_BLEND_SRC_ALPHA, D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_BLEND_SRC_ALPHA,
+        D3D11_BLEND_INV_SRC_ALPHA, D3D11_BLEND_OP_ADD, D3D11_COLOR_WRITE_ENABLE_ALL};
+    ComPtr<ID3D11Device> on;
+    context->GetDevice(on.GetAddressOf());
+    ComPtr<ID3D11BlendState> ours;
+    check(on->CreateBlendState(&desc, ours.GetAddressOf()), "Creating a ground decal's shadow blend");
+
+    std::lock_guard lock(blendsMutex);
+    shadowBlends.try_emplace(game, game, ours);
+
+    return ours;
+}
 
 std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
 {
@@ -160,11 +205,12 @@ Material loadMaterial(ID3D11Device* on, const std::filesystem::path& file)
     return material;
 }
 
-ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, const ModelParallax& settings)
+ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, const Made& wanted)
 {
-    Parallax values{.relief = material.reliefRepeats * settings.depth, .steps = Steps, .view = 0.0f, .heightSize = static_cast<float>(material.size)};
+    Parallax values{.relief = material.reliefRepeats * wanted.settings.depth, .steps = Steps, .view = 0.0f,
+        .heightSize = static_cast<float>(material.size), .sun = wanted.sun};
 #if PHANTOM_FX_DEV_TOOLS
-    values.view = static_cast<float>(settings.view);
+    values.view = static_cast<float>(wanted.settings.view);
 #endif
 
     D3D11_BUFFER_DESC desc{};
@@ -219,15 +265,16 @@ void ensurePipeline()
     }
 }
 
-// The constants follow the menu; call with resourceMutex held.
+// The constants follow the menu and the sun; call with resourceMutex held.
 void ensureParallax(const ModelParallax& settings)
 {
-    if (!replacements[Walls] || made == settings) return;
+    const Made wanted{settings, sunWorld};
+    if (!replacements[Walls] || made == wanted) return;
 
     try
     {
-        for (auto& [path, material] : materials) material.parallax = makeParallax(device.Get(), material, settings);
-        made = settings;
+        for (auto& [path, material] : materials) material.parallax = makeParallax(device.Get(), material, wanted);
+        made = wanted;
     }
     catch (const std::exception& error)
     {
@@ -364,6 +411,22 @@ void present() noexcept
     latch.present();
     if (!latch.latest().isRunning) return;
 
+    // The sun, from the game's sun pass, as the ground's relief takes it: the constants remade when it moves by more than a degree.
+    if (const auto sun = sun_light_pass::sunDirectionWorld())
+    {
+        const auto length = std::sqrt((*sun)[0] * (*sun)[0] + (*sun)[1] * (*sun)[1] + (*sun)[2] * (*sun)[2]);
+        if (length > 1e-6f)
+        {
+            const std::array<float, 3> world{(*sun)[0] / length, (*sun)[1] / length, (*sun)[2] / length};
+            std::lock_guard lock(resourceMutex);
+            if (sunWorld[0] * world[0] + sunWorld[1] * world[1] + sunWorld[2] * world[2] < 0.9998f)
+            {
+                sunWorld = world;
+                ensureParallax(latch.latest().settings);
+            }
+        }
+    }
+
     try
     {
         nameWaiting();
@@ -400,6 +463,7 @@ void detach() noexcept
     materials.clear();
     device.Reset();
     made.reset();
+    sunWorld = {};
 #if PHANTOM_FX_DEV_TOOLS
     for (auto& shader : hot) shader.reset();
 #endif
@@ -490,7 +554,39 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             return false;
         }
 
+        // In the main view's G-buffer the walls write their stones' occlusion beside it, for the light that cannot see the relief
+        // (passes/relief_target.hpp). The ground decals blend: they write theirs whole where they show, the ground's elsewhere.
+        std::array<ID3D11RenderTargetView*, 4> targets{};
+        ID3D11DepthStencilView* depth{};
+        context->OMGetRenderTargets(3, targets.data(), &depth);
+        std::array<ComPtr<ID3D11RenderTargetView>, 3> heldTargets;
+        for (std::size_t i = 0; i < heldTargets.size(); ++i) heldTargets[i].Attach(targets[i]);
+        ComPtr<ID3D11DepthStencilView> heldDepth;
+        heldDepth.Attach(depth);
+        ComPtr<ID3D11RenderTargetView> relief;
+        ComPtr<ID3D11BlendState> gameBlend, shadowBlend;
+        float blendFactor[4]{};
+        UINT sampleMask{};
+        if (viewportFillsTarget(context) && isGBuffer(3, targets.data(), depth))
+        {
+            const auto [width, height] = sizeOf(targets[0]);
+            if (variant == Walls && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
+            else if (variant == Decals)
+            {
+                context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
+                shadowBlend = withShadow(context, gameBlend.Get());
+                if (shadowBlend) relief = relief_target::forDraw(context, width, height, false);
+            }
+        }
+
         const performance::Timed timed(context, performance::Pass::ModelParallax);
+
+        if (relief)
+        {
+            targets[3] = relief.Get();
+            context->OMSetRenderTargets(4, targets.data(), depth);
+            if (shadowBlend) context->OMSetBlendState(shadowBlend.Get(), blendFactor, sampleMask);
+        }
 
         ComPtr<ID3D11PixelShader> gameShaderBound;
         ComPtr<ID3D11Buffer> gameConstants;
@@ -508,6 +604,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
         context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
         context->PSSetShader(gameShaderBound.Get(), nullptr, 0);
+        if (relief) context->OMSetRenderTargets(3, targets.data(), depth);
+        if (shadowBlend) context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
 
         return true;
     }

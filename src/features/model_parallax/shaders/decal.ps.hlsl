@@ -29,10 +29,15 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
+    // passes/relief_target.hpp, in the main view alone: x the sun the stones take, y below zero to mark the decal's own (it draws no
+    // depth to be found by), z the sky they leave; in place of the ground's where the decal shows, w 1 there and 0 elsewhere.
+    float4 relief : SV_Target3;
+    float depth : SV_DepthGreaterEqual; // Where the eye meets the relief, so a foot among the stones is hidden behind them
 };
 
-// Every input in the game's vertex shader's order, so each lands in its register: TEXCOORD0 and 1 share one.
-Output main(float4 position : SV_Position, float4 color : COLOR0, float2 unused : TEXCOORD0, float2 along : TEXCOORD1,
+// Every input in the game's vertex shader's order, so each lands in its register: TEXCOORD0 and 1 share one. The position
+// centroid, as a depth written nearer-or-equal needs; without multisampling, the pixel's centre as before.
+Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float2 unused : TEXCOORD0, float2 along : TEXCOORD1,
     float3 world : TEXCOORD2, float3 tangentToView0 : TEXCOORD5, float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7,
     float4 clip : TEXCOORD3)
 {
@@ -43,8 +48,8 @@ Output main(float4 position : SV_Position, float4 color : COLOR0, float2 unused 
     const float2 uv = float2(u, v) * m_materials[4].xy + m_materials[4].zw;
 
     const float2 uvDx = ddx_fine(uv), uvDy = ddy_fine(uv);
-    float reliefDepth;
-    const float2 marched = March(position, uv, uvDx, uvDy, reliefDepth);
+    float reliefDepth, hitDepth, occlusion, shadow;
+    const float2 marched = March(position, uv, uvDx, uvDy, reliefDepth, hitDepth, occlusion, shadow);
 
     // ---- alphaTest: the vertex's alpha through the dither; then the clip planes ----
     const float mask = g_tex_mesh.Sample(g_samplerPoint_Wrap, (position.xy - 0.5f) * 0.125f).x;
@@ -70,5 +75,9 @@ Output main(float4 position : SV_Position, float4 color : COLOR0, float2 unused 
     output.color0 = float4(ViewColor(albedoColor.xyz, marched, uv, reliefDepth), alpha);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), m_materials[5].y * alpha);
     output.color2 = float4(srm, m_materials[5].x, alpha >= 0.5f ? 1.0f : 0.0f);
+    // Whole or not at all: the marker in y cannot be blended. Where the decal shows its stones, they are what the eye sees.
+    output.relief = float4(1.0f - shadow, -1.0f, occlusion, alpha >= 0.5f ? 1.0f : 0.0f);
+    // Raised as far as the decal shows: its faded edges, nearly see-through, would otherwise hide a foot behind stones not drawn.
+    output.depth = lerp(position.z, hitDepth, saturate(alpha * 2.0f));
     return output;
 }

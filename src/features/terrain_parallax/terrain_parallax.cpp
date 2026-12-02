@@ -8,6 +8,7 @@
 #include "game_shaders.hpp"
 #include "hresult.hpp"
 #include "log.hpp"
+#include "passes/relief_target.hpp"
 #include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "shader_bytecode.hpp"
@@ -32,6 +33,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -62,8 +64,9 @@ struct Parallax
 {
     float depth[MaterialCount]; // In metres
     float steps, view, worldMetres;
-    // A float3 may not straddle a 16-byte register in the shader, so this fills one first and the sun starts at c5.
-    float padding0;
+    // A float3 may not straddle a 16-byte register in the shader, so this fills one first and the sun starts at c5: 1 where the
+    // shader writes the relief's depth, the main view's G-buffer.
+    float writesDepth;
     float sun[3]; // Towards the sun, in the world; each draw turns it by its own view matrix
     float padding1;
 };
@@ -94,7 +97,9 @@ struct MapResources
     const TerrainMap* map{};
     Heights heights;
     std::array<float, MaterialCount> depthMetres{}; // Each material's relief, times the menu's depth
-    ComPtr<ID3D11Buffer> parallax; // Remade when the menu or the sun changes
+    // Remade when the menu or the sun changes: [1] for the main view's G-buffer, which takes the relief's depth; [0] for the others,
+    // as the shadow cascades, whose projection the march's depth does not follow.
+    std::array<ComPtr<ID3D11Buffer>, 2> parallax;
     std::filesystem::file_time_type written{};
 };
 std::vector<MapResources> maps;
@@ -106,11 +111,6 @@ struct Made
     bool operator==(const Made&) const = default;
 };
 std::optional<Made> made;
-// The stones' shadow on the sun, drawn beside the G-buffer for the sun pass (sunShadow): x how much of the sun they take, y the
-// depth the terrain drew it at, so a pixel something else drew over later is left alone. Not in the albedo: there it took the
-// sky's light too, and shadowed stones in the game's own shadows.
-DrawTarget shadowTarget;
-std::atomic<std::uint64_t> presents{}, shadowDrawnAt{~0ull};
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
 #if PHANTOM_FX_DEV_TOOLS
 // A dev build reloads the shaders as they are saved, and an atlas as tools/terrain_height writes it.
@@ -151,9 +151,9 @@ Heights loadHeights(ID3D11Device* on, const std::filesystem::path& file)
 
 // Made whole, with the sun in it: a buffer written while the frame is recorded would carry whichever write came last by the time it
 // is drawn.
-ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& settings, const std::array<float, 3>& sun)
+ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& settings, const std::array<float, 3>& sun, bool writesDepth)
 {
-    Parallax values{.steps = Steps, .worldMetres = resources.map->worldScale[0], .sun = {sun[0], sun[1], sun[2]}};
+    Parallax values{.steps = Steps, .worldMetres = resources.map->worldScale[0], .writesDepth = writesDepth ? 1.0f : 0.0f, .sun = {sun[0], sun[1], sun[2]}};
     values.view = static_cast<float>(settings.view);
     for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
 
@@ -191,19 +191,36 @@ void readSun()
     if (moved) log(std::format("Ground relief: the sun at {} {} {} in the world.", world[0], world[1], world[2]));
 }
 
-// Whether the bound blend writes a fourth target whole: the game's terrain draws without blending, but a state that blends
-// or masks it would lose the shadow.
-bool writesFourthTarget(ID3D11DeviceContext* context)
+// The game's depth states, each with its equal test turned to nearer-or-equal (reversed depth: greater), so the relief's depth,
+// nearer than the depth the game drew first, passes. Keyed by the game's state, held so its address is not reused for another.
+std::mutex depthStatesMutex;
+std::unordered_map<ID3D11DepthStencilState*, std::pair<ComPtr<ID3D11DepthStencilState>, ComPtr<ID3D11DepthStencilState>>> depthStates;
+
+// Null when the game's state tests anything but equal: the depth is written as the game's test lets it.
+ComPtr<ID3D11DepthStencilState> nearerOrEqual(ID3D11DepthStencilState* game)
 {
-    ComPtr<ID3D11BlendState> blend;
-    context->OMGetBlendState(blend.GetAddressOf(), nullptr, nullptr);
-    if (!blend) return true;
+    if (!game) return {};
+    {
+        std::lock_guard lock(depthStatesMutex);
+        if (const auto found = depthStates.find(game); found != depthStates.end()) return found->second.second;
+    }
 
-    D3D11_BLEND_DESC desc{};
-    blend->GetDesc(&desc);
-    const auto& target = desc.RenderTarget[desc.IndependentBlendEnable ? 3 : 0];
+    D3D11_DEPTH_STENCIL_DESC desc{};
+    game->GetDesc(&desc);
+    ComPtr<ID3D11DepthStencilState> nearer;
+    if (desc.DepthEnable && desc.DepthFunc == D3D11_COMPARISON_EQUAL)
+    {
+        desc.DepthFunc = D3D11_COMPARISON_GREATER_EQUAL;
+        ComPtr<ID3D11Device> on;
+        game->GetDevice(on.GetAddressOf());
+        check(on->CreateDepthStencilState(&desc, nearer.GetAddressOf()), "Creating the terrain's relief depth test");
+        logOnce("Ground relief: the ground's depth is the relief's, tested nearer or equal where the game tested equal.");
+    }
 
-    return !target.BlendEnable && target.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
+    std::lock_guard lock(depthStatesMutex);
+    depthStates.try_emplace(game, game, nearer);
+
+    return nearer;
 }
 
 std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
@@ -272,7 +289,7 @@ void ensureParallax(const TerrainParallax& settings)
         for (auto& resources : maps)
         {
             for (std::size_t i = 0; i < MaterialCount; ++i) resources.depthMetres[i] = resources.heights.reliefMetres[i] * wanted.depth;
-            resources.parallax = makeParallax(resources, wanted, sun);
+            resources.parallax = {makeParallax(resources, wanted, sun, false), makeParallax(resources, wanted, sun, true)};
         }
         made = wanted;
     }
@@ -344,7 +361,7 @@ void reloadChanged()
         {
             try
             {
-                fresher.parallax = makeParallax(fresher, *made, made->sun);
+                fresher.parallax = {makeParallax(fresher, *made, made->sun, false), makeParallax(fresher, *made, made->sun, true)};
             }
             catch (const std::exception& error)
             {
@@ -364,23 +381,6 @@ void reloadChanged()
     ensureParallax(latch.latest().settings);
 }
 #endif
-}
-
-Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sunShadow(UINT width, UINT height) noexcept
-{
-    // This frame's or the last: the game records the sun pass and the terrain on threads of their own, so the sun pass may be
-    // recorded before this frame's terrain is, though it is drawn after it.
-    if (!latch.latest().isRunning || presents.load(std::memory_order_relaxed) - shadowDrawnAt.load(std::memory_order_relaxed) > 1) return {};
-
-    std::lock_guard lock(resourceMutex);
-    if (shadowTarget.width != width || shadowTarget.height != height)
-    {
-        logOnce(std::format("Ground relief: its stones' shadow is {}x{}, the sun pass's depth {}x{}; they cast none.", shadowTarget.width,
-            shadowTarget.height, width, height));
-        return {};
-    }
-
-    return shadowTarget.view;
 }
 
 void initialize(const std::filesystem::path& addonDirectory) noexcept
@@ -414,7 +414,6 @@ void configure(const Configuration& configuration) noexcept
 
 void present() noexcept
 {
-    presents.fetch_add(1, std::memory_order_relaxed);
     latch.present();
 #if PHANTOM_FX_DEV_TOOLS
     // A second between looks: a file's time is cheap, but not every frame.
@@ -434,10 +433,13 @@ void present() noexcept
 
 void detach() noexcept
 {
+    {
+        std::lock_guard lock(depthStatesMutex);
+        depthStates.clear();
+    }
     std::lock_guard lock(resourceMutex);
     for (auto& shader : replacements) shader.Reset();
     maps.clear();
-    shadowTarget = {};
     device.Reset();
     made.reset();
     {
@@ -507,7 +509,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
         ComPtr<ID3D11PixelShader> ours;
         ComPtr<ID3D11ShaderResourceView> heights;
-        ComPtr<ID3D11Buffer> parallax;
+        std::array<ComPtr<ID3D11Buffer>, 2> parallax;
         {
             std::lock_guard lock(resourceMutex);
             if (!replacements[variant]) return false;
@@ -525,7 +527,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             logOnce(std::format("Ground relief: no {} in {}; the game draws that map's ground.", map->file, folder.string()));
             return false;
         }
-        if (!parallax) return false; // Its constants are not made yet, or failed (logged): the game draws it meanwhile
+        if (!parallax[0] || !parallax[1]) return false; // Its constants are not made yet, or failed (logged): the game draws it meanwhile
 
         // The sun, and with it the constants when it has moved: a buffer made whole, never one written mid frame.
         {
@@ -552,26 +554,31 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         heldDepth.Attach(depth);
         ComPtr<ID3D11RenderTargetView> shadow;
         const bool isMainView = viewportFillsTarget(context);
-        if (isMainView && !isGBuffer(3, targets.data(), depth))
+        const bool isMainGBuffer = isMainView && isGBuffer(3, targets.data(), depth);
+        if (isMainView && !isMainGBuffer)
         {
             const auto first = textureDesc(targets[0]);
             logOnce(std::format("Ground relief: the terrain draws into {}x{} (format {}, depth {}), not the G-buffer; its stones cast no shadows.",
                 first.Width, first.Height, static_cast<int>(first.Format), depth ? "bound" : "none"));
         }
-        if (isMainView && isGBuffer(3, targets.data(), depth))
+        if (isMainGBuffer)
         {
-            if (!writesFourthTarget(context)) logOnce("Ground relief: the terrain draws with a blend that would lose its stones' shadows; they cast none.");
+            if (!relief_target::writesWhole(context)) logOnce("Ground relief: the terrain draws with a blend that would lose its stones' shadows; they cast none.");
             else
             {
                 const auto [width, height] = sizeOf(targets[0]);
-                std::lock_guard lock(resourceMutex);
-                if (device)
-                {
-                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32_FLOAT, "Creating the terrain's sun shadow");
-                    shadow = shadowTarget.target;
-                }
-                logOnce(std::format("Ground relief: its stones' shadow on the sun drawn at {}x{}.", width, height));
+                shadow = relief_target::forDraw(context, width, height, true);
             }
+        }
+
+        // The main view's G-buffer takes the relief's depth too. The game drew the terrain's depth first and draws its colour where
+        // the depth is equal: the relief, nearer than the mesh, is let through where nothing nearer was drawn.
+        ComPtr<ID3D11DepthStencilState> gameDepthState, reliefDepthState;
+        UINT stencilRef{};
+        if (isMainGBuffer)
+        {
+            context->OMGetDepthStencilState(gameDepthState.GetAddressOf(), &stencilRef);
+            reliefDepthState = nearerOrEqual(gameDepthState.Get());
         }
 
         const performance::Timed timed(context, performance::Pass::TerrainParallax);
@@ -581,6 +588,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             targets[3] = shadow.Get();
             context->OMSetRenderTargets(4, targets.data(), depth);
         }
+        if (reliefDepthState) context->OMSetDepthStencilState(reliefDepthState.Get(), stencilRef);
 
         ComPtr<ID3D11PixelShader> gameShader;
         ComPtr<ID3D11Buffer> gameConstants;
@@ -590,7 +598,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSGetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
 
         context->PSSetShader(ours.Get(), nullptr, 0);
-        context->PSSetConstantBuffers(ParallaxSlot, 1, parallax.GetAddressOf());
+        context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[isMainGBuffer ? 1 : 0].GetAddressOf());
         context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
         if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
         else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
@@ -598,11 +606,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
         context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
         context->PSSetShader(gameShader.Get(), nullptr, 0);
-        if (shadow)
-        {
-            context->OMSetRenderTargets(3, targets.data(), depth);
-            shadowDrawnAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
-        }
+        if (reliefDepthState) context->OMSetDepthStencilState(gameDepthState.Get(), stencilRef);
+        if (shadow) context->OMSetRenderTargets(3, targets.data(), depth);
 
         return true;
     }

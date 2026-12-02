@@ -52,6 +52,7 @@
 #include "passes/local_light_pass.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
+#include "passes/relief_target.hpp"
 #include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "remaster/remaster.hpp"
@@ -577,6 +578,8 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     {
         // The frame's timing starts before DLSS, which runs here.
         performance::executing(secondary->get_native());
+        // First: the ground's depth put back after the list that raised it, before this one draws on it.
+        relief_target::executing(native(list), secondary->get_native());
         upscaler::executing(native(list), secondary->get_native());
         // Before the kick: the ray-traced scene's plane and the guides take the sea when its list ran.
         sea::executing(native(list), secondary->get_native());
@@ -596,6 +599,7 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     local_lights::recorded(list->get_native(), secondary->get_native());
     sea::recorded(list->get_native(), secondary->get_native());
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
+    relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
     sun_contact_shadows::contextFinished(native(secondary));
     lamp_contact_shadows::contextFinished(native(secondary));
@@ -609,6 +613,7 @@ void onDestroyCommandList(command_list* list)
     local_lights::forget(list->get_native());
     sea::forget(list->get_native());
     forward_surfaces::forget(list->get_native());
+    relief_target::forget(list->get_native());
 }
 
 // With frame generation the game's swap chain is the presenter's stand-in, whose Present follows.

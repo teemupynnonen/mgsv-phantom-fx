@@ -31,15 +31,20 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
+    // passes/relief_target.hpp, in the main view alone: x the sun the bricks take, y this depth, z the sky they leave,
+    // w the mesh's own depth.
+    float4 relief : SV_Target3;
+    float depth : SV_DepthGreaterEqual; // Where the eye meets the relief, so a foot among the bricks is hidden behind them
 };
 
-// Every input in the game's vertex shader's order, so each lands in its register.
-Output main(float4 position : SV_Position, float4 color : COLOR0, float2 uv : TEXCOORD0, float3 tangentToView0 : TEXCOORD5,
+// Every input in the game's vertex shader's order, so each lands in its register. The position centroid, as a depth written
+// nearer-or-equal needs; without multisampling, the pixel's centre as before.
+Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float2 uv : TEXCOORD0, float3 tangentToView0 : TEXCOORD5,
     float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7)
 {
     const float2 uvDx = ddx_fine(uv), uvDy = ddy_fine(uv);
-    float reliefDepth;
-    const float2 marched = March(position, uv, uvDx, uvDy, reliefDepth);
+    float reliefDepth, hitDepth, occlusion, shadow;
+    const float2 marched = March(position, uv, uvDx, uvDy, reliefDepth, hitDepth, occlusion, shadow);
 
     // ---- The game's fetches, at the marched point, with the pixel's own gradients so mips do not jump at the relief's edges ----
     const float4 albedo = g_tex_diffuse.SampleGrad(g_sampler_diffuse, marched, uvDx, uvDy);
@@ -62,5 +67,7 @@ Output main(float4 position : SV_Position, float4 color : COLOR0, float2 uv : TE
     output.color0 = float4(outAlbedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), srm.z);
     output.color2 = float4(srm.y, srm.x, m_materials[0].x, 0.0f);
+    output.relief = float4(1.0f - shadow, hitDepth, occlusion, position.z);
+    output.depth = hitDepth;
     return output;
 }

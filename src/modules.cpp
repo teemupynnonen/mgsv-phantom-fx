@@ -22,6 +22,7 @@
 #include "features/volumetric_fog/atmosphere.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/model_parallax/model_parallax.hpp"
+#include "passes/relief_target.hpp"
 #include "features/water_caustics/water_caustics.hpp"
 #include "passes/contact_shadow_trace.hpp"
 #include "passes/indirect_light_pass.hpp"
@@ -80,6 +81,7 @@ constexpr Module Modules[]{
     {.attach = withDevice<water_caustics::attach>, .configure = water_caustics::configure, .present = water_caustics::present, .detach = water_caustics::detach},
     {.attach = withDevice<terrain_parallax::attach>, .configure = terrain_parallax::configure, .present = terrain_parallax::present, .detach = terrain_parallax::detach},
     {.attach = withDevice<model_parallax::attach>, .configure = model_parallax::configure, .present = model_parallax::present, .detach = model_parallax::detach},
+    {.present = relief_target::present, .detach = relief_target::detach},
 
     {.attach = withDevice<depth_of_field::attach>, .configure = depth_of_field::configure, .present = depth_of_field::present, .detach = depth_of_field::detach},
     {.configure = motion_blur::configure},

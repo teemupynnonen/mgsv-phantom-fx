@@ -6,6 +6,8 @@
 // t6 takes the place of the game's. With all off they give the game's output bit for bit (checked on
 // WARP with random inputs). For path tracing (PATH_TRACED 1, path_tracing.hpp), the rays' shadow alone,
 // and the clouds' inside the shadow range (CLOUD_SHADOW 1). Split into literals, as MSVC limits each to 16 KB.
+#include "../../shaders/relief.hlsli"
+
 cbuffer cPSScene : register(b2)
 {
     float4x4 m_projectionView;
@@ -61,7 +63,7 @@ Texture2D<float> g_ShadowTexture : register(t3);
 Texture2D<float4> g_CloudTexture : register(t4);
 Texture2D<float> g_RayTracedShadow : register(t6);
 Texture2D<float> g_ScreenSpaceShadow : register(t7);
-Texture2D<float2> g_ReliefShadow : register(t13); // features/terrain_parallax: x how much of the sun its stones take, y the depth drawn at
+Texture2D<float4> g_ReliefShadow : register(t13); // passes/relief_target.hpp: x how much of the sun the stones take
 Texture3D<float4> g_lut2 : register(t8);
 Texture2D<float4> g_lut1 : register(t9);
 Texture2D<float4> g_MaterialTexture : register(t10);
@@ -367,8 +369,8 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     {
         // The ground relief's stones take the sun alone, so the sky still lights their shadows and the game's own shadow is not
         // shadowed again. Only where the terrain is what the G-buffer holds: the depth it drew its shadow at is this pixel's.
-        const float2 relief = g_ReliefShadow.Load(int3(position.xy, 0));
-        if (abs(relief.y - depth) <= max(depth * 1e-4, 2e-7))
+        const float4 relief = g_ReliefShadow.Load(int3(position.xy, 0));
+        if (IsRelief(relief, depth))
         {
             shadow *= 1 - relief.x;
             specularShadow *= 1 - relief.x;

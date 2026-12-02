@@ -3,10 +3,12 @@
 #include <d3d11shader.h>
 #include <d3dcompiler.h>
 #include <wrl/client.h>
-// The precompiled shader is a BYTE array, which the headers above declare.
+// The precompiled shaders are BYTE arrays, which the headers above declare.
 #include "phantom_shaders/model_parallax_blin.hpp"
+#include "phantom_shaders/model_parallax_decal.hpp"
 #include <cstring>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -83,32 +85,41 @@ void namesEachFile()
     expect(!pathOfFile("0000000000000000.dds"), "No texture has path 0.");
 }
 
-// fox3ddf_blin_ps's input (its disassembly): each register the replacement's inputs must read from.
+// The game shaders' inputs (their disassembly): each register the replacements' inputs must read from.
 struct Element
 {
     std::string_view semantic;
     UINT index, registerIndex;
 };
-constexpr Element GameInput[]{
+constexpr Element BlinInput[]{
     {"SV_Position", 0, 0}, {"COLOR", 0, 1}, {"TEXCOORD", 0, 2}, {"TEXCOORD", 5, 3}, {"TEXCOORD", 6, 4}, {"TEXCOORD", 7, 5}};
+// NewTerrain_Decal_ps: TEXCOORD0 and 1 share v2.
+constexpr Element DecalInput[]{{"SV_Position", 0, 0}, {"COLOR", 0, 1}, {"TEXCOORD", 0, 2}, {"TEXCOORD", 1, 2}, {"TEXCOORD", 2, 3},
+    {"TEXCOORD", 5, 4}, {"TEXCOORD", 6, 5}, {"TEXCOORD", 7, 6}, {"TEXCOORD", 3, 7}};
 
-void readsTheGameInputs()
+void readsTheGameInputs(const void* code, std::size_t size, std::span<const Element> gameInput, UINT targets, const std::string& name)
 {
     Microsoft::WRL::ComPtr<ID3D11ShaderReflection> reflection;
-    expect(SUCCEEDED(D3DReflect(g_model_parallax_blin, sizeof(g_model_parallax_blin), IID_PPV_ARGS(reflection.GetAddressOf()))), "blin.ps.hlsl reflects.");
+    expect(SUCCEEDED(D3DReflect(code, size, IID_PPV_ARGS(reflection.GetAddressOf()))), name + " reflects.");
 
     D3D11_SHADER_DESC desc{};
     reflection->GetDesc(&desc);
-    expect(desc.InputParameters == std::size(GameInput), "blin.ps.hlsl takes every input of the game's shader.");
+    expect(desc.InputParameters == gameInput.size(), name + " takes every input of the game's shader.");
     for (UINT i = 0; i < desc.InputParameters; ++i)
     {
         D3D11_SIGNATURE_PARAMETER_DESC input{};
         reflection->GetInputParameterDesc(i, &input);
-        const auto& expected = GameInput[i];
+        const auto& expected = gameInput[i];
         expect(input.SemanticName == expected.semantic && input.SemanticIndex == expected.index && input.Register == expected.registerIndex,
-            "blin.ps.hlsl: input " + std::to_string(i) + " is in the game's register.");
+            name + ": input " + std::to_string(i) + " is in the game's register.");
     }
-    expect(desc.OutputParameters == 3, "blin.ps.hlsl writes the game's three G-buffer targets.");
+
+    // The game's three G-buffer targets (and the walls' the relief's target), and the depth where the eye meets the relief,
+    // written nearer or equal so the depth test still runs before the shader.
+    expect(desc.OutputParameters == targets + 1, name + " writes its targets and the relief's depth.");
+    D3D11_SIGNATURE_PARAMETER_DESC depth{};
+    reflection->GetOutputParameterDesc(targets, &depth);
+    expect(depth.SystemValueType == D3D_NAME_DEPTH_GREATER_EQUAL, name + " writes its depth nearer or equal.");
 }
 }
 
@@ -118,7 +129,8 @@ int main()
     {
         readsTheHeightFile();
         namesEachFile();
-        readsTheGameInputs();
+        readsTheGameInputs(g_model_parallax_blin, sizeof(g_model_parallax_blin), BlinInput, 4, "blin.ps.hlsl");
+        readsTheGameInputs(g_model_parallax_decal, sizeof(g_model_parallax_decal), DecalInput, 4, "decal.ps.hlsl");
     }
     catch (const std::exception& error)
     {

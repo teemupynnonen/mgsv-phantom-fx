@@ -33,7 +33,8 @@ cbuffer Parallax : register(b8)
     float View;      // TerrainView: 0 the ground, 1 its heights, 2 the texture's offset, 3 a repeat's size
     float WorldMetres; // The terrain's size, which its coordinates span from 0 to 1 (cPSObject c10.x)
     // A float3 may not straddle a 16-byte register, so this fills c4 first and the sun starts at c5.
-    float Padding0;
+    float WritesDepth; // 1 in the main view's G-buffer: the depth where the eye meets the relief; elsewhere, as a shadow cascade
+                       // with its own projection, the mesh's
     float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
     float Padding1;
 };
@@ -84,6 +85,9 @@ float3 DecodeNormalTexture(float2 color)
 }
 
 static const float HeightBlur = 1.5f;
+// How much of the relief stands out of the mesh, the rest sunk into it: what walks on the ground rests near the stones' tops, and
+// only their tallest hide a little of a foot. 1 would stand them all out, burying a foot among them.
+static const float Proud = 0.5f;
 // The most steps the sun's shadow is marched in, and the relief's depth as it sees it: 12 cm of gravel casts shadows only a few
 // centimetres long, which read as a faint smudge, so they are cast as if the stones stood half again as proud.
 static const int ShadowSteps = 10;
@@ -129,19 +133,49 @@ float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2
     return saturate(1.0f - blocked / max(deepest * 0.1f, 0.004f));
 }
 
+// How much of the sky the relief around `at` leaves open, 1 all: the stones' horizon in four directions at two distances, each as
+// the sine of its rise, so a crevice between stones darkens where the traced light, blind to the relief, would light it whole.
+// `own` is the point's depth below the tops and `deepest` the relief's, in metres; `repeatsPerMetre` turns metres into repeats.
+float ReliefOcclusion(float2 at, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale, float own, float deepest,
+    float2 repeatsPerMetre)
+{
+    if (deepest <= 1e-5f) return 1.0f;
+
+    static const float2 Directions[4] = {float2(1, 0), float2(0, 1), float2(-1, 0), float2(0, -1)};
+    float hidden = 0.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float rise = 0.0f;
+        [unroll] for (int j = 1; j <= 2; ++j)
+        {
+            // Out to twice the relief's depth: the stones that shade a crevice stand about as far off as they are tall.
+            const float metres = deepest * j;
+            const float above = own - GroundDepth(at + Directions[i] * metres * repeatsPerMetre, tile0, tile1, relief, dx, dy, scale);
+            rise = max(rise, above * rsqrt(above * above + metres * metres));
+        }
+        hidden += rise;
+    }
+
+    return 1.0f - hidden / 4.0f;
+}
+
 struct Output
 {
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
-    // The stones' shadow, for the sun pass alone (terrain_parallax::sunShadow): x how much of the sun they take, y this depth.
+    // passes/relief_target.hpp: x how much of the sun the stones take, y this depth, z the sky they leave, w the mesh's own depth.
     // Only the main view binds it; elsewhere it goes nowhere.
     float4 sunShadow : SV_Target3;
+    // Where the eye meets the relief, so a foot among the stones is hidden by the ones in front of it. The depth buffer is
+    // reversed, nearer is greater, and never less than the mesh's, so the depth test still runs before the shader.
+    float depth : SV_DepthGreaterEqual;
 };
 
-// Every input in the game's vertex shader's order, so each lands in its register.
+// Every input in the game's vertex shader's order, so each lands in its register. The position centroid, as a depth written
+// nearer-or-equal needs; without multisampling, the pixel's centre as before.
 Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 physicalUv : TEXCOORD2, float3 tangentToView0 : TEXCOORD5,
-    float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7, float4 position : SV_Position)
+    float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7, centroid float4 position : SV_Position)
 {
     // ---- selectMaterials: the two heaviest of the four materials listed here ----
     const float2 tileMapUv = floor(virtualUv.zw * m_materials[3].xy) / m_materials[3].xy;
@@ -179,6 +213,8 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     float2 marched = repeat;
     float repeatMetres = 0.0f, reliefDepth = 0.0f; // For the views
     float shadow = 1.0f; // What the sun's light reaches of the relief here
+    float hitDepth = position.z;
+    float occlusion = 1.0f; // The sky the relief leaves the point (ReliefOcclusion)
     {
         // The surface in view space (metres), from this pixel, and the repeat's gradients along it, in repeats a metre. The
         // gradients come from the game's tangent frame (its tangent along +u, its bitangent along -v, measured in free roam)
@@ -213,11 +249,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
             // times the depth (70 degrees from straight down): further, the texture smears across the ground.
             const float2 slope = -float2(dot(gradientU, toEye), dot(gradientV, toEye)) / max(facing, 0.35f);
             const int steps = (int)lerp(Steps, Steps / 3.0f, facing);
-            // Where the ray enters the relief: the relief's depth back towards the eye, so the relief stands out of the mesh, the
-            // mesh its bottom.
-            // Sunk into the mesh instead, the mesh its top, the march started at the pixel itself:
-            // const float2 start = repeat;
-            const float2 start = repeat - slope * deepest;
+            // Where the ray enters the relief: `Proud` of its depth back towards the eye, so that much stands out of the mesh and
+            // the rest is sunk into it.
+            const float2 start = repeat - slope * (deepest * Proud);
 
             // How far below the top of the two materials' relief the ground lies at a point, in metres.
             const float2 relief = materialWeight * float2(depth0, depth1) * fade;
@@ -260,6 +294,11 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 marched = at;
                 reliefDepth = ray;
             }
+            // The hit stands `deepest * Proud - reliefDepth` above the mesh, back along the eye's ray, which rises `facing` a metre:
+            // held as the slope is, so the depth matches the ground drawn. Below the mesh, its own depth stands in.
+            const float3 hit = surface + toEye * ((deepest * Proud - reliefDepth) / max(facing, 0.35f));
+            if (WritesDepth > 0.5f) hitDepth = max(position.z, m_projectionParam.z / hit.z + m_projectionParam.w);
+            occlusion = ReliefOcclusion(marched, tile0, tile1, relief, dx, dy, atlas.scale, reliefDepth, deepest, repeatsPerMetre);
             reliefDepth /= deepest;
         }
 
@@ -331,6 +370,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.color0 = float4(albedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), 0.0f);
     output.color2 = float4(srm, topMaterialIndex, 0.0f);
-    output.sunShadow = float4(1.0f - shadow, position.z, 0.0f, 0.0f);
+    // y the depth drawn, the relief's: the sun pass finds the terrain's own pixels by it; z the sky the stones leave, for the traced
+    // light.
+    output.sunShadow = float4(1.0f - shadow, hitDepth, occlusion, position.z);
+    output.depth = hitDepth;
     return output;
 }

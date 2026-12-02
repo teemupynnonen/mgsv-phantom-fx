@@ -6,6 +6,7 @@
 #include "log.hpp"
 #include "passes/indirect_light_pass.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
+#include "passes/relief_target.hpp"
 #include "performance.hpp"
 
 #include <wrl/client.h>
@@ -48,6 +49,8 @@ std::uint64_t lastCombine{};
 std::atomic<std::uint64_t> presents{};
 // A combine older than this many presents is not this frame's.
 constexpr std::uint64_t AmbientFrames = 2;
+// The combine's inputs: the four lights, and the relief with the depth to find its pixels by.
+constexpr ComputeSlots CombineSlots{.buffers = 1, .views = 6, .accesses = 2};
 
 // Makes the shader once from its precompiled bytecode (compiled from source in a dev build); call with resourceMutex held. Returns false when it is unavailable.
 bool ensurePipeline()
@@ -142,7 +145,8 @@ Health health()
 }
 
 bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* light,
-    std::pair<UINT, UINT> size, bool dimsSpecular, visibility_bitmask::Target& lit, visibility_bitmask::Target& occludedSpecular)
+    ID3D11ShaderResourceView* depth, std::pair<UINT, UINT> size, bool dimsSpecular, visibility_bitmask::Target& lit,
+    visibility_bitmask::Target& occludedSpecular)
 {
     const auto settings = latch.frame();
 
@@ -159,12 +163,15 @@ bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID
         settings.strength, settings.shownAlone ? 0.0f : 1.0f, dimsSpecular ? 1.0f : 0.0f};
     check(write(context, parameterBuffer.Get(), parameters), "Writing the combine constants");
 
+    // The relief's sky (passes/relief_target.hpp), with the depth to find its pixels by; none leaves the traced light whole.
+    const auto relief = depth ? relief_target::drawn(width, height) : nullptr;
+
     const performance::Timed timed(context, performance::Pass::GiCombine);
-    const SavedComputeState saved(context, visibility_bitmask::PassSlots);
+    const SavedComputeState saved(context, CombineSlots);
     context->CSSetConstantBuffers(0, 1, parameterBuffer.GetAddressOf());
-    ID3D11ShaderResourceView* inputs[]{diffuse, light, hasProbeLight ? gameProbeLight.view.Get() : nullptr, specular};
+    ID3D11ShaderResourceView* inputs[]{diffuse, light, hasProbeLight ? gameProbeLight.view.Get() : nullptr, specular, relief.Get(), relief ? depth : nullptr};
     ID3D11UnorderedAccessView* outputs[]{lit.access.Get(), occludedSpecular.access.Get()};
-    context->CSSetShaderResources(0, 4, inputs);
+    context->CSSetShaderResources(0, static_cast<UINT>(std::size(inputs)), inputs);
     context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
     context->CSSetShader(addLightShader.Get(), nullptr, 0);
     context->Dispatch(groups(width), groups(height), 1);

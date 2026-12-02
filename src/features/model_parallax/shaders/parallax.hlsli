@@ -14,6 +14,7 @@ cbuffer Parallax : register(b8)
     float Steps;      // The most steps the march takes, looking straight at the surface a third of them
     float View;       // ModelView: 0 the surface, 1 its heights, 2 the texture's offset
     float HeightSize; // The height map's width in texels
+    float3 SunWorld;  // Towards the sun, in the world, from the game's sun pass; zero before one has run
 };
 
 Texture2D<float> Height : register(t3); // 1 the top of the relief, 0 its bottom
@@ -27,6 +28,13 @@ static const float HeightBlur = 1.0f;
 // the eye sees. Measured on screen rather than in height texels, so big stones keep their relief as far as small bricks keep theirs
 // in proportion.
 static const float GonePixels = 0.5f, FullPixels = 2.0f;
+
+// How much of the relief stands out of the surface, the rest sunk into it: what walks on the surface rests near the stones' tops,
+// as a foot does on a path, and only their tallest hide a little of it. 1 would stand them all out, burying a foot among them.
+static const float Proud = 0.5f;
+
+// The most steps the sun's shadow is marched in, as the ground's.
+static const int ShadowSteps = 10;
 
 float3 DecodeNormalTexture(float2 color)
 {
@@ -42,12 +50,63 @@ float SurfaceDepth(float2 uv, float2 dx, float2 dy, float deepest)
     return deepest * (1.0f - Height.SampleGrad(HeightSampler, uv, dx * blur, dy * blur));
 }
 
+// How much of the sky the relief around `at` leaves open, 1 all: the stones' horizon in four directions at two distances, each as
+// the sine of its rise, so a crevice between stones darkens where the traced light, blind to the relief, would light it whole.
+// `atDepth` is the point's depth below the tops and `deepest` the relief's, in metres; `repeatsPerMetre` turns metres into the
+// texture.
+float ReliefOcclusion(float2 at, float atDepth, float deepest, float repeatsPerMetre, float2 dx, float2 dy)
+{
+    if (deepest <= 1e-5f) return 1.0f;
+
+    static const float2 Directions[4] = {float2(1, 0), float2(0, 1), float2(-1, 0), float2(0, -1)};
+    float hidden = 0.0f;
+    [unroll] for (int i = 0; i < 4; ++i)
+    {
+        float rise = 0.0f;
+        [unroll] for (int j = 1; j <= 2; ++j)
+        {
+            // Out to twice the relief's depth: the stones that shade a crevice stand about as far off as they are tall.
+            const float metres = deepest * j;
+            const float above = atDepth - SurfaceDepth(at + Directions[i] * (metres * repeatsPerMetre), dx, dy, deepest);
+            rise = max(rise, above * rsqrt(above * above + metres * metres));
+        }
+        hidden += rise;
+    }
+
+    return 1.0f - hidden / 4.0f;
+}
+
+// How much of the sun the relief leaves at `at`, where the eye met it `own` metres below the tops, as the ground's: the sun's ray
+// rises `sunAbove` metres a metre and moves `sunPerMetre` across the texture, blocked where the surface ahead is less deep than it
+// has risen.
+float ReliefShadow(float2 at, float own, float2 sunPerMetre, float sunAbove, float deepest, float2 dx, float2 dy)
+{
+    // Past `own / sunAbove` along, the ray is over the deepest the relief goes, so nothing ahead can block it.
+    const float reach = own / max(sunAbove, 0.05f);
+    if (reach <= 1e-5f) return 1.0f;
+
+    float blocked = 0.0f;
+    [loop] for (int i = 1; i <= ShadowSteps; ++i)
+    {
+        const float along = reach * i / ShadowSteps;
+        blocked = max(blocked, own - along * sunAbove - SurfaceDepth(at + sunPerMetre * along, dx, dy, deepest));
+    }
+
+    // A soft edge a tenth of the relief wide, so a stone's shadow is a penumbra rather than a cut out shape.
+    return saturate(1.0f - blocked / max(deepest * 0.1f, 0.004f));
+}
+
 // Where the eye's ray through this pixel meets the relief, as a texture coordinate; `reliefDepth` 0 the top to 1 the bottom, for
-// the views.
-float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float reliefDepth)
+// the views; `hitDepth` that point's depth in the depth buffer, so what stands among the stones is hidden by the ones in front of it;
+// `occlusion` the sky the stones leave it (ReliefOcclusion); `shadow` the sun they leave it (ReliefShadow).
+float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float reliefDepth, out float hitDepth, out float occlusion,
+    out float shadow)
 {
     float2 marched = uv;
     reliefDepth = 0.0f;
+    hitDepth = position.z;
+    occlusion = 1.0f;
+    shadow = 1.0f;
 
     // The surface in view space (metres), from this pixel, and the texture's gradients along it, in repeats a metre, from how the
     // surface and the texture move from pixel to pixel: so the vertex tangents need not match the normal map's.
@@ -82,9 +141,9 @@ float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float rel
     const float deepest = full * fade;
     if (deepest <= 1e-5f) return marched;
 
-    // The surface is the relief's bottom, the mortar, so the bricks stand out of it rather than the mortar being cut into it: the
-    // eye's ray enters the relief at the bricks' tops, `deepest` in front of the surface, where it was that far back towards the eye.
-    const float2 entry = uv - slope * deepest;
+    // The eye's ray enters the relief at the stones' tops, `Proud` of it in front of the surface, where it was that far back towards
+    // the eye; the rest lies below the surface.
+    const float2 entry = uv - slope * (deepest * Proud);
     float previousRay = 0.0f;
     float previousDepth = SurfaceDepth(entry, uvDx, uvDy, deepest);
     [loop] for (int i = 1; i <= steps; ++i)
@@ -122,6 +181,20 @@ float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float rel
         marched = at;
         reliefDepth = ray;
     }
+
+    // The hit stands `deepest * Proud - reliefDepth` above the surface, back along the eye's ray, which rises `facing` a metre: held
+    // as the slope is, so the depth matches the texture drawn. The depth buffer is reversed, nearer is greater, and never less than
+    // the surface's: below it, the surface's own depth stands in, and the depth test still runs before the shader.
+    const float3 hit = surface + toEye * ((deepest * Proud - reliefDepth) / max(facing, 0.35f));
+    hitDepth = max(position.z, m_projectionParam.z / hit.z + m_projectionParam.w);
+    occlusion = ReliefOcclusion(marched, reliefDepth, deepest, repeatsPerMetre, uvDx, uvDy);
+
+    // The sun, turned into this view by the scene's own matrix: how far ahead of the hit the relief rises into its way.
+    const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
+    const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
+    const float sunAbove = dot(toSun, normal);
+    if (dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
+        shadow = ReliefShadow(marched, reliefDepth, float2(dot(gradientU, toSun), dot(gradientV, toSun)), sunAbove, deepest, uvDx, uvDy);
     reliefDepth /= deepest;
 
     return marched;
