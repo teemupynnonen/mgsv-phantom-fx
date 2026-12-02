@@ -62,7 +62,7 @@ struct Composition
     // The add-on's sea hands its sparkles over in the translucency, which the game's shader would light as leaves':
     // the replacement lights them, everywhere, with none of the shadow effects as the game's own shadow.
     bool sea{};
-    // The ground relief's stones shadow the sun alone, so the sun pass takes their shadow (terrain_parallax::sunShadow); it also
+    // The ground relief's stones shadow the sun alone, so the sun pass takes their shadow (terrain_parallax::surface); it also
     // carries the sun's direction to them.
     bool reliefShadows{};
 
@@ -240,7 +240,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     if (composition.reliefShadows && depth && viewportFillsTarget(context))
     {
         const auto size = contact_shadow_trace::depthSize(depth.Get());
-        reliefShadow = terrain_parallax::sunShadow(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
+        reliefShadow = terrain_parallax::surface(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
         if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
     }
 

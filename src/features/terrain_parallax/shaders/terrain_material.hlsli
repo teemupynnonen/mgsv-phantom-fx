@@ -134,8 +134,8 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
-    // The stones' shadow, for the sun pass alone (terrain_parallax::sunShadow): x how much of the sun they take, y this depth.
-    // Only the main view binds it; elsewhere it goes nowhere.
+    // What the relief drew (terrain_parallax::surface): x how much of the sun its stones take, for the sun pass; y this depth; z how
+    // much nearer the eye the relief stands, for the ambient occlusion. Only the main view binds it; elsewhere it goes nowhere.
     float4 sunShadow : SV_Target3;
 };
 
@@ -178,6 +178,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     // ---- The parallax: where the eye's ray meets the materials' relief ----
     float2 marched = repeat;
     float repeatMetres = 0.0f, reliefDepth = 0.0f; // For the views
+    float lift = 0.0f; // How much nearer the eye the relief stands than the mesh here, in view depth (metres)
     float shadow = 1.0f; // What the sun's light reaches of the relief here
     {
         // The surface in view space (metres), from this pixel, and the repeat's gradients along it, in repeats a metre. The
@@ -261,6 +262,9 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 reliefDepth = ray;
             }
             reliefDepth /= deepest;
+            // The point met stands this far above the mesh, the march's start as far back along the eye's ray as the slope
+            // took it; turned into view depth, so the ambient occlusion sees the stones the eye does.
+            lift = deepest * (1.0f - reliefDepth) / max(facing, 0.35f) * viewZ / length(surface);
         }
 
         // ---- The sun: how far ahead of the point the relief rises into its way ----
@@ -331,6 +335,6 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.color0 = float4(albedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), 0.0f);
     output.color2 = float4(srm, topMaterialIndex, 0.0f);
-    output.sunShadow = float4(1.0f - shadow, position.z, 0.0f, 0.0f);
+    output.sunShadow = float4(1.0f - shadow, position.z, lift, 0.0f);
     return output;
 }

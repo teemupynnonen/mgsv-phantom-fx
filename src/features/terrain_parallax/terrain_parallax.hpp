@@ -33,7 +33,8 @@ Health health();
 void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept;
 // A terrain draw, drawn with the relief in the game's place; false to leave it to the game.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
-// The stones' shadow on the sun this frame, for the sun pass at a depth of this size: x how much of the sun they take, y the depth
-// the terrain drew it at (shaders/terrain_material.hlsli). Null when the main view drew no relief since the last present.
-Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sunShadow(UINT width, UINT height) noexcept;
+// What the relief drew this frame, for a pass at a depth of this size (shaders/terrain_material.hlsli): x how much of the sun its
+// stones take (the sun pass), y the depth the terrain drew it at, z how much nearer the eye the relief stands than that depth, in
+// metres of view depth (GTVBAO). Null when the main view drew no relief since the last present.
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> surface(UINT width, UINT height) noexcept;
 }

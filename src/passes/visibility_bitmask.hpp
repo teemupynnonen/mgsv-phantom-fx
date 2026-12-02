@@ -83,8 +83,10 @@ bool failed() noexcept;
 
 // Records the prefilter, the march and the denoise passes on `context`, within a SavedComputeState of
 // PassSlots: `parameters` in b0 and the game's `scene` constants in b1, which stay bound for a pass
-// that follows. From `depth` and `normals`; `specular` (may be null) tells foliage. The march writes
+// that follows. From `depth` and `normals`; `specular` (may be null) tells foliage; `relief` (may be
+// null, terrain_parallax::surface) lifts the ground where the ground relief drew it. The march writes
 // results[0] and `edges`, at their size; the denoised visibility ends in results[Result].
 void march(ID3D11DeviceContext* context, const Parameters& parameters, ID3D11Buffer* scene, ID3D11ShaderResourceView* depth,
-    ID3D11ShaderResourceView* normals, ID3D11ShaderResourceView* specular, std::array<Target, 2>& results, Target& edges);
+    ID3D11ShaderResourceView* normals, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* relief, std::array<Target, 2>& results,
+    Target& edges);
 }

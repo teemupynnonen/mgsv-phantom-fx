@@ -106,9 +106,9 @@ struct Made
     bool operator==(const Made&) const = default;
 };
 std::optional<Made> made;
-// The stones' shadow on the sun, drawn beside the G-buffer for the sun pass (sunShadow): x how much of the sun they take, y the
-// depth the terrain drew it at, so a pixel something else drew over later is left alone. Not in the albedo: there it took the
-// sky's light too, and shadowed stones in the game's own shadows.
+// What the relief drew, beside the G-buffer (surface): x how much of the sun its stones take, for the sun pass; y the depth the
+// terrain drew it at, so a pixel something else drew over later is left alone; z how much nearer the eye the relief stands, for
+// GTVBAO. The shadow is not in the albedo: there it took the sky's light too, and shadowed stones in the game's own shadows.
 DrawTarget shadowTarget;
 std::atomic<std::uint64_t> presents{}, shadowDrawnAt{~0ull};
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
@@ -366,16 +366,16 @@ void reloadChanged()
 #endif
 }
 
-Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> sunShadow(UINT width, UINT height) noexcept
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> surface(UINT width, UINT height) noexcept
 {
-    // This frame's or the last: the game records the sun pass and the terrain on threads of their own, so the sun pass may be
-    // recorded before this frame's terrain is, though it is drawn after it.
+    // This frame's or the last: the game records the sun pass and the terrain on threads of their own, so a pass may be recorded
+    // before this frame's terrain is, though it is drawn after it.
     if (!latch.latest().isRunning || presents.load(std::memory_order_relaxed) - shadowDrawnAt.load(std::memory_order_relaxed) > 1) return {};
 
     std::lock_guard lock(resourceMutex);
     if (shadowTarget.width != width || shadowTarget.height != height)
     {
-        logOnce(std::format("Ground relief: its stones' shadow is {}x{}, the sun pass's depth {}x{}; they cast none.", shadowTarget.width,
+        logOnce(std::format("Ground relief: drawn at {}x{}, a pass's depth {}x{}; that pass sees the ground flat.", shadowTarget.width,
             shadowTarget.height, width, height));
         return {};
     }
@@ -567,7 +567,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
                 std::lock_guard lock(resourceMutex);
                 if (device)
                 {
-                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32_FLOAT, "Creating the terrain's sun shadow");
+                    ensureDrawTarget(device.Get(), shadowTarget, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT, "Creating the terrain's sun shadow");
                     shadow = shadowTarget.target;
                 }
                 logOnce(std::format("Ground relief: its stones' shadow on the sun drawn at {}x{}.", width, height));

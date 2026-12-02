@@ -288,7 +288,7 @@ what draws it, when that is the feature's own.
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
 | `volumetric_fog/` | `atmosphere.*`: the larger fog texture, the game's fog pass over all of it, the shadowed fill before the resolve. `shaders/fog_media.cs.hlsl`, `shaders/fog_visibility.cs.hlsl`, `shaders/fog_integrate.cs.hlsl` (with `fog_inputs.hlsli`): the game's fog formula per froxel with the sun shadowed; `shaders/transmittance.cs.hlsl`, `shaders/multiple_scattering.cs.hlsl`, `shaders/sky_view.cs.hlsl`, `shaders/sky_ambient.cs.hlsl`, `shaders/sky_parameters.cs.hlsl`, `shaders/sky_draw.ps.hlsl` (variants `sky_draw_<moon>_<float scene>_<HDR output>.ps.hlsl`), `shaders/atmosphere.hlsli`: Hillaire's atmosphere tables, the physical fog and sky (Epic Games' reference, MIT) |
-| `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `sunShadow`: the stones' shadow on the sun, for the sun pass (`passes/sun_light_pass.*`). `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
+| `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `surface`: what the relief drew, the stones' shadow on the sun for the sun pass (`passes/sun_light_pass.*`) and the relief's lift for GTVBAO (`passes/visibility_bitmask.*`). `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
 | `water_caustics/` | `water_caustics.*`: the light a river's waves focus on its bed, drawn over the river's own draw. `caustics_map.*`: the tiling web, made at start-up. `shaders/caustics.ps.hlsl`: that draw |
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
@@ -2732,13 +2732,21 @@ enters it a relief's depth back towards the eye.
   (gone by material LOD 4.5): past where the texture visibly moves, a dune's ripples still cast shadows a ripple long.
 - **The shadow takes the sun alone.** It was first multiplied into the albedo; that dimmed the sky's light too, and in the game's
   own shadows (a cliff at 15:00 in Afghanistan) the stones cast sun shadows where no sun reached. Now the terrain writes it to a
-  fourth target of ours, `R32G32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at. The
+  fourth target of ours, `R32G32B32A32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at,
+  z the lift (see "Ambient occlusion on the relief"). The
   sun pass (`sun_light_pass`, its replacement shaders, `t13`, `g_reliefShadow`) multiplies the sun's diffuse and specular shadow
   by it where that depth is the pixel's own (within 1e-4 of it), so anything drawn over the terrain later is left alone and no
-  clear is needed. Ground relief running makes the sun pass draw with its replacement shaders. `terrain_parallax::sunShadow` gives
+  clear is needed. Ground relief running makes the sun pass draw with its replacement shaders. `terrain_parallax::surface` gives
   the target when the main view drew it this frame or the last: the game records the sun pass and the terrain on threads of their
   own, so the sun pass can be recorded first. A blend state that would blend or mask the fourth target is logged and the stones
   cast nothing. The first build took only this frame's, and the sun pass never took the shadow at all.
+- **Ambient occlusion on the relief.** The depth buffer holds the flat mesh beneath the stones, so GTVBAO saw the ground flat.
+  The terrain writes the lift to the fourth target's z: how much nearer the eye, in view depth, the point the march met stands
+  than the mesh (its height above the mesh, over the march's `max(facing, 0.35)`, times `viewZ / |surface|`). GTVBAO's depth
+  prefilter (`visibility_prefilter.cs.hlsl`, `t2`) takes it off the distance where y is the pixel's own depth, as the sun pass
+  tests it, and the march reads its receiver from the prefiltered distances too, so the receiver and its samples both stand on
+  the relief and crevices between stones occlude. The normal was already the marched point's. VB-SSGI's own prefilter binds no
+  relief and still sees the ground flat.
 - **The sun.** The direction the sun pass (`sun_light_pass`) carries in its light constants, turned to the world by that pass's
   view as the ray tracing's `noteSun` turns it (`sunDirectionWorld`), recorded before the pass's early returns; ground relief
   keeps the sun pass running, so it is there with no other sun effect on. The world, not view space: the main camera and the
@@ -3896,7 +3904,9 @@ flag on each full-screen draw.
   samples from 14 pixels away read smaller copies, at the full-size pixel's centre. Reading the
   `R32G8X24` depth and the specular target at full size, a close-up wall and floor (every pixel
   marching ~200 pixels) cost 3.3 ms at 2560 x 1440 against 1.3 ms in a scene with sky and distant
-  buildings: the march was bound by cache misses.
+  buildings: the march was bound by cache misses. Where the ground relief drew, its lift
+  (`terrain_parallax::surface`, see "Ground relief") is taken off the distance, and the march's
+  receiver and depth edges read the full-size copy rather than the depth, so they stand on it too.
 - **Occlusion** (`shaders::March` with `LIGHT` 0), recorded at the upscale's draw on its deferred
   context, with the game's compute bindings saved and restored: one pass at the render size, from
   the upscale's depth, the kept normals and the game's `cPSScene` as bound, so `c21` and `c28`
