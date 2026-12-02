@@ -11,7 +11,7 @@ set_source_files_properties(src/features/clouds/clouds.cpp PROPERTIES COMPILE_DE
 set_source_files_properties(src/features/terrain_parallax/terrain_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_TERRAIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain.ps.hlsl\";PHANTOM_FX_TERRAIN_NEAR_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain_near.ps.hlsl\"")
 
 # The building relief's shader likewise.
-set_source_files_properties(src/features/model_parallax/model_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MODEL_BLIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/blin.ps.hlsl\";PHANTOM_FX_MODEL_DECAL_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/decal.ps.hlsl\"")
+set_source_files_properties(src/features/model_parallax/model_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MODEL_BLIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/blin.ps.hlsl\";PHANTOM_FX_MODEL_DECAL_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/decal.ps.hlsl\";PHANTOM_FX_MODEL_LAYER_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/layer.ps.hlsl\"")
 
 # The remastering tool saves into this checkout.
 set_source_files_properties(src/dev/remaster/tool.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MATERIALS_FILE=\"${CMAKE_SOURCE_DIR}/src/remaster/materials.json\"")

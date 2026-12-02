@@ -4,6 +4,10 @@
 
 ### New
 
+- **Relief on roads drawn with the game's layered shader, and ground decals that no longer cut each other.** Roads that
+  blend a second texture over their own get their heights like walls do, and a ground decal's relief no longer writes
+  depth, so a decal laid over another (a tyre-track road over gravel) is not clipped by it.
+
 - **Relief now shades, shadows and hides like real geometry.** Stones, bricks and paths cast the sun's shadows inside their
   own relief, darken the ray-traced and ambient light in their cracks, and are cut by the depth they stand at. The ground's
   stones hide a character's feet, but no longer bury the leaves, litter and decals lying on the ground among them.

@@ -17,7 +17,11 @@ cbuffer Parallax : register(b8)
     float3 SunWorld;  // Towards the sun, in the world, from the game's sun pass; zero before one has run
 };
 
-Texture2D<float> Height : register(t3); // 1 the top of the relief, 0 its bottom
+// A slot the game's shader leaves free: t3 for most, another where the game binds its own there (model_parallax.cpp's HeightSlots).
+#ifndef HEIGHT_REGISTER
+#define HEIGHT_REGISTER t3
+#endif
+Texture2D<float> Height : register(HEIGHT_REGISTER); // 1 the top of the relief, 0 its bottom
 SamplerState HeightSampler : register(s1); // The game's normal map's: the heights repeat as it does
 
 // A mip coarser than the colour, as the ground's: a hit that jumps between neighbouring texels flickers with the upscaler's

@@ -50,13 +50,18 @@ struct Latched
 
 FrameLatch<Latched> latch;
 
-// Slots both game shaders leave free (their disassembly: fox3ddf_blin_ps t0-t2, t15, b0, b4; NewTerrain_Decal_ps t0-t2, t15, b3,
+// Slots the game shaders leave free (their disassembly: fox3ddf_blin_ps t0-t2, t15, b0, b4; fox3ddf_blin_layer_bl_mu_ps t0-t4, t15,
+// b0, b4, so its heights go elsewhere, HeightSlots; NewTerrain_Decal_ps t0-t2, t15, b3,
 // b4); b2 is the scene's constants, which neither reads but the game binds for every draw of a view, and t1 their normal map.
-constexpr UINT ParallaxSlot = 8, HeightSlot = 3, SceneSlot = 2, NormalSlot = 1;
+constexpr UINT ParallaxSlot = 8, SceneSlot = 2, NormalSlot = 1;
 
-// The game's shaders by their DXBC checksum: the walls' fox3ddf_blin_ps, and the ground decals' NewTerrain_Decal_ps.
-enum Variant : std::size_t { Walls, Decals, VariantCount };
-constexpr std::string_view Checksums[VariantCount]{"3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d"};
+// The game's shaders by their DXBC checksum: the walls' fox3ddf_blin_ps, the ground decals' NewTerrain_Decal_ps, and the layered
+// models' fox3ddf_blin_layer_bl_mu_ps (roads), which is the walls' with a colour laid over by a mask; drawn as the walls are.
+enum Variant : std::size_t { Walls, Decals, Layered, VariantCount };
+constexpr std::string_view Checksums[VariantCount]{
+    "3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d", "6e420cff524a7a32de44c16086c96f74"};
+// Where each takes the heights: t3, but for the layered shader, whose layer is there (t0-t4, t15).
+constexpr UINT HeightSlots[VariantCount]{3, 3, 5};
 std::array<std::atomic<IUnknown*>, VariantCount> gameShaders{};
 
 struct Parallax
@@ -158,6 +163,34 @@ ComPtr<ID3D11BlendState> withShadow(ID3D11DeviceContext* context, ID3D11BlendSta
     return ours;
 }
 
+// The game's decal depth states, tested as they are but not written: a decal's relief stands nearer than its mesh, and written,
+// it would cut the decals laid over it, which lie at the same mesh depth. The test alone hides a foot among its stones, as the
+// characters are drawn before the decals. Guarded by blendsMutex, held as the blend states are.
+std::unordered_map<ID3D11DepthStencilState*, std::pair<ComPtr<ID3D11DepthStencilState>, ComPtr<ID3D11DepthStencilState>>> testOnly;
+
+ComPtr<ID3D11DepthStencilState> withoutDepthWrite(ID3D11DeviceContext* context, ID3D11DepthStencilState* game)
+{
+    if (!game) return {};
+    {
+        std::lock_guard lock(blendsMutex);
+        if (const auto found = testOnly.find(game); found != testOnly.end()) return found->second.second;
+    }
+
+    D3D11_DEPTH_STENCIL_DESC desc{};
+    game->GetDesc(&desc);
+    if (desc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO) return {};
+    desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
+    ComPtr<ID3D11Device> on;
+    context->GetDevice(on.GetAddressOf());
+    ComPtr<ID3D11DepthStencilState> ours;
+    check(on->CreateDepthStencilState(&desc, ours.GetAddressOf()), "Creating a ground decal's depth state");
+
+    std::lock_guard lock(blendsMutex);
+    testOnly.try_emplace(game, game, ours);
+
+    return ours;
+}
+
 std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
 {
     std::error_code error;
@@ -251,9 +284,11 @@ void ensurePipeline()
 #if PHANTOM_FX_DEV_TOOLS
         if (!hot[Walls]) hot[Walls] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_BLIN_HLSL, "ps_5_0");
         if (!hot[Decals]) hot[Decals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_DECAL_HLSL, "ps_5_0");
+        if (!hot[Layered]) hot[Layered] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_LAYER_HLSL, "ps_5_0");
 #endif
         // The walls' last, so it marks a complete pipeline.
         replacements[Decals] = pixelShader(device.Get(), shaders::Decal, "model-parallax-decal");
+        replacements[Layered] = pixelShader(device.Get(), shaders::Layer, "model-parallax-layer");
         replacements[Walls] = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
     }
     catch (const std::exception& error)
@@ -468,6 +503,7 @@ void detach() noexcept
         // The game's blend states belong to the device that made them; a new device may reuse an address.
         std::lock_guard blends(blendsMutex);
         shadowBlends.clear();
+        testOnly.clear();
     }
 #if PHANTOM_FX_DEV_TOOLS
     for (auto& shader : hot) shader.reset();
@@ -575,7 +611,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (viewportFillsTarget(context) && isGBuffer(3, targets.data(), depth))
         {
             const auto [width, height] = sizeOf(targets[0]);
-            if (variant == Walls && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
+            if (variant != Decals && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
             else if (variant == Decals)
             {
                 context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
@@ -584,8 +620,17 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             }
         }
 
+        ComPtr<ID3D11DepthStencilState> gameDepth, testDepth;
+        UINT stencilRef{};
+        if (variant == Decals)
+        {
+            context->OMGetDepthStencilState(gameDepth.GetAddressOf(), &stencilRef);
+            testDepth = withoutDepthWrite(context, gameDepth.Get());
+        }
+
         const performance::Timed timed(context, performance::Pass::ModelParallax);
 
+        if (testDepth) context->OMSetDepthStencilState(testDepth.Get(), stencilRef);
         if (relief)
         {
             targets[3] = relief.Get();
@@ -598,19 +643,21 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         ComPtr<ID3D11ShaderResourceView> gameView;
         context->PSGetShader(gameShaderBound.GetAddressOf(), nullptr, nullptr);
         context->PSGetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
-        context->PSGetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
+        const UINT heightSlot = HeightSlots[variant];
+        context->PSGetShaderResources(heightSlot, 1, gameView.GetAddressOf());
 
         context->PSSetShader(ours.Get(), nullptr, 0);
         context->PSSetConstantBuffers(ParallaxSlot, 1, parallax.GetAddressOf());
-        context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
+        context->PSSetShaderResources(heightSlot, 1, heights.GetAddressOf());
         if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
         else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
 
-        context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
+        context->PSSetShaderResources(heightSlot, 1, gameView.GetAddressOf());
         context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
         context->PSSetShader(gameShaderBound.Get(), nullptr, 0);
         if (relief) context->OMSetRenderTargets(3, targets.data(), depth);
         if (shadowBlend) context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
+        if (testDepth) context->OMSetDepthStencilState(gameDepth.Get(), stencilRef);
 
         return true;
     }
