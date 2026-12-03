@@ -1,0 +1,491 @@
+#include "features/model_parallax/model_parallax.hpp"
+
+#include "d3d11_helpers.hpp"
+#include "features/model_parallax/height_map.hpp"
+#include "features/model_parallax/model_parallax_shaders.hpp"
+#include "frame_latch.hpp"
+#include "game_shaders.hpp"
+#include "hresult.hpp"
+#include "log.hpp"
+#include "passes/ray_tracing/engine_scene.hpp"
+#include "performance.hpp"
+#include "shader_bytecode.hpp"
+#if PHANTOM_FX_DEV_TOOLS
+#include "hot_shader.hpp"
+#endif
+
+#include <atomic>
+#include <chrono>
+#include <cstdint>
+#include <exception>
+#include <format>
+#include <fstream>
+#include <iterator>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <string>
+#include <string_view>
+#include <unordered_map>
+#include <unordered_set>
+#include <utility>
+#include <vector>
+
+namespace phantom_fx::model_parallax
+{
+using fxcore::FrameLatch;
+namespace
+{
+using Microsoft::WRL::ComPtr;
+
+struct Latched
+{
+    ModelParallax settings;
+    bool isRunning{};
+};
+
+FrameLatch<Latched> latch;
+
+// Slots fox3ddf_blin_ps leaves free (its disassembly: t0-t2, t15, b0, b4); b2 is the scene's constants, which it does not read but
+// the game binds for every draw of a view, and t1 its normal map.
+constexpr UINT ParallaxSlot = 8, HeightSlot = 3, SceneSlot = 2, NormalSlot = 1;
+
+// fox3ddf_blin_ps by its DXBC checksum.
+constexpr std::string_view Checksum{"3942f4da227e6ac7c19daf284d4d7024"};
+std::atomic<IUnknown*> gameShader{};
+
+struct Parallax
+{
+    float relief; // In repeats, times the menu's depth
+    float steps, view, heightSize;
+};
+
+static_assert(sizeof(Parallax) == 16, "The shader's Parallax is one register.");
+
+// The march's most steps, at a grazing view; a third of them looking straight at the surface.
+constexpr float Steps = 24.0f;
+
+std::filesystem::path folder;
+
+// ---- Direct3D, guarded by resourceMutex, never held through a Direct3D call on a recording thread ----
+std::mutex resourceMutex;
+ComPtr<ID3D11Device> device;
+ComPtr<ID3D11PixelShader> replacement;
+struct Material
+{
+    ComPtr<ID3D11ShaderResourceView> heights;
+    float reliefRepeats{};
+    UINT size{};
+    ComPtr<ID3D11Buffer> parallax; // Remade when the menu changes
+    std::filesystem::file_time_type written{};
+};
+std::unordered_map<std::uint64_t, Material> materials; // By their normal map's path hash
+std::optional<ModelParallax> made;
+std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
+#if PHANTOM_FX_DEV_TOOLS
+// A dev build reloads the shader as it is saved, and a height file as tools/model_height writes it.
+std::unique_ptr<HotShader> hot;
+std::chrono::steady_clock::time_point lastLook;
+#endif
+
+// ---- The normal maps the draws bind, by their Direct3D texture, named by path; guarded by namesMutex ----
+// Named at present: a name costs a walk of the texture manager's few thousand records, too much for a draw. One with heights is
+// held, so its pointer cannot come to name another texture the game makes in its place; one without is forgotten now and then
+// (NamesKept), so a reused pointer is named again.
+std::mutex namesMutex;
+struct Named
+{
+    ComPtr<ID3D11Resource> held;
+    std::uint64_t path{};
+};
+std::unordered_map<std::uintptr_t, Named> named;
+std::unordered_map<std::uintptr_t, ComPtr<ID3D11Resource>> waiting; // Met by a draw, named at the next present
+std::unordered_set<std::uint64_t> logged;                           // Paths with heights the log has named
+constexpr std::size_t MostWaiting = 4096;
+constexpr std::uint64_t NamesKept = 600; // Presents, about ten seconds
+std::uint64_t presents{};
+
+std::filesystem::file_time_type writtenAt(const std::filesystem::path& file) noexcept
+{
+    std::error_code error;
+    return std::filesystem::last_write_time(file, error);
+}
+
+// Every height file in the folder, by its normal map's path hash.
+std::vector<std::pair<std::uint64_t, std::filesystem::path>> heightFiles()
+{
+    std::vector<std::pair<std::uint64_t, std::filesystem::path>> files;
+    std::error_code error;
+    for (std::filesystem::directory_iterator entry(folder, error), end; !error && entry != end; entry.increment(error))
+        if (const auto path = pathOfFile(entry->path().filename().string())) files.emplace_back(*path, entry->path());
+
+    return files;
+}
+
+Material loadMaterial(ID3D11Device* on, const std::filesystem::path& file)
+{
+    std::ifstream stream(file, std::ios::binary);
+    if (!stream) throw std::runtime_error(file.filename().string() + " could not be read");
+
+    const std::vector<std::uint8_t> bytes{std::istreambuf_iterator<char>(stream), std::istreambuf_iterator<char>()};
+    const auto layout = layoutOf(bytes);
+    if (!layout) throw std::runtime_error(file.filename().string() + " is not a model height map");
+
+    std::vector<D3D11_SUBRESOURCE_DATA> data(layout->mips);
+    for (std::uint32_t mip = 0; mip < layout->mips; ++mip) data[mip] = {bytes.data() + layout->offsets[mip], layout->size >> mip, 0};
+
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = layout->size;
+    desc.Height = layout->size;
+    desc.MipLevels = layout->mips;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_R8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+
+    ComPtr<ID3D11Texture2D> texture;
+    Material material{.reliefRepeats = layout->reliefRepeats, .size = layout->size, .written = writtenAt(file)};
+    check(on->CreateTexture2D(&desc, data.data(), texture.GetAddressOf()), "Creating a wall's heights");
+    check(on->CreateShaderResourceView(texture.Get(), nullptr, material.heights.GetAddressOf()), "Creating a wall's heights' view");
+
+    return material;
+}
+
+ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, const ModelParallax& settings)
+{
+    Parallax values{.relief = material.reliefRepeats * settings.depth, .steps = Steps, .view = 0.0f, .heightSize = static_cast<float>(material.size)};
+#if PHANTOM_FX_DEV_TOOLS
+    values.view = static_cast<float>(settings.view);
+#endif
+
+    D3D11_BUFFER_DESC desc{};
+    desc.ByteWidth = sizeof(Parallax);
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
+    const D3D11_SUBRESOURCE_DATA data{&values, 0, 0};
+
+    ComPtr<ID3D11Buffer> buffer;
+    check(on->CreateBuffer(&desc, &data, buffer.GetAddressOf()), "Creating a wall's parallax constants");
+
+    return buffer;
+}
+
+// Makes the shader and loads every height file once; call with resourceMutex held.
+void ensurePipeline()
+{
+    if (replacement || !device || hasPipelineFailed) return;
+
+    try
+    {
+        // A broken file costs its walls alone: the game draws them, the others keep their relief.
+        for (const auto& [path, file] : heightFiles())
+        {
+            try
+            {
+                materials[path] = loadMaterial(device.Get(), file);
+            }
+            catch (const std::exception& error)
+            {
+                log("Building relief: the game draws the walls " + file.filename().string() + " was meant for: " + error.what());
+            }
+        }
+
+        hasNoHeights = materials.empty();
+        log(std::format("Building relief: the heights of {} materials in {}.", materials.size(), folder.string()));
+
+#if PHANTOM_FX_DEV_TOOLS
+        if (!hot) hot = std::make_unique<HotShader>(PHANTOM_FX_MODEL_BLIN_HLSL, "ps_5_0");
+#endif
+        // Last, so it marks a complete pipeline.
+        replacement = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
+    }
+    catch (const std::exception& error)
+    {
+        hasPipelineFailed = true;
+        materials.clear();
+        log(std::string("Building relief is unavailable: ") + error.what());
+    }
+}
+
+// The constants follow the menu; call with resourceMutex held.
+void ensureParallax(const ModelParallax& settings)
+{
+    if (!replacement || made == settings) return;
+
+    try
+    {
+        for (auto& [path, material] : materials) material.parallax = makeParallax(device.Get(), material, settings);
+        made = settings;
+    }
+    catch (const std::exception& error)
+    {
+        hasPipelineFailed = true;
+        log(std::string("Building relief is unavailable: ") + error.what());
+    }
+}
+
+// The normal maps the draws met since the last present, named; and now and then the names that may have gone stale, forgotten.
+void nameWaiting()
+{
+    std::unordered_map<std::uintptr_t, ComPtr<ID3D11Resource>> taken;
+    {
+        std::lock_guard lock(namesMutex);
+        taken.swap(waiting);
+        if (++presents % NamesKept == 0)
+            std::erase_if(named, [](const auto& entry) {
+                // Held by the add-on alone: the game has let it go, so it will not be drawn again.
+                if (!entry.second.held) return true;
+                entry.second.held.Get()->AddRef();
+                return entry.second.held.Get()->Release() == 1;
+            });
+    }
+    if (taken.empty()) return;
+
+    std::vector<std::uintptr_t> objects;
+    objects.reserve(taken.size());
+    for (const auto& [object, texture] : taken) objects.push_back(object);
+    const auto paths = engine_scene::texturePaths(objects);
+
+    std::vector<bool> hasHeights(objects.size());
+    {
+        std::lock_guard lock(resourceMutex);
+        for (std::size_t i = 0; i < objects.size(); ++i) hasHeights[i] = paths[i] && materials.contains(paths[i]);
+    }
+
+    std::vector<std::uint64_t> met;
+    {
+        std::lock_guard lock(namesMutex);
+        for (std::size_t i = 0; i < objects.size(); ++i)
+        {
+            auto& name = named[objects[i]];
+            name = {.held = nullptr, .path = paths[i]};
+            if (hasHeights[i]) name.held = taken[objects[i]];
+            if (hasHeights[i] && logged.insert(paths[i]).second) met.push_back(paths[i]);
+        }
+    }
+    for (const auto path : met) log(std::format("Building relief: drawing the walls of normal map {:016x} with their relief.", path));
+}
+
+#if PHANTOM_FX_DEV_TOOLS
+// A saved shader and a rewritten height file, taken in; a broken one is logged and the one in use stays.
+void reloadChanged()
+{
+    ComPtr<ID3D11Device> on;
+    std::vector<std::pair<std::uint64_t, std::filesystem::path>> changed;
+    {
+        std::lock_guard lock(resourceMutex);
+        if (!replacement) return;
+        on = device;
+        for (const auto& [path, file] : heightFiles())
+        {
+            const auto in = materials.find(path);
+            if (in == materials.end() || in->second.written != writtenAt(file)) changed.emplace_back(path, file);
+        }
+    }
+
+    ComPtr<ID3D11PixelShader> fresh;
+    if (hot) fresh = hot->takePixelShader(on.Get());
+    std::vector<std::pair<std::uint64_t, Material>> loaded;
+    for (const auto& [path, file] : changed)
+    {
+        try
+        {
+            auto material = loadMaterial(on.Get(), file);
+            if (made) material.parallax = makeParallax(on.Get(), material, *made);
+            loaded.emplace_back(path, std::move(material));
+        }
+        catch (const std::exception& error)
+        {
+            log("Building relief: kept the heights in use for " + file.filename().string() + ": " + error.what());
+        }
+    }
+
+    std::lock_guard lock(resourceMutex);
+    if (fresh) replacement = std::move(fresh);
+    for (auto& [path, material] : loaded)
+    {
+        materials[path] = std::move(material);
+        log(std::format("Building relief: loaded the heights of {:016x}.", path));
+    }
+    if (!materials.empty()) hasNoHeights = false;
+}
+#endif
+}
+
+void initialize(const std::filesystem::path& addonDirectory) noexcept
+{
+    folder = addonDirectory / "PhantomFX" / "Models";
+}
+
+void attach(ID3D11Device* gameDevice) noexcept
+{
+    std::lock_guard lock(resourceMutex);
+    device = gameDevice;
+    if (!latch.latest().isRunning) return;
+
+    ensurePipeline();
+    ensureParallax(latch.latest().settings);
+}
+
+void configure(const Configuration& configuration) noexcept
+{
+    latch.set({configuration.settings.modelParallax, configuration.effects.runs(Effect::ModelParallax)});
+    if (!latch.latest().isRunning) return;
+
+    std::lock_guard lock(resourceMutex);
+    ensurePipeline();
+    ensureParallax(latch.latest().settings);
+}
+
+void present() noexcept
+{
+    latch.present();
+    if (!latch.latest().isRunning) return;
+
+    try
+    {
+        nameWaiting();
+    }
+    catch (const std::exception& error)
+    {
+        logOnce(std::string("Building relief: naming the walls' textures failed: ") + error.what());
+    }
+#if PHANTOM_FX_DEV_TOOLS
+    // A second between looks: a file's time is cheap, but not every frame.
+    const auto now = std::chrono::steady_clock::now();
+    if (now - lastLook < std::chrono::seconds{1}) return;
+    lastLook = now;
+    try
+    {
+        reloadChanged();
+    }
+    catch (const std::exception& error)
+    {
+        log(std::string("Building relief: reloading failed: ") + error.what());
+    }
+#endif
+}
+
+void detach() noexcept
+{
+    {
+        std::lock_guard lock(namesMutex);
+        named.clear();
+        waiting.clear();
+    }
+    std::lock_guard lock(resourceMutex);
+    replacement.Reset();
+    materials.clear();
+    device.Reset();
+    made.reset();
+#if PHANTOM_FX_DEV_TOOLS
+    hot.reset();
+#endif
+    hasPipelineFailed = false;
+    hasNoHeights = false;
+}
+
+Health health()
+{
+    if (!latch.latest().isRunning) return {};
+    if (hasPipelineFailed) return Health::unavailable("Building relief is unavailable (see PhantomFX.log).");
+    if (hasNoHeights) return Health::unavailable("Building relief has no wall heights (see PhantomFX.log).");
+
+    return {};
+}
+
+void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept
+{
+    try
+    {
+        const auto hash = dxbcHashOf(code, size);
+        if (hash && toHex(*hash) == Checksum) gameShader.store(shader, std::memory_order_relaxed);
+    }
+    catch (...)
+    {
+    }
+}
+
+bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
+{
+    try
+    {
+        const auto [settings, isRunning] = latch.frame();
+        if (!isRunning) return false;
+
+        auto* bound = shader.object();
+        if (!bound || bound != gameShader.load(std::memory_order_relaxed)) return false;
+
+        ComPtr<ID3D11ShaderResourceView> normalView;
+        context->PSGetShaderResources(NormalSlot, 1, normalView.GetAddressOf());
+        if (!normalView) return false;
+        ComPtr<ID3D11Resource> normalMap;
+        normalView->GetResource(normalMap.GetAddressOf());
+        const auto object = reinterpret_cast<std::uintptr_t>(normalMap.Get());
+
+        std::uint64_t path{};
+        {
+            std::lock_guard lock(namesMutex);
+            const auto found = named.find(object);
+            if (found == named.end())
+            {
+                // Named at the next present; the game draws it meanwhile.
+                if (waiting.size() < MostWaiting) waiting.try_emplace(object, normalMap);
+                return false;
+            }
+            path = found->second.path;
+        }
+        if (!path) return false;
+
+        ComPtr<ID3D11PixelShader> ours;
+        ComPtr<ID3D11ShaderResourceView> heights;
+        ComPtr<ID3D11Buffer> parallax;
+        {
+            std::lock_guard lock(resourceMutex);
+            const auto material = materials.find(path);
+            if (!replacement || material == materials.end() || !material->second.parallax) return false;
+
+            ours = replacement;
+            heights = material->second.heights;
+            parallax = material->second.parallax;
+        }
+
+        // The march finds the surface from the pixel's depth through the scene's projection.
+        ComPtr<ID3D11Buffer> scene;
+        context->PSGetConstantBuffers(SceneSlot, 1, scene.GetAddressOf());
+        if (!scene)
+        {
+            logOnce("Building relief: a wall is drawn without the scene's constants; the game draws it.");
+            return false;
+        }
+
+        const performance::Timed timed(context, performance::Pass::ModelParallax);
+
+        ComPtr<ID3D11PixelShader> gameShaderBound;
+        ComPtr<ID3D11Buffer> gameConstants;
+        ComPtr<ID3D11ShaderResourceView> gameView;
+        context->PSGetShader(gameShaderBound.GetAddressOf(), nullptr, nullptr);
+        context->PSGetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
+        context->PSGetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
+
+        context->PSSetShader(ours.Get(), nullptr, 0);
+        context->PSSetConstantBuffers(ParallaxSlot, 1, parallax.GetAddressOf());
+        context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
+        if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
+        else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
+
+        context->PSSetShaderResources(HeightSlot, 1, gameView.GetAddressOf());
+        context->PSSetConstantBuffers(ParallaxSlot, 1, gameConstants.GetAddressOf());
+        context->PSSetShader(gameShaderBound.Get(), nullptr, 0);
+
+        return true;
+    }
+    catch (const std::exception& error)
+    {
+        logOnce(std::string("Building relief: the game draws the walls this frame: ") + error.what());
+        return false;
+    }
+}
+}
