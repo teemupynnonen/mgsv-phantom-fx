@@ -47,6 +47,8 @@
 
 - **Photo mode: no near clip plane.** The **No near clip plane** switch under Photo mode moves the free camera's near
   clip plane from 7 cm to 1 mm, so what the camera nearly touches no longer vanishes. Off by default.
+- **"Steady rough reflections" under Reflections and light.** Much more precise reflections, especially on rough
+  materials, but it can be costly. Off by default.
 
 ### Changed
 

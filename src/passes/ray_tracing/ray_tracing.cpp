@@ -81,6 +81,7 @@ struct Options
 
     bool logOften{};   // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
     float emission{1}; // The menu's strength of self-lit meshes' light
+    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's
 };
 
 // MotionBlurCameraVelocity reads the game's velocity for its moving meshes here, right after the
@@ -835,6 +836,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     if (asked.asksRayReconstruction) guidesKick = kicks;
     frame.traces = traces;
     frame.emissionScale = traces.isPathTraced ? options.emission * SelfLitShare * LightScale : 0;
+    frame.tracesRoughHits = options.tracesRoughHits;
     frame.emissionCap = MostEmission * LightScale;
     frame.selfLight = remaster::tuneFileSelfLight;
     frame.selfLightVersion = remaster::rulesVersion();
@@ -986,6 +988,7 @@ void configure(const Configuration& configuration) noexcept
                                                                                 : gi_renderer::LightDebugView::None,
         .logOften = diagnostics.logGlobalIlluminationOften,
         .emission = settings.pathTracing.emission,
+        .tracesRoughHits = settings.pathTracing.tracesRoughHits,
     };
 
     latch.set(options);

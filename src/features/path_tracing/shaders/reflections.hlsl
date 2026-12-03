@@ -205,7 +205,8 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         if (ray == 1) hitDistance = min(travelled, SkyHitDistance);
         uint hitFlags = g_Geometries[FirstGeometry(g_Instances[hit.instance]) + hit.geometry].flags;
         float3 cached;
-        if (ray == 1 && isRough && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
+        // Unless the menu traces them (reconstruction.w): more precise, at the cost of a trace per hit.
+        if (ray == 1 && isRough && !g_Frame.reconstruction.w && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
 
         HashGridCache_Visibility visibility = VisibilityOf(hit, direction);
         // Where the cache has nothing for a rough surface's hit, it is shaded as the diffuse rays shade theirs: under the blur its

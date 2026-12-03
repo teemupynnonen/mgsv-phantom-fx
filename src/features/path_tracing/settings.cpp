@@ -43,5 +43,9 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
             .standard = Defaults.emission,
             .tip = "How strongly glowing surfaces such as bulbs and signs light what is around them. At 1 a ceiling tube adds a third of "
                    "the light of the game's own lamp beside it; 0 leaves their light out."});
+    visit.toggle(pathTracing.tracesRoughHits,
+        {.iniKey = "path_traced_rough_reflections",
+            .label = "Steady rough reflections",
+            .tip = "Much more precise reflections, especially on rough materials, but it can be costly."});
 }
 }

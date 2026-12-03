@@ -217,7 +217,8 @@ struct GIFrameConstants
     // x: 1 while DLSS Ray Reconstruction denoises (ray_reconstruction.hpp): the light takes a sample a render
     // pixel and goes out without its denoiser (gi_light.hlsl, PerRenderPixel), the sun's and the lights' shadows
     // as their rays found them. y: 1 while path tracing: the hits have their materials (HitMaterialOf in
-    // gi_hit_light.hlsli). z: 1 once g_SkyCube holds the whole sky (sky_capture.hpp).
+    // gi_hit_light.hlsli). z: 1 once g_SkyCube holds the whole sky (sky_capture.hpp). w: 1 when a rough surface's
+    // reflection traces its hits' light, never the light cache's (reflections.hlsl, ReflectedLight).
     uint4 reconstruction;
     // The game's terrain (TerrainGrid in gi_scene.hlsl): a world point is (u, height, v) x scale +
     // offset, u and v its virtual heightmap coordinates; the page table's converter (the terrain
