@@ -46,8 +46,7 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
     visit.toggle(pathTracing.tracesRoughHits,
         {.iniKey = "path_traced_rough_reflections",
             .label = "Steady rough reflections",
-            .tip = "Rough surfaces such as painted walls and matte panels trace the light of what they reflect, instead of reading the "
-                   "bounce light's cache. Their reflections stop crawling in squares, even with the game paused, at about 2 ms a frame "
-                   "more in the prologue's hospital."});
+            .tip = "Much more precise reflections, especially on rough materials, but costly: about 2 ms a frame more in the "
+                   "prologue's hospital."});
 }
 }

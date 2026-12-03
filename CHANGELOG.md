@@ -47,10 +47,8 @@
 
 - **Photo mode: no near clip plane.** The **No near clip plane** switch under Photo mode moves the free camera's near
   clip plane from 7 cm to 1 mm, so what the camera nearly touches no longer vanishes. Off by default.
-- **"Steady rough reflections" under Reflections and light.** Rough surfaces such as painted walls and matte panels took
-  the light they reflect from the bounce light's cache, whose cells change as they fill, so their reflections crawled in
-  squares under Ray Reconstruction, even with the game paused. With it on, they trace that light themselves: steady, as
-  bright as before, at about 2 ms a frame more in the prologue's hospital. Off by default.
+- **"Steady rough reflections" under Reflections and light.** Much more precise reflections, especially on rough
+  materials, but costly: about 2 ms a frame more in the prologue's hospital. Off by default.
 
 ### Changed
 
