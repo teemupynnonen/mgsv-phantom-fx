@@ -707,10 +707,33 @@ float uvPerMetreOf(const ModelPart& part)
 }
 }
 
+std::array<std::uint32_t, 3> standInBoxOf(std::span<const Vertex> vertices)
+{
+    if (vertices.empty()) return {};
+
+    Vertex low = vertices.front(), high = vertices.front();
+    for (const auto& vertex : vertices)
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            low[axis] = std::min(low[axis], vertex[axis]);
+            high[axis] = std::max(high[axis], vertex[axis]);
+        }
+
+    // Whole decimetres, outwards, so the box holds the mesh whole.
+    const auto decimetres = [](float metres, bool isHigh) {
+        const float tenths = isHigh ? std::ceil(metres * 10) : std::floor(metres * 10);
+        return static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(tenths, -32768.0f, 32767.0f))) & 0xFFFFu;
+    };
+    return {decimetres(low[0], false) | decimetres(low[1], false) << 16, decimetres(low[2], false) | decimetres(high[0], true) << 16,
+        decimetres(high[1], true) | decimetres(high[2], true) << 16};
+}
+
 Material materialOf(const ModelPart& part, const MaterialTextures& textures, SelfLightFilter selfLight)
 {
     Material material{.flags = flagsOf(part.role) | (part.uvs.empty() ? 0u : GI_GEOMETRY_UV) | (part.isStoodIn ? GI_GEOMETRY_STOOD_IN : 0u),
         .materialIndex = part.materialIndex, .emission = part.emission};
+    // A lamp's rays pass a building's stand-in only from a lamp within it (StopsShadowRay).
+    if (material.flags & GI_GEOMETRY_SUN_ONLY) material.standInBox = standInBoxOf(part.vertices);
     if (part.selfLight && selfLight)
     {
         auto [name, color, intensity] = *part.selfLight;

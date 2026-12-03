@@ -215,7 +215,11 @@ struct Material
     std::uint32_t specularTexture{}, normalTexture{}, materialIndex{};
     std::array<float, 3> emission{};
     std::uint32_t layerTexture{}, layerMaskTexture{};
+    std::array<std::uint32_t, 3> standInBox{}; // A building's stand-in: the box around it (GIGeometry::standInBox)
 };
+
+// The box around a mesh's vertices as GIGeometry::standInBox packs it.
+std::array<std::uint32_t, 3> standInBoxOf(std::span<const Vertex> vertices);
 
 // The game's textures a mesh's material uses, each in the scene's textures once copied.
 struct MaterialTextures

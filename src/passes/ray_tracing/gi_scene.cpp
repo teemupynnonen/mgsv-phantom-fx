@@ -36,6 +36,7 @@ void applyMaterial(GIGeometry& row, const scene_description::Material& material)
     row.emission = {material.emission[0], material.emission[1], material.emission[2]};
     row.layerTexture = material.layerTexture;
     row.layerMaskTexture = material.layerMaskTexture;
+    row.standInBox = {material.standInBox[0], material.standInBox[1], material.standInBox[2]};
 }
 
 // Opacity micromaps: the arrays' memory and their builds' scratch; the frames a static structure waits for its cut-out meshes'

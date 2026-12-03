@@ -751,7 +751,7 @@ void drawDiagnostics(const upscaler::Status& state)
     }
 
     if (const fxui::Item item({.id = "comparisons", .name = "Comparisons", .summary = "Each effect alone, or the game's own, to compare.",
-            .keywords = "jitter FXAA contact shadows GTVBAO VB-SSGI global illumination scene only"});
+            .keywords = "jitter FXAA contact shadows GTVBAO VB-SSGI global illumination scene only lamp shell stand-in"});
         item)
     {
         changed |= fxui::checkbox("Jitter off", options.noJitter, "The upscaler gets the same pixel positions every frame. Edges stay aliased.");
@@ -774,6 +774,11 @@ void drawDiagnostics(const upscaler::Status& state)
             "Ray-traced shadows of the sun and lamps: every surface in the scene blocks light, from both sides, as before. By default they take "
             "what the game's shadow maps hold: an opaque surface casts only from its back as the light sees it, and meshes the game shows in the "
             "main view only cast nothing, so windows let light through as the game's do.");
+        constexpr Choice<int> standIns[]{{0, "From lamps inside it"}, {1, "Always (old)"}, {2, "Never"}};
+        changed |= fxui::combo("Lamps pass building shells", options.standInLamps, standIns,
+            "Ray-traced lamp shadows: a building's simplified shell, which the game casts the sun's shadows with, against the lamps' "
+            "rays. By default a lamp inside the building passes it and one outside does not. Passed always, a lamp outside lights a "
+            "room through its roof; never, a shell sitting in a room's wall can keep the room's own lamp off it. Switch to compare a room.");
     }
     if (const fxui::Item item({.id = "groundReliefView", .name = "Ground relief", .keywords = "parallax terrain heights offset repeat"}); item)
     {

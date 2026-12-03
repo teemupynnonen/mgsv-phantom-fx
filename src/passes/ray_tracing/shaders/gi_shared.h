@@ -11,6 +11,7 @@ namespace phantom_fx::gi
 {
 using uint = std::uint32_t;
 struct uint2 { uint x, y; };
+struct uint3 { uint x, y, z; };
 struct uint4 { uint x, y, z, w; };
 struct float3 { float x, y, z; };
 struct float4 { float x, y, z, w; };
@@ -213,7 +214,7 @@ struct GIFrameConstants
     float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
-    uint4 lightDiagnostics;  // z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
+    uint4 lightDiagnostics;  // x: sun stand-ins against lamp rays, 0 passed from a lamp within one (StandInHolds), 1 passed, 2 blocking (StopsShadowRay); z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
     // x: 1 while DLSS Ray Reconstruction denoises (ray_reconstruction.hpp): the light takes a sample a render
     // pixel and goes out without its denoiser (gi_light.hlsl, PerRenderPixel), the sun's and the lights' shadows
     // as their rays found them. y: 1 while path tracing: the hits have their materials (HitMaterialOf in
@@ -313,7 +314,9 @@ struct GIGeometry
     uint layerMaskTexture; // 1 + its layer's mask's index (how much of it lies), 0 without
     float4 layerMapping;  // The layer's coordinates: (second coordinates + zw) x xy
     float texelsPerMetre; // With GI_GEOMETRY_ALPHA_TEXTURE: its texture's texels along a metre of its surface, on average
-    float3 unused;
+    // With GI_GEOMETRY_SUN_ONLY: the box around it in object space, in whole decimetres rounded outwards, 16-bit signed each:
+    // x the lowest corner's x | y << 16, y its z | the highest's x << 16, z the highest's y | z << 16 (StandInHolds)
+    uint3 standInBox;
 };
 
 // A cut-out mesh whose opacity micromap BakeMicromaps writes this frame, one thread group a triangle, into the scene's bake buffer
