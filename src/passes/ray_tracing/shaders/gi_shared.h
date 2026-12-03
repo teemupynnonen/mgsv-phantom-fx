@@ -214,7 +214,7 @@ struct GIFrameConstants
     float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
-    uint4 lightDiagnostics;  // z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
+    uint4 lightDiagnostics;  // x: sun stand-ins against lamp rays, 0 passed from a lamp within one (StandInHolds), 1 passed, 2 blocking (StopsShadowRay); z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
     // x: 1 while DLSS Ray Reconstruction denoises (ray_reconstruction.hpp): the light takes a sample a render
     // pixel and goes out without its denoiser (gi_light.hlsl, PerRenderPixel), the sun's and the lights' shadows
     // as their rays found them. y: 1 while path tracing: the hits have their materials (HitMaterialOf in

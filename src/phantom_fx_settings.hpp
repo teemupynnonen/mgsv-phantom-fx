@@ -164,6 +164,7 @@ struct Diagnostics
     bool showTracedScene{};        // The global illumination's traced scene from the camera
     bool twoSidedShadows{};        // Rays towards lights blocked by every surface from both sides, as until 2026-10-26
     bool mainViewCastsSun{};       // The sun's rays blocked by a main-view-only mesh where its model has a sun stand-in (GI_GEOMETRY_STOOD_IN)
+    int standInLamps{};            // A building's sun stand-in against lamp rays: 0 passed from a lamp within it, 1 passed, 2 blocking
     int lightVolumes{};            // 0 the ray-traced lights within the game's volumes, 1 those with a shadow map beyond, 2 every one beyond
     bool logGlobalIlluminationOften{}; // The global illumination's light logged every few frames, not every ten seconds
     // The light cache's part in the light (docs/DEVELOPMENT.md, "Making it cheaper"): how distant a hit takes its light

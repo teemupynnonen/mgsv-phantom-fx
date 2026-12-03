@@ -3301,7 +3301,8 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   frame at 20:00). A reach along the ray instead (passed within 50 cm of where the rays leave) left a wall
   strip by the cabin's opening lit, 0.0075 against 0, and in the prologue's hospital, whose lamps sit in the
   ceiling against the stand-in, the lamp light on a face changed by a median 200% from frame to frame against
-  4.5% passed whole (two captures 7 frames apart). Should the sun-only rule
+  4.5% passed whole (two captures 7 frames apart). The diagnostic `stand_in_lamps` (Comparisons, "Lamps pass
+  building shells") switches to passing them always (1) or never (2). Should the sun-only rule
   mislead too, the exact rule is the game's per-draw pass masks: which shadow maps each mesh is drawn
   into.
   Open: a tarp on a fence (model `84a1bc5b4702c16b`) is a

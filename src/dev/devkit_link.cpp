@@ -618,13 +618,14 @@ void diagnostic(DevKitScript* script, std::string_view rest)
         {"no_jitter", &diagnostics.noJitter}, {"main_view_sun", &diagnostics.mainViewCastsSun}, {"skip_ui_fill", &diagnostics.skipUiFill}};
     if (!(arguments >> name >> value))
     {
-        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
+        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
         return;
     }
 
     const auto* const flag = std::ranges::find(flags, name, &std::pair<std::string_view, bool*>::first);
     if (flag != std::end(flags)) *flag->second = value != 0;
     else if (name == "debug_view") diagnostics.debugView = static_cast<DebugView>(value);
+    else if (name == "stand_in_lamps") diagnostics.standInLamps = value; // 0 passed from a lamp within, 1 passed, 2 blocking
     else if (name == "cache_reach") diagnostics.lightCacheReach = static_cast<float>(value);
     else if (name == "cache_samples") diagnostics.hashMaxSamples = static_cast<float>(value);
     else if (name == "light_bounces") diagnostics.lightBounces = value != 0;
@@ -637,7 +638,7 @@ void diagnostic(DevKitScript* script, std::string_view rest)
     }
     else
     {
-        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
+        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
         return;
     }
 
