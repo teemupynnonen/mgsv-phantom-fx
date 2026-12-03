@@ -173,16 +173,31 @@ ComPtr<ID3D11BlendState> withShadow(ID3D11DeviceContext* context, ID3D11BlendSta
 // characters are drawn before the decals. Guarded by blendsMutex, held as the blend states are.
 std::unordered_map<ID3D11DepthStencilState*, std::pair<ComPtr<ID3D11DepthStencilState>, ComPtr<ID3D11DepthStencilState>>> testOnly;
 
+// D3D11's default depth state, stood in for a decal drawn with none bound: tested against the surface, compared less, written.
+D3D11_DEPTH_STENCIL_DESC defaultDepthStencil()
+{
+    D3D11_DEPTH_STENCIL_DESC desc{};
+    desc.DepthEnable = TRUE;
+    desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ALL;
+    desc.DepthFunc = D3D11_COMPARISON_LESS;
+    desc.StencilReadMask = D3D11_DEFAULT_STENCIL_READ_MASK;
+    desc.StencilWriteMask = D3D11_DEFAULT_STENCIL_WRITE_MASK;
+    desc.FrontFace.StencilFailOp = desc.FrontFace.StencilDepthFailOp = desc.FrontFace.StencilPassOp = D3D11_STENCIL_OP_KEEP;
+    desc.FrontFace.StencilFunc = D3D11_COMPARISON_ALWAYS;
+    desc.BackFace = desc.FrontFace;
+    return desc;
+}
+
 ComPtr<ID3D11DepthStencilState> withoutDepthWrite(ID3D11DeviceContext* context, ID3D11DepthStencilState* game)
 {
-    if (!game) return {};
     {
         std::lock_guard lock(blendsMutex);
         if (const auto found = testOnly.find(game); found != testOnly.end()) return found->second.second;
     }
 
-    D3D11_DEPTH_STENCIL_DESC desc{};
-    game->GetDesc(&desc);
+    // None bound is the default state, which writes depth too.
+    D3D11_DEPTH_STENCIL_DESC desc = defaultDepthStencil();
+    if (game) game->GetDesc(&desc);
     if (desc.DepthWriteMask == D3D11_DEPTH_WRITE_MASK_ZERO) return {};
     desc.DepthWriteMask = D3D11_DEPTH_WRITE_MASK_ZERO;
     ComPtr<ID3D11Device> on;

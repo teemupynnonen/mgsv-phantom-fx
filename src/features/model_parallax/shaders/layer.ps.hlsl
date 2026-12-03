@@ -56,7 +56,7 @@ float3 GammaCorrection(float3 color)
 float2 Carried(float2 shift, float2 uvDx, float2 uvDy, float2 otherDx, float2 otherDy)
 {
     const float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
-    if (abs(determinant) < 1e-12f) return 0.0f;
+    if (abs(determinant) <= NoArea) return 0.0f;
     const float2 screen = float2(uvDy.y * shift.x - uvDy.x * shift.y, -uvDx.y * shift.x + uvDx.x * shift.y) / determinant;
     return otherDx * screen.x + otherDy * screen.y;
 }

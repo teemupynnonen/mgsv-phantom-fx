@@ -9,7 +9,8 @@ saves it. Each --out folder (PhantomFX/Models beside the add-on) gets <path hash
 
 The normals (x in alpha, y in green, inverted, as the ground's) are integrated into heights as tools/terrain_height does. The
 relief is kept in repeats, a fraction of the texture's width: a model's texture has no size of its own in metres, and the shader
-measures a repeat on the surface it draws.
+turns a repeat into metres through the geometric mean of the surface's two axes (parallax.hlsli's repeatsPerMetre), so a texture
+a surface stretches is drawn deeper or shallower by the square root of the stretch.
 """
 import argparse
 import struct
@@ -90,7 +91,8 @@ def make_height(normal, longest, plateau, scale, invert=False, despike=0, mirror
         # rectangular map's heights stretched to a square still land on its texels.
         side = max(rows, width)
         height = np.asarray(Image.fromarray(height.astype(np.float32), "F").resize((side, side), Image.BICUBIC))
-    # In repeats of the texture's width, the UV's u.
+    # In repeats of the texture's width, the UV's u: the shader measures the repeat on the surface as the geometric mean of its
+    # two axes, so a texture the surface stretches there is drawn deeper or shallower by the square root of the stretch.
     return height, min(span / width * scale, DEEPEST_REPEATS), angle, agreement, (p, q)
 
 

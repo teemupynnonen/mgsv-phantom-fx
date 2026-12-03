@@ -37,6 +37,10 @@ static const float GonePixels = 0.5f, FullPixels = 2.0f;
 // as a foot does on a path, and only their tallest hide a little of it. 1 would stand them all out, burying a foot among them.
 static const float Proud = 0.5f;
 
+// Below this, a pixel's footprint has no area, as on a surface seen edge-on: a shift in the texture cannot be carried to another
+// coordinate laid by the same triangle (layer.ps.hlsl's Carried), so such a surface is drawn as the game drew it.
+static const float NoArea = 1e-12f;
+
 // The most steps the sun's shadow is marched in, as the ground's.
 static const int ShadowSteps = 10;
 
@@ -126,10 +130,13 @@ float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float rel
     const float area = dot(normal, cross(surfaceDx, surfaceDy));
     const float3 gradientU = (acrossY * uvDx.x + acrossX * uvDy.x) / area;
     const float3 gradientV = (acrossY * uvDx.y + acrossX * uvDy.y) / area;
+    // The texture's repeats a metre as the geometric mean of its two axes': the heights' relief is a fraction of a repeat, and a
+    // surface whose u and v repeats differ in length has no one repeat to measure it by.
     const float repeatsPerMetre = sqrt(length(gradientU) * length(gradientV));
+    const float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
     const float facing = dot(normal, toEye);
 
-    if (!(abs(area) > 1e-12f && repeatsPerMetre > 1e-6f && facing > 0.02f)) return marched;
+    if (!(abs(area) > NoArea && abs(determinant) > NoArea && repeatsPerMetre > 1e-6f && facing > 0.02f)) return marched;
 
     // Along the surface per metre of depth, in repeats: the ray's slope, steep where it grazes. Held to about 2.7 times the depth
     // (70 degrees from straight on): further, the texture smears across the surface.
@@ -139,9 +146,8 @@ float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float rel
     // The whole relief's shift, turned from the texture into pixels through how the texture moves from pixel to pixel.
     const float full = Relief / repeatsPerMetre;
     const float2 shift = slope * full;
-    const float determinant = uvDx.x * uvDy.y - uvDx.y * uvDy.x;
     const float2 shiftPixels = float2(uvDy.y * shift.x - uvDy.x * shift.y, uvDx.x * shift.y - uvDx.y * shift.x) / determinant;
-    const float fade = abs(determinant) > 1e-20f ? saturate((length(shiftPixels) - GonePixels) / (FullPixels - GonePixels)) : 0.0f;
+    const float fade = saturate((length(shiftPixels) - GonePixels) / (FullPixels - GonePixels));
     const float deepest = full * fade;
     if (deepest <= 1e-5f) return marched;
 
