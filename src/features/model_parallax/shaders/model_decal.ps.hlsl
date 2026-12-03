@@ -60,7 +60,7 @@ Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float
     output.color0 = float4(outAlbedo, alpha);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), alpha);
     output.color2 = float4(srm.y, srm.x, srm.z, alpha);
-    output.relief = float4(1.0f - shadow, -1.0f, occlusion, alpha >= 0.5f ? 1.0f : 0.0f);
+    output.relief = float4(1.0f - shadow, -position.z, occlusion, alpha >= 0.5f ? 1.0f : 0.0f);
     output.depth = lerp(position.z, hitDepth, saturate(alpha * 2.0f));
     return output;
 }

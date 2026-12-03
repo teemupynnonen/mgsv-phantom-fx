@@ -29,8 +29,9 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
-    // passes/relief_target.hpp, in the main view alone: x the sun the stones take, y below zero to mark the decal's own (it draws no
-    // depth to be found by), z the sky they leave; in place of the ground's where the decal shows, w 1 there and 0 elsewhere.
+    // passes/relief_target.hpp, in the main view alone: x the sun the stones take, y its mesh's depth negated (it draws no depth to
+    // be found by; shaders/relief.hlsli), z the sky they leave; in place of the ground's where the decal shows, w 1 there and 0
+    // elsewhere.
     float4 relief : SV_Target3;
     float depth : SV_DepthGreaterEqual; // Where the eye meets the relief, so a foot among the stones is hidden behind them
 };
@@ -75,8 +76,8 @@ Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float
     output.color0 = float4(ViewColor(albedoColor.xyz, marched, uv, reliefDepth), alpha);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), m_materials[5].y * alpha);
     output.color2 = float4(srm, m_materials[5].x, alpha >= 0.5f ? 1.0f : 0.0f);
-    // Whole or not at all: the marker in y cannot be blended. Where the decal shows its stones, they are what the eye sees.
-    output.relief = float4(1.0f - shadow, -1.0f, occlusion, alpha >= 0.5f ? 1.0f : 0.0f);
+    // Whole or not at all: its depth in y cannot be blended. Where the decal shows its stones, they are what the eye sees.
+    output.relief = float4(1.0f - shadow, -position.z, occlusion, alpha >= 0.5f ? 1.0f : 0.0f);
     // Raised as far as the decal shows: its faded edges, nearly see-through, would otherwise hide a foot behind stones not drawn.
     output.depth = lerp(position.z, hitDepth, saturate(alpha * 2.0f));
     return output;

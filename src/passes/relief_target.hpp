@@ -19,8 +19,9 @@ class DrawnShader;
 // over later as no relief's, z how much of the sky the stones leave open, w the depth of the mesh the relief was drawn on. The sun
 // pass takes x; the traced light, blind to the relief, takes z (features/global_illumination/light_combine); the ground's depth is
 // put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli). A ground decal draws no
-// depth, so it is not found by one: it writes y below zero (and w 1 where it shows), which the readers take whatever the depth. That
-// marker would outlive its frame, so the target is cleared once a frame, before its first command list (executing).
+// depth, so it is not found by one: it writes its mesh's depth negated in y (and w 1 where it shows), and the readers take it where
+// nothing nearer was drawn over it. It would match a later frame's ground too, so the target is cleared once a frame, before its
+// first command list (executing).
 namespace phantom_fx::relief_target
 {
 // Whether the bound blend writes a fourth target whole: a draw that blends or masks it would blend the depth too, and the readers

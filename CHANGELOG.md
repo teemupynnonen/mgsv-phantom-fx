@@ -15,7 +15,8 @@
 - **Relief now shades, shadows and hides like real geometry.** Stones, bricks and paths cast the sun's shadows inside their
   own relief, darken the ray-traced and ambient light in their cracks, and are cut by the depth they stand at. The ground's
   stones hide a character's feet but, wherever the characters can be told from the ground (every place checked), not the
-  leaves, litter and decals lying among them.
+  leaves, litter and decals lying among them. A plant or a character standing over a decal no longer takes the decal's stone
+  shadows, and a flat decal laid over relief (a dirt patch over a stony path) no longer shows the shadows of the stones it covers.
 
 - **Building relief: bricks stand out of walls.** The game's plain model shader is rebuilt with parallax occlusion mapping
   for the walls that have heights, made offline from each wall's own normal map (`tools/model_height`) and found by the
@@ -24,7 +25,7 @@
 
 - **Building relief: Ground decals, a toggle of its own.** The stone paths and patches the game lays over the ground get the
   same relief, so a flagstone path's stones stand up out of the dirt instead of looking printed on it. Off by default, and
-  only on the decals that have heights; any other is drawn by the game.
+  only on the decals that have heights; any other looks as the game draws it.
 
 - **Ground relief: the terrain's stones and cracks now stand out of the ground.** The ground's shaders are rebuilt with
   parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the

@@ -106,6 +106,9 @@ struct Material
     std::filesystem::file_time_type written{};
 };
 std::unordered_map<std::uint64_t, Material> materials; // By their normal map's path hash
+// A ground decal's with no heights: no relief, so drawn through the decal shader it is the game's own, and writes over the
+// relief target what lies under it has no stones (draw).
+ComPtr<ID3D11Buffer> flatParallax;
 std::optional<Made> made;
 std::array<float, 3> sunWorld{}; // Towards the sun, in the world; zero before a sun pass has carried it
 std::atomic<bool> hasPipelineFailed{}, hasNoHeights{};
@@ -334,8 +337,10 @@ void ensureParallax(const ModelParallax& settings)
         std::vector<ComPtr<ID3D11Buffer>> fresh;
         fresh.reserve(materials.size());
         for (const auto& [path, material] : materials) fresh.push_back(makeParallax(device.Get(), material, wanted));
+        auto flat = makeParallax(device.Get(), Material{.size = 1}, wanted);
         auto next = fresh.begin();
         for (auto& [path, material] : materials) material.parallax = std::move(*next++);
+        flatParallax = std::move(flat);
         made = wanted;
         // The shaders are made (replacements[Walls]): only the constants had failed, and they are whole again.
         hasPipelineFailed = false;
@@ -526,6 +531,7 @@ void detach() noexcept
     std::lock_guard lock(resourceMutex);
     for (auto& shader : replacements) shader.Reset();
     materials.clear();
+    flatParallax.Reset();
     device.Reset();
     made.reset();
     sunWorld = {};
@@ -606,14 +612,24 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         ComPtr<ID3D11PixelShader> ours;
         ComPtr<ID3D11ShaderResourceView> heights;
         ComPtr<ID3D11Buffer> parallax;
+        bool isFlat{}; // A ground decal without heights (flatParallax)
         {
             std::lock_guard lock(resourceMutex);
+            if (!replacements[variant]) return false;
             const auto material = materials.find(path);
-            if (!replacements[variant] || material == materials.end() || !material->second.parallax) return false;
+            if (material != materials.end() && material->second.parallax)
+            {
+                heights = material->second.heights;
+                parallax = material->second.parallax;
+            }
+            else if (isDecal(variant) && flatParallax)
+            {
+                isFlat = true;
+                parallax = flatParallax;
+            }
+            else return false;
 
             ours = replacements[variant];
-            heights = material->second.heights;
-            parallax = material->second.parallax;
         }
 
         // The march finds the surface from the pixel's depth through the scene's projection.
@@ -642,17 +658,20 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         {
             const auto [width, height] = sizeOf(targets[0]);
             if (!isDecal(variant) && relief_target::writesWhole(context)) relief = relief_target::forDraw(context, width, height, false);
-            else if (isDecal(variant))
+            else if (isDecal(variant) && (!isFlat || relief_target::drawn(width, height)))
             {
                 context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
                 shadowBlend = withShadow(context, gameBlend.Get());
                 if (shadowBlend) relief = relief_target::forDraw(context, width, height, false);
             }
         }
+        // A flat decal is drawn by us only to say, over the relief drawn before it, that it has no stones: elsewhere the game draws it.
+        if (isFlat && !relief) return false;
 
+        // A flat decal keeps the game's depth state: with no relief, it writes the depth the game's would.
         ComPtr<ID3D11DepthStencilState> gameDepth, testDepth;
         UINT stencilRef{};
-        if (isDecal(variant))
+        if (isDecal(variant) && !isFlat)
         {
             context->OMGetDepthStencilState(gameDepth.GetAddressOf(), &stencilRef);
             testDepth = withoutDepthWrite(context, gameDepth.Get());

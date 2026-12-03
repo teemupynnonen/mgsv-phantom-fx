@@ -115,8 +115,8 @@ CommandListNotes<Notes> notes;
 // Guarded by targetMutex, never held through a Direct3D call on the immediate context.
 // The depth a list the immediate context ran raised, to put back before it runs the next.
 ComPtr<ID3D11Resource> raised;
-// The present the target was last cleared after: once a frame, before its first list, so a ground decal's mark (y below zero),
-// which no depth can tell from a later frame's, lasts its frame alone.
+// The present the target was last cleared after: once a frame, before its first list, so a ground decal's record (y below zero),
+// which a later frame's ground behind it would match as well, lasts its frame alone.
 std::uint64_t clearedAt = ~0ull;
 // The depth it was put back in, a copy of it to read from, and the views.
 struct PutBack

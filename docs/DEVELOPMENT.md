@@ -2739,10 +2739,14 @@ enters it a relief's depth back towards the eye.
   z the sky the stones leave, w the mesh's own depth (see "Ambient occlusion on the relief"). The
   sun pass (`sun_light_pass`, its replacement shaders, `t13`, `g_reliefShadow`) multiplies the sun's diffuse and specular shadow
   by it where that depth is the pixel's own (within 1e-4 of it), or the mesh's once the depth is put back, so anything drawn over
-  the terrain later is left alone. The depth alone would need no clear, but a ground decal draws no depth and marks its pixels
-  with `y` below zero, which the readers take at any depth (`shaders/relief.hlsli`): so `relief_target::executing` clears the
-  target once a frame, before its first command list, and a target made later in the frame is cleared as it is made
-  (`forDraw`), so a decal's mark never outlives its frame. Ground relief running makes the sun pass draw with its replacement shaders. `relief_target::drawn` gives
+  the terrain later is left alone. A ground decal draws no depth, and the ground under it may lie a little behind it: it writes
+  its own mesh's depth negated in `y`, and the readers take its record where the pixel is not nearer than that
+  (`shaders/relief.hlsli`), so a plant or a character drawn over it later does not take its stones' shadow. A ground decal without
+  heights, drawn over a relief this frame, is drawn through the decal shader with no relief (`model_parallax`, `flatParallax`):
+  it is then the game's own decal, keeps the game's depth state, and writes over the relief target that it has no stones, so it
+  does not take the shadow of the stones it covers. Decals of other shaders (blood, footprints) do not, and still can. A decal's
+  record would match a later frame's ground as well, so `relief_target::executing` clears the target once a frame, before its
+  first command list, and a target made later in the frame is cleared as it is made (`forDraw`). Ground relief running makes the sun pass draw with its replacement shaders. `relief_target::drawn` gives
   the target when the main view drew it this frame or the last: the game records the sun pass and the terrain on threads of their
   own, so the sun pass can be recorded first. A blend state that would blend or mask the fourth target is logged and the stones
   cast nothing. The first build took only this frame's, and the sun pass never took the shadow at all.
