@@ -5,6 +5,7 @@
 #include "frame_latch.hpp"
 #include "log.hpp"
 #include "passes/indirect_light_pass.hpp"
+#include "passes/relief_target.hpp"
 #include "passes/visibility_bitmask.hpp"
 #include "performance.hpp"
 
@@ -24,6 +25,7 @@ using Microsoft::WRL::ComPtr;
 using visibility_bitmask::Target;
 
 constexpr UINT SourceSlot = 0; // The upscale's inSourceBuffer, where shaders::Apply reads the visibility
+constexpr UINT ReliefSlot = 1;  // Where shaders::Apply reads the relief's sky; the upscale's depth stays bound at t2 for it
 
 FrameLatch<AmbientOcclusion> latch;
 std::atomic<bool> wantedRunning{}, pipelineFailed{};
@@ -135,6 +137,8 @@ bool compute(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D
     if (scene) scene->GetDesc(&sceneDesc);
 
     const auto size = sizeOf(depth);
+    // The ground relief's stones, which the depth holds flat: the march takes them where the terrain drew them.
+    const auto relief = relief_target::drawn(size.first, size.second);
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline() || !visibility_bitmask::ready()) return false;
     if (!normals) return progress.wait("the sky light pass bound no normals before the upscale");
@@ -146,7 +150,7 @@ bool compute(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D
     const visibility_bitmask::Parameters parameters{{width, height}, settings.radiusMetres, visibility_bitmask::MaxRadiusShare * static_cast<float>(height),
         settings.strength, 1, 1, 0};
     const SavedComputeState saved(context, visibility_bitmask::PassSlots);
-    visibility_bitmask::march(context, parameters, scene, depth, normals, specular, visibility, edges);
+    visibility_bitmask::march(context, parameters, scene, depth, normals, specular, relief.Get(), visibility, edges);
 
     return true;
 }
@@ -154,17 +158,21 @@ bool compute(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D
 void apply(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
 {
     ComPtr<ID3D11PixelShader> gameShader;
-    ComPtr<ID3D11ShaderResourceView> gameSource;
+    ComPtr<ID3D11ShaderResourceView> gameSource, gameReliefSlot;
     ComPtr<ID3D11BlendState> gameBlend;
     float blendFactor[4]{};
     UINT sampleMask{};
     context->PSGetShader(gameShader.GetAddressOf(), nullptr, nullptr);
     context->PSGetShaderResources(SourceSlot, 1, gameSource.GetAddressOf());
+    context->PSGetShaderResources(ReliefSlot, 1, gameReliefSlot.GetAddressOf());
     context->OMGetBlendState(gameBlend.GetAddressOf(), blendFactor, &sampleMask);
 
     std::lock_guard lock(resourceMutex);
+    // The relief's sky at the visibility's size (passes/relief_target.hpp); none leaves the visibility as it is.
+    const auto relief = relief_target::drawn(visibility[visibility_bitmask::Result].width, visibility[visibility_bitmask::Result].height);
     context->PSSetShader(applyShader.Get(), nullptr, 0);
     context->PSSetShaderResources(SourceSlot, 1, visibility[visibility_bitmask::Result].view.GetAddressOf());
+    context->PSSetShaderResources(ReliefSlot, 1, relief.GetAddressOf());
     context->OMSetBlendState(multiplyBlend.Get(), nullptr, 0xFFFFFFFF);
     performance::Timed timed(context, performance::Pass::OcclusionApply);
     context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
@@ -172,6 +180,7 @@ void apply(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
 
     context->PSSetShader(gameShader.Get(), nullptr, 0);
     context->PSSetShaderResources(SourceSlot, 1, gameSource.GetAddressOf());
+    context->PSSetShaderResources(ReliefSlot, 1, gameReliefSlot.GetAddressOf());
     context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
     progress.ran();
 }

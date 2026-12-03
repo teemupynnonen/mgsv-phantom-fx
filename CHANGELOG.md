@@ -4,6 +4,29 @@
 
 ### New
 
+- **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
+  relief too, so their surface stands out and shifts as you move instead of looking painted on. They blend into the
+  ground as the game draws them, and do not cut the decals lying over them.
+
+- **Relief on roads drawn with the game's layered shader, and ground decals that no longer cut each other.** Roads that
+  blend a second texture over their own get their heights like walls do, and a ground decal's relief no longer writes
+  depth, so a decal laid over another (a tyre-track road over gravel) is not clipped by it.
+
+- **Relief now shades, shadows and hides like real geometry.** Stones, bricks and paths cast the sun's shadows inside their
+  own relief, darken the ray-traced and ambient light in their cracks, and are cut by the depth they stand at. The ground's
+  stones hide a character's feet but, wherever the characters can be told from the ground (every place checked), not the
+  leaves, litter and decals lying among them. A plant or a character standing over a decal no longer takes the decal's stone
+  shadows, and a flat decal laid over relief (a dirt patch over a stony path) no longer shows the shadows of the stones it covers.
+
+- **Building relief: bricks stand out of walls.** The game's plain model shader is rebuilt with parallax occlusion mapping
+  for the walls that have heights, made offline from each wall's own normal map (`tools/model_height`) and found by the
+  normal map's path in the game, so the bricks stand out of the wall and shift as you move instead of looking painted on.
+  First on the brick walls in Africa; any other model is drawn by the game. **Depth** scales the relief (1 by default).
+
+- **Building relief: Ground decals, a toggle of its own.** The stone paths and patches the game lays over the ground get the
+  same relief, so a flagstone path's stones stand up out of the dirt instead of looking printed on it. Off by default, and
+  only on the decals that have heights; any other looks as the game draws it.
+
 - **Ground relief: the terrain's stones and cracks now stand out of the ground.** The ground's shaders are rebuilt with
   parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the
   surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
@@ -15,7 +38,9 @@
   Development builds add hot reload of the shaders and the atlases, and `tools/terrain_height/materials.json` tunes each material on its own. The relief also takes
   the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and
   the ground reads as shape rather than as a picture. The shadows take only the sun's light, so they stay lit by the sky and
-  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat.
+  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat. With
+  **Ambient occlusion (GTVBAO)** on, the occlusion sees the relief too: the gaps between stones and the foot of rocks darken
+  under the sky's light, where before it saw the ground flat.
 - **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
   MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
   over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the

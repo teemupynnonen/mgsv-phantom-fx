@@ -7,7 +7,7 @@
 #include "dev_tools.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
-#include "features/terrain_parallax/terrain_parallax.hpp"
+#include "passes/relief_target.hpp"
 #include "frame_latch.hpp"
 #include "log.hpp"
 #include "passes/contact_shadow_trace.hpp"
@@ -62,7 +62,7 @@ struct Composition
     // The add-on's sea hands its sparkles over in the translucency, which the game's shader would light as leaves':
     // the replacement lights them, everywhere, with none of the shadow effects as the game's own shadow.
     bool sea{};
-    // The ground relief's stones shadow the sun alone, so the sun pass takes their shadow (terrain_parallax::sunShadow); it also
+    // The ground's and the buildings' relief shadow the sun alone, so the sun pass takes their shadow (relief_target::drawn); it also
     // carries the sun's direction to them.
     bool reliefShadows{};
 
@@ -240,7 +240,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     if (composition.reliefShadows && depth && viewportFillsTarget(context))
     {
         const auto size = contact_shadow_trace::depthSize(depth.Get());
-        reliefShadow = terrain_parallax::sunShadow(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
+        reliefShadow = relief_target::drawn(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
         if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
     }
 
@@ -361,7 +361,7 @@ void configure(const Configuration& configuration) noexcept
         .rayTraced = configuration.settings.rayTracedShadows,
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
         .sea = configuration.effects.runs(Effect::Sea),
-        .reliefShadows = configuration.effects.runs(Effect::TerrainParallax),
+        .reliefShadows = configuration.effects.runs(Effect::TerrainParallax) || configuration.effects.runs(Effect::ModelParallax),
     };
 
     latch.set(composition);

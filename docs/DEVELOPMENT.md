@@ -288,7 +288,7 @@ what draws it, when that is the feature's own.
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
 | `volumetric_fog/` | `atmosphere.*`: the larger fog texture, the game's fog pass over all of it, the shadowed fill before the resolve. `shaders/fog_media.cs.hlsl`, `shaders/fog_visibility.cs.hlsl`, `shaders/fog_integrate.cs.hlsl` (with `fog_inputs.hlsli`): the game's fog formula per froxel with the sun shadowed; `shaders/transmittance.cs.hlsl`, `shaders/multiple_scattering.cs.hlsl`, `shaders/sky_view.cs.hlsl`, `shaders/sky_ambient.cs.hlsl`, `shaders/sky_parameters.cs.hlsl`, `shaders/sky_draw.ps.hlsl` (variants `sky_draw_<moon>_<float scene>_<HDR output>.ps.hlsl`), `shaders/atmosphere.hlsli`: Hillaire's atmosphere tables, the physical fog and sky (Epic Games' reference, MIT) |
-| `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `sunShadow`: the stones' shadow on the sun, for the sun pass (`passes/sun_light_pass.*`). `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
+| `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `surface`: what the relief drew, the stones' shadow on the sun for the sun pass (`passes/sun_light_pass.*`) and the relief's lift for GTVBAO (`passes/visibility_bitmask.*`). `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
 | `water_caustics/` | `water_caustics.*`: the light a river's waves focus on its bed, drawn over the river's own draw. `caustics_map.*`: the tiling web, made at start-up. `shaders/caustics.ps.hlsl`: that draw |
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
@@ -925,7 +925,7 @@ they are situational. `TemporalAA_CopyVelocity` exists and never ran.
 | Back buffer | `R8G8B8A8_UNORM_SRGB`, 3 buffers, DISCARD | window | Only `GammaControl` writes it |
 | Scene target | `B8G8R8A8_TYPELESS` (UNORM and UNORM_SRGB views) | render | LDR scene from step 5 on; FXAA output; UI |
 | Scene copy | `B8G8R8A8_TYPELESS` | render | `CopyResource` of the scene target; FXAA and LUT input |
-| G-buffer | 3 x `B8G8R8A8_TYPELESS` | render | Albedo, normal, specular/material (content per Courrèges, not checked) |
+| G-buffer | 3 x `B8G8R8A8_TYPELESS` | render | Albedo, normal, specular/material (content per CourrÃ¨ges, not checked) |
 | Depth | `R32G8X24_TYPELESS`: DSV `D32_FLOAT_S8X24_UINT`, SRV `R32_FLOAT_X8X24_TYPELESS` | render | Reversed-Z, the G-buffer's |
 | Depth copy | same | render | Made by `CopyDepthBuffer`; used from step 5 |
 | Dynamic velocity | `B8G8R8A8_TYPELESS` | render | R = 255 where a dynamic mesh drew, G = 0, B/A = velocity |
@@ -1652,7 +1652,7 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
 - **Jitter.** At `unmap_buffer_region`, with the data still mapped, 480-byte constant buffers are
   checked by content (`camera.cpp`): a perspective `c4-c7` (`c7 = 0,0,1,0`), aspect matching
   `c22.xy`, `c28 = 0`. Those uploads get `c4.z += jx`, `c5.z += jy`, and `c28.xy = (jx, jy)` in NDC.
-  Where `c0-c3` is P x (something affine), `c0 += jx·c3` and `c1 += jy·c3` as well (motion blur's
+  Where `c0-c3` is P x (something affine), `c0 += jxÂ·c3` and `c1 += jyÂ·c3` as well (motion blur's
   pass keeps other matrices in `c8-c11` and is still jittered). Shadow views are orthographic and
   untouched. Halton(2, 3), 8 phases at DLAA; DLSS gets (jx, jy) in render pixels, x right, y down,
   confirmed with 4x jitter (only that sign is sharp). The upload whose `c0-c3` is `P x V` with `V`
@@ -1836,7 +1836,7 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   While DLSS replaces FXAA (any DLSS mode, not the FXAA comparison) or **VB-SSGI** runs, PreExec runs
   the game's code and then sets the velocity bit, and Exec draws the blur only when the game's
   setting asks for it and the add-on's **Motion blur** toggle is on. So the velocity passes run
-  every frame whatever the game's setting — VB-SSGI's temporal accumulation reprojects with the
+  every frame whatever the game's setting â€” VB-SSGI's temporal accumulation reprojects with the
   buffer they draw. Off and the comparison give both back to the game's setting from the next frame.
   When a check fails nothing is hooked and the game's setting stays in charge. `AddonUninit` removes
   all engine hooks with `MH_Uninitialize`. The blur runs after DLSS, at half the output size while
@@ -2735,13 +2735,28 @@ enters it a relief's depth back towards the eye.
   (gone by material LOD 4.5): past where the texture visibly moves, a dune's ripples still cast shadows a ripple long.
 - **The shadow takes the sun alone.** It was first multiplied into the albedo; that dimmed the sky's light too, and in the game's
   own shadows (a cliff at 15:00 in Afghanistan) the stones cast sun shadows where no sun reached. Now the terrain writes it to a
-  fourth target of ours, `R32G32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at. The
+  fourth target of ours, `R32G32B32A32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at,
+  z the sky the stones leave, w the mesh's own depth (see "Ambient occlusion on the relief"); walls and roads write theirs negated,
+  so the ground's depth put-back (`relief_flatten.ps.hlsl`, which takes `w > 0` alone) leaves their bricks standing. The
   sun pass (`sun_light_pass`, its replacement shaders, `t13`, `g_reliefShadow`) multiplies the sun's diffuse and specular shadow
-  by it where that depth is the pixel's own (within 1e-4 of it), so anything drawn over the terrain later is left alone and no
-  clear is needed. Ground relief running makes the sun pass draw with its replacement shaders. `terrain_parallax::sunShadow` gives
+  by it where that depth is the pixel's own (within 1e-4 of it), or the mesh's once the depth is put back, so anything drawn over
+  the terrain later is left alone. A ground decal draws no depth, and the ground under it may lie a little behind it: it writes
+  its own mesh's depth negated in `y`, and the readers take its record where the pixel is not nearer than that
+  (`shaders/relief.hlsli`), so a plant or a character drawn over it later does not take its stones' shadow. A ground decal without
+  heights, drawn over a relief this frame, is drawn through the decal shader with no relief (`model_parallax`, `flatParallax`):
+  it is then the game's own decal, keeps the game's depth state, and writes over the relief target that it has no stones, so it
+  does not take the shadow of the stones it covers. Decals of other shaders (blood, footprints) do not, and still can. A decal's
+  record would match a later frame's ground as well, so `relief_target::executing` clears the target once a frame, before its
+  first command list, and a target made later in the frame is cleared as it is made (`forDraw`). Ground relief running makes the sun pass draw with its replacement shaders. `relief_target::drawn` gives
   the target when the main view drew it this frame or the last: the game records the sun pass and the terrain on threads of their
   own, so the sun pass can be recorded first. A blend state that would blend or mask the fourth target is logged and the stones
   cast nothing. The first build took only this frame's, and the sun pass never took the shadow at all.
+- **Ambient occlusion on the relief.** The depth buffer holds the flat mesh beneath the stones, so GTVBAO saw the ground flat.
+  The terrain writes the depth the march met to the fourth target's y and the mesh's own to w. GTVBAO's depth
+  prefilter (`visibility_prefilter.cs.hlsl`, `t2`) stands on y where w is the pixel's own depth, and the march reads its receiver
+  from the prefiltered distances too, so the receiver and its samples both stand on
+  the relief and crevices between stones occlude. The normal was already the marched point's. VB-SSGI's own prefilter binds no
+  relief and still sees the ground flat.
 - **The sun.** The direction the sun pass (`sun_light_pass`) carries in its light constants, turned to the world by that pass's
   view as the ray tracing's `noteSun` turns it (`sunDirectionWorld`), recorded before the pass's early returns; ground relief
   keeps the sun pass running, so it is there with no other sun effect on. The world, not view space: the main camera and the
@@ -3539,7 +3554,7 @@ denoiser (see "Ray Reconstruction").
   `third_party/ffx_denoiser_shadows`, unchanged), with the passes and memory of FidelityFX SDK
   1.1.4's integration: 8x4 tile masks of the ray results, the tile classification's temporal pass
   (moments, a local-neighbourhood clamp, tiles that are all lit or all in shadow skipped), then
-  three edge-avoiding à-trous filters 1, 2 and 4 pixels apart, the first writing the next frame's
+  three edge-avoiding Ã -trous filters 1, 2 and 4 pixels apart, the first writing the next frame's
   history; the last restores contrast (`pow(mean, max(1.2 - variance, 1))`). Deviations: the
   trace writes the tile masks itself through groupshared memory (any wave size); the motion is
   the camera's, reprojected from the depth, and where the game's velocity pass drew a moving mesh
@@ -3676,7 +3691,7 @@ With DLSS Ray Reconstruction denoising, the rays go out without the filter (see 
   times `w`, so it holds for any projection: a perspective pass scales it with depth, and an orthographic
   one (`w` 1) moves by the jitter itself. It is read from the scene constants the draw binds, not from a
   camera of the add-on's: a light's draws bind the main camera's, which is why the jitter reaches them; a
-  pass whose `c28` is zero gets no shift, so the shader is a no-op there rather than a wrong shift — the
+  pass whose `c28` is zero gets no shift, so the shader is a no-op there rather than a wrong shift â€” the
   game without the upscaler, or a view the add-on did not jitter, such as the intro mirror's smaller one
   when the frames it starts on are not the main camera's.
 - **Drawn with.** Each kind of light (point or spot, mask or not, `SSLighting2` or `NA`) is drawn again
@@ -3899,7 +3914,9 @@ flag on each full-screen draw.
   samples from 14 pixels away read smaller copies, at the full-size pixel's centre. Reading the
   `R32G8X24` depth and the specular target at full size, a close-up wall and floor (every pixel
   marching ~200 pixels) cost 3.3 ms at 2560 x 1440 against 1.3 ms in a scene with sky and distant
-  buildings: the march was bound by cache misses.
+  buildings: the march was bound by cache misses. Where the ground relief drew, its depth
+  (`relief_target::drawn`, see "Ground relief") replaces the distance, and the march's
+  receiver and depth edges read the full-size copy rather than the depth, so they stand on it too.
 - **Occlusion** (`shaders::March` with `LIGHT` 0), recorded at the upscale's draw on its deferred
   context, with the game's compute bindings saved and restored: one pass at the render size, from
   the upscale's depth, the kept normals and the game's `cPSScene` as bound, so `c21` and `c28`
@@ -4720,7 +4737,7 @@ F2 does nothing.
   `0x7FFFFFFE` and kept, so repeated use does not fill the game's 16. Without an active camera
   (loading screens) the request lapses.
 - **Flight.** Each selector update, the mouse turns the camera (0.001 rad per raw count; pitch within
-  ±1.55 rad). W and S move along the view, A and D along the horizontal right, Space and Ctrl along
+  Â±1.55 rad). W and S move along the view, A and D along the horizontal right, Space and Ctrl along
   +y: 5 m/s, 25 m/s with Shift, 0.5 m/s with C, by real time (`QueryPerformanceCounter`, at most 0.1 s
   a step). The active camera's rotation and position are replaced for the original update and put back
   after it, so the game's camera keeps its own.

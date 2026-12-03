@@ -32,6 +32,7 @@
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
+#include "features/model_parallax/model_parallax.hpp"
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
@@ -51,6 +52,7 @@
 #include "passes/local_light_pass.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
+#include "passes/relief_target.hpp"
 #include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "remaster/remaster.hpp"
@@ -110,6 +112,8 @@ void registerDrawOwners()
     drawIndexedOwners.add(50, "glass", glass::draw);
     drawIndexedOwners.add(55, "clouds", clouds::draw);
     drawIndexedOwners.add(57, "terrain parallax", terrain_parallax::draw);
+    drawIndexedOwners.add(58, "model parallax", model_parallax::draw);
+    drawIndexedOwners.add(59, "relief character mark", relief_target::markCharacter);
     drawIndexedOwners.add(60, "upscaler", upscaler::draw);
 }
 
@@ -258,6 +262,7 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             const auto [code, size] = game_dither::originalOf(hdrOriginal, hdrSize);
             game_shaders::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             terrain_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            model_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
             game_shaders::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
@@ -574,6 +579,8 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     {
         // The frame's timing starts before DLSS, which runs here.
         performance::executing(secondary->get_native());
+        // First: the ground's depth put back after the list that raised it, before this one draws on it.
+        relief_target::executing(native(list), secondary->get_native());
         upscaler::executing(native(list), secondary->get_native());
         // Before the kick: the ray-traced scene's plane and the guides take the sea when its list ran.
         sea::executing(native(list), secondary->get_native());
@@ -593,6 +600,7 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     local_lights::recorded(list->get_native(), secondary->get_native());
     sea::recorded(list->get_native(), secondary->get_native());
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
+    relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
     sun_contact_shadows::contextFinished(native(secondary));
     lamp_contact_shadows::contextFinished(native(secondary));
@@ -606,6 +614,7 @@ void onDestroyCommandList(command_list* list)
     local_lights::forget(list->get_native());
     sea::forget(list->get_native());
     forward_surfaces::forget(list->get_native());
+    relief_target::forget(list->get_native());
 }
 
 // With frame generation the game's swap chain is the presenter's stand-in, whose Present follows.
@@ -697,6 +706,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     if constexpr (DevTools) dev::install(directory);
     upscaler::initialize(directory);
     terrain_parallax::initialize(directory);
+    model_parallax::initialize(directory);
     core::initialize(directory, isSupportedGameBuild());
     // The game makes its swap chain and targets next, so the float scene and HDR are decided now.
     if (isSupportedGameBuild()) hdr::enable(core::currentSettings().hdr.on ? hdr::Mode::HdrOutput : hdr::Mode::FloatScene);
