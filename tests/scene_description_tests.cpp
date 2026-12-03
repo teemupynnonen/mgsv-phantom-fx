@@ -338,6 +338,18 @@ void solidStandInsCastTheSunAlone()
     expect(rigid({{0, 2}, {16, 5}}) == Roles{MeshRole::SunShadowOnly, Dropped}, "Beside glass, a stand-in casts the sun alone, not a lamp.");
 }
 
+// A building's stand-in keeps the box a lamp is tested against (StandInHolds): whole decimetres, rounded outwards.
+void standInBoxRoundsOutwards()
+{
+    const std::vector<Vertex> shell{{-3.04f, 0.0f, -2.0f}, {3.01f, 4.15f, 2.0f}, {0.5f, -0.05f, 1.0f}};
+    const auto box = standInBoxOf(shell);
+    const auto low = [](std::uint32_t word) { return static_cast<int>(static_cast<std::int16_t>(word & 0xFFFFu)); };
+    const auto high = [](std::uint32_t word) { return static_cast<int>(static_cast<std::int16_t>(word >> 16)); };
+    expect(low(box[0]) == -31 && high(box[0]) == -1 && low(box[1]) == -20, "The lowest corner rounds down: -3.1, -0.1, -2.0 m.");
+    expect(high(box[1]) == 31 && low(box[2]) == 42 && high(box[2]) == 20, "The highest corner rounds up: 3.1, 4.2, 2.0 m.");
+    expect(standInBoxOf({}) == std::array<std::uint32_t, 3>{}, "No vertices, no box.");
+}
+
 void pylonLattice()
 {
     expect(rigid({{32, 1}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn}, "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
@@ -716,6 +728,7 @@ int main()
         aCutOutMeshKnowsItsTexelsAMetre();
         tarpSheetsCastThroughStandIn();
         solidStandInsCastTheSunAlone();
+        standInBoxRoundsOutwards();
         pylonLattice();
         forwardMeshesWithoutGlassMaterial();
         glassIsItsMaterial();

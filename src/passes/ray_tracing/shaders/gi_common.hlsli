@@ -757,17 +757,40 @@ bool IsCopyOfSurface(SceneHit hit, float3 normal, float3 direction, float tolera
 // at all: one in a stairwell's windows kept the moonlight off its wall (the lamp probe, 2026-10-26). A
 // building's stand-in (GI_GEOMETRY_SUN_ONLY) stops the sun's rays alone: the game draws it into every sun
 // cascade, and it stands in for main-view-only walls and rock that let the sun into a room and a cave
-// (2026-10-27); a lamp's rays pass it, as it kept a room's lamp off a wall where nothing was drawn.
-bool StopsShadowRay(uint instance, uint geometry, bool dxrFrontFace, bool isTowardsLamp)
+// (2026-10-27). A lamp's rays pass it where the lamp, the ray's end `rayEnd`, is within its box (StandInHolds): a room's
+// lamp, whose room's walls it is an offset copy of, kept off them where nothing was drawn (2026-10-26). From a lamp
+// outside it is the shell between the lamp and the room: passed, a lamp outside an Afghan cabin lit its floor through the
+// roof, whose own meshes are main-view-only (2026-12-03). A reach along the ray instead (50 cm) left the prologue
+// hospital's lamps, set into its ceiling against the shell, lighting a face one frame and not the next.
+
+// Whether a stand-in's box (GIGeometry::standInBox) holds `world`, under its instance's transform.
+bool StandInHolds(GIInstanceDesc desc, uint row, float3 world)
+{
+    uint3 box = g_Geometries[row].standInBox;
+    float3 low = float3(int(box.x << 16) >> 16, int(box.x) >> 16, int(box.y << 16) >> 16) * 0.1f;
+    float3 high = float3(int(box.y) >> 16, int(box.z << 16) >> 16, int(box.z) >> 16) * 0.1f;
+
+    // Into object space: the transform's 3x3 inverted by its rows' cross products.
+    float3 a = desc.transform[0].xyz, b = desc.transform[1].xyz, c = desc.transform[2].xyz;
+    float3 p = world - float3(desc.transform[0].w, desc.transform[1].w, desc.transform[2].w);
+    float determinant = dot(a, cross(b, c));
+    if (abs(determinant) < 1e-12f) return false;
+
+    float3 object = (cross(b, c) * p.x + cross(c, a) * p.y + cross(a, b) * p.z) / determinant;
+    return all(object >= low) && all(object <= high);
+}
+
+bool StopsShadowRay(uint instance, uint geometry, bool dxrFrontFace, bool isTowardsLamp, float3 rayEnd)
 {
     GIInstanceDesc desc = g_Instances[instance];
     if (!(InstanceKind(desc) & GI_INSTANCE_MODEL)) return true;
 
-    uint flags = g_Geometries[FirstGeometry(desc) + geometry].flags;
+    uint row = FirstGeometry(desc) + geometry;
+    uint flags = g_Geometries[row].flags;
     // A main-view-only mesh of a model with a sun stand-in (a hut's window trim): with lightDiagnostics.w the sun's rays meet it, as
     // the stand-in leaves a slit its own casing does not close, which the game's shadow map lets through too (2026-11-02).
     if (flags & GI_GEOMETRY_NO_SHADOW) return !isTowardsLamp && (flags & GI_GEOMETRY_STOOD_IN) && g_Frame.lightDiagnostics.w != 0u;
-    if (isTowardsLamp && (flags & GI_GEOMETRY_SUN_ONLY)) return false;
+    if (isTowardsLamp && (flags & GI_GEOMETRY_SUN_ONLY) && StandInHolds(desc, row, rayEnd)) return false;
 
     return !dxrFrontFace || (flags & GI_GEOMETRY_CUT_OUT) != 0;
 }
@@ -806,11 +829,12 @@ bool IsDarkSelfLit(uint instance, uint geometry)
     return (g_Geometries[FirstGeometry(desc) + geometry].flags & GI_GEOMETRY_EMISSIVE) != 0;
 }
 
-bool StopsRay(uint instance, uint geometry, bool dxrFrontFace, uint towards)
+// `rayEnd`: where the whole ray ends, by a lamp for one towards it (StopsShadowRay).
+bool StopsRay(uint instance, uint geometry, bool dxrFrontFace, uint towards, float3 rayEnd)
 {
     if (towards == RayTowardsSurface || towards == RayAlongReflection) return !IsShadowOnly(instance, geometry) && !IsDarkSelfLit(instance, geometry);
 
-    return StopsShadowRay(instance, geometry, dxrFrontFace, towards == RayTowardsLamp);
+    return StopsShadowRay(instance, geometry, dxrFrontFace, towards == RayTowardsLamp, rayEnd);
 }
 
 // Hair lets light through. It is a cloud of thin strands, and renderers shadow with it by how much light
@@ -865,9 +889,10 @@ float PaneFootprint(float footprint, float distance, uint towards)
 // The closest hit of a ray leaving a surface of `normal` from `origin`, past copies of the surface, and
 // in `copies` how many it skipped; `alphaTest` as TraceClosest. Past what does not stop it too (StopsRay:
 // by what it goes `towards`). With `throughHair`, past hair too, which takes its share of
-// the ray's `transmittance` and leaves the nearest layer's distance in `nearestHair` (PassHair).
+// the ray's `transmittance` and leaves the nearest layer's distance in `nearestHair` (PassHair). `rayEnd`: where the
+// whole ray ends, past `maxDistance` for its near stretch (StopsRay).
 SceneHit TraceFromSurface(float3 origin, float3 normal, float tolerance, float3 direction, float maxDistance, uint mask, bool alphaTest, float2 cone,
-    uint towards, bool throughHair, inout float transmittance, inout float nearestHair, out uint copies)
+    uint towards, bool throughHair, inout float transmittance, inout float nearestHair, out uint copies, float3 rayEnd)
 {
     copies = 0;
     float start = 0.0f;
@@ -880,7 +905,7 @@ SceneHit TraceFromSurface(float3 origin, float3 normal, float tolerance, float3 
         hit = TraceClosest(origin, direction, start, maxDistance, mask, alphaTest, false, cone, towards == RayAlongReflection);
         bool copy = hit.hit && IsCopyOfSurface(hit, normal, direction, tolerance);
         CountDiagnostic(GI_COUNTER_COPIES, copy);
-        bool passed = copy || (hit.hit && !StopsRay(hit.instance, hit.geometry, hit.frontFace, towards));
+        bool passed = copy || (hit.hit && !StopsRay(hit.instance, hit.geometry, hit.frontFace, towards, rayEnd));
         bool hair = !passed && throughHair && hit.hit && IsHair(FirstGeometry(g_Instances[hit.instance]) + hit.geometry);
         if (!passed && !hair) return hit;
 
@@ -898,7 +923,8 @@ SceneHit TraceFromSurface(float3 origin, float3 normal, float tolerance, float3 
     uint towards, out uint copies)
 {
     float transmittance = 1.0f, nearestHair = FLT_MAX;
-    return TraceFromSurface(origin, normal, tolerance, direction, maxDistance, mask, alphaTest, cone, towards, false, transmittance, nearestHair, copies);
+    return TraceFromSurface(origin, normal, tolerance, direction, maxDistance, mask, alphaTest, cone, towards, false, transmittance, nearestHair, copies,
+        origin + direction * maxDistance);
 }
 
 SceneHit TraceFromSurface(float3 origin, float3 normal, float tolerance, float3 direction, float maxDistance, uint mask, bool alphaTest, float2 cone,
@@ -942,8 +968,9 @@ bool SurfaceRayBlocked(float3 origin, float3 normal, float tolerance, float3 dir
     // Rays towards lights skip what they would pass anyway, whole (GI_MASK_VIEW_ONLY).
     uint mask = (towards == RayTowardsSun || towards == RayTowardsLamp) ? GI_MASK_CASTS : GI_MASK_SCENE;
     uint copies;
+    float3 rayEnd = origin + direction * maxDistance;
     SceneHit nearHit = TraceFromSurface(origin, normal, tolerance, direction, nearEnd, mask, true, cone, towards, true, transmittance,
-        nearestHair, copies);
+        nearestHair, copies, rayEnd);
     blocker = min(nearHit.distance, nearestHair);
     if (nearHit.hit) return true;
     if (nearEnd >= maxDistance) return false;
@@ -962,13 +989,14 @@ bool SurfaceRayBlocked(float3 origin, float3 normal, float tolerance, float3 dir
     // camera's and the global illumination's rays meet) is passed here, not left for the second look.
     while (query.Proceed())
     {
-        if (!StopsRay(query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleFrontFace(), towards)) continue;
+        if (!StopsRay(query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleFrontFace(), towards, rayEnd))
+            continue;
 
         uint row = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
         float footprint = cone.x + query.CandidateTriangleRayT() * cone.y;
         if (DimsThroughGlass(row, towards))
         {
-            if (StopsRay(query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleFrontFace(), towards)
+            if (StopsRay(query.CandidateInstanceIndex(), query.CandidateGeometryIndex(), query.CandidateTriangleFrontFace(), towards, rayEnd)
                 && !IsOwnPane(origin, direction, query.CandidateTriangleRayT(), normal))
             {
                 transmittance *= PaneTransmittance(row, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(),
@@ -991,7 +1019,7 @@ bool SurfaceRayBlocked(float3 origin, float3 normal, float tolerance, float3 dir
 
     // Any hit that stops it settles it. One that does not (a surface met from its back, a stand-in) leaves
     // it open: the ray again, every triangle looked at.
-    if (!blocked || StopsRay(query.CommittedInstanceIndex(), query.CommittedGeometryIndex(), query.CommittedTriangleFrontFace(), towards))
+    if (!blocked || StopsRay(query.CommittedInstanceIndex(), query.CommittedGeometryIndex(), query.CommittedTriangleFrontFace(), towards, rayEnd))
         return blocked;
 
     transmittance = nearTransmittance;
@@ -1001,7 +1029,7 @@ bool SurfaceRayBlocked(float3 origin, float3 normal, float tolerance, float3 dir
     while (every.Proceed())
     {
         uint instance = every.CandidateInstanceIndex(), geometry = every.CandidateGeometryIndex();
-        if (!StopsRay(instance, geometry, every.CandidateTriangleFrontFace(), towards)) continue;
+        if (!StopsRay(instance, geometry, every.CandidateTriangleFrontFace(), towards, rayEnd)) continue;
 
         uint row = every.CandidateInstanceContributionToHitGroupIndex() + geometry;
         float footprint = cone.x + every.CandidateTriangleRayT() * cone.y;

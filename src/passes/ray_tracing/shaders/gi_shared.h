@@ -11,6 +11,7 @@ namespace phantom_fx::gi
 {
 using uint = std::uint32_t;
 struct uint2 { uint x, y; };
+struct uint3 { uint x, y, z; };
 struct uint4 { uint x, y, z, w; };
 struct float3 { float x, y, z; };
 struct float4 { float x, y, z, w; };
@@ -313,7 +314,9 @@ struct GIGeometry
     uint layerMaskTexture; // 1 + its layer's mask's index (how much of it lies), 0 without
     float4 layerMapping;  // The layer's coordinates: (second coordinates + zw) x xy
     float texelsPerMetre; // With GI_GEOMETRY_ALPHA_TEXTURE: its texture's texels along a metre of its surface, on average
-    float3 unused;
+    // With GI_GEOMETRY_SUN_ONLY: the box around it in object space, in whole decimetres rounded outwards, 16-bit signed each:
+    // x the lowest corner's x | y << 16, y its z | the highest's x << 16, z the highest's y | z << 16 (StandInHolds)
+    uint3 standInBox;
 };
 
 // A cut-out mesh whose opacity micromap BakeMicromaps writes this frame, one thread group a triangle, into the scene's bake buffer

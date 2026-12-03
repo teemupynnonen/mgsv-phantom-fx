@@ -3292,8 +3292,16 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   `84a2b02d4835dd8b`, mesh 0) are drawn in the main view only, and their stand-ins (meshes 3, 5 and 12;
   mesh 1) into the sun's shadow maps: mesh 12's 180 indices from 1122 were drawn four times into the
   8192x8192 atlas, once a cascade (an F10 frame, matched by index range). With both out of the rays, the
-  sun lit the room's lockers and the cave's walls where the game kept them dark. A lamp's rays still
-  pass these stand-ins, as the hospital's kept a room's lamp off its wall. Should the sun-only rule
+  sun lit the room's lockers and the cave's walls where the game kept them dark. A lamp's rays pass
+  these stand-ins only from a lamp within the stand-in's box (`StandInHolds`, `GIGeometry::standInBox`), as
+  the hospital's, an offset copy of the wall, kept a room's lamp off it. Passed whole until 2026-12-03, they
+  let lamps through buildings whose walls and roof are main-view-only: in an Afghan cabin (model
+  `84a1cd8650a1dc02`, meshes 1 and 7 shadow bit 0, stand-in mesh 2) a lamp outside lit the floor through the
+  roof, 0.046 of lamp light against 0.00007 with the stand-in blocking it (`lamp-diffuse`, the same frozen
+  frame at 20:00). A reach along the ray instead (passed within 50 cm of where the rays leave) left a wall
+  strip by the cabin's opening lit, 0.0075 against 0, and in the prologue's hospital, whose lamps sit in the
+  ceiling against the stand-in, the lamp light on a face changed by a median 200% from frame to frame against
+  4.5% passed whole (two captures 7 frames apart). Should the sun-only rule
   mislead too, the exact rule is the game's per-draw pass masks: which shadow maps each mesh is drawn
   into.
   Open: a tarp on a fence (model `84a1bc5b4702c16b`) is a
