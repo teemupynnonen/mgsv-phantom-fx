@@ -178,7 +178,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
             bool isBlocked = false;
             if (rayLength > 0.0f)
                 isBlocked = SurfaceRayBlocked(origin, facing, tolerance, direction, rayLength, cone, true, 0.0f, ShadowRayTowards(RayTowardsLamp), random,
-                    blocker, transmittance);
+                    blocker, transmittance, light.position.xyz);
 
             float scale = (isBlocked ? 0.0f : transmittance) * total / (pickedWeight[k] * PickedLights);
             diffuseLight += diffuse * scale;

@@ -591,15 +591,17 @@ bool HitIsLeaf(HashGridCache_Visibility visibility)
 
 // One of the frame's point and spot lights, chosen by its light here without shadows (weighted reservoir sampling, a
 // candidate a light that can reach it); no ray is traced. `reaching`: its light before the cosine and the shadow, over the
-// chance it was chosen; `rayLength` is 0 when it needs no ray. Returns the weights' total: the light all of them give
-// at the hit, cosine included, 0 if none reaches it.
-float ChooseLocalLight(float3 world, float3 normal, inout Random random, out float3 reaching, out float3 towardsLight, out float rayLength)
+// chance it was chosen; `rayLength` is 0 when it needs no ray, and `lamp` its centre (SurfaceRayBlocked). Returns the
+// weights' total: the light all of them give at the hit, cosine included, 0 if none reaches it.
+float ChooseLocalLight(float3 world, float3 normal, inout Random random, out float3 reaching, out float3 towardsLight, out float rayLength,
+    out float3 lamp)
 {
     reaching = 0.0f;
     towardsLight = normal;
     rayLength = 0.0f;
+    lamp = world;
     float total = 0.0f, chosenWeight = 0.0f;
-    float3 chosenLight = 0.0f, chosenDirection = 0.0f;
+    float3 chosenLight = 0.0f, chosenDirection = 0.0f, chosenLamp = world;
     float chosenDistance = 0.0f, chosenClearance = 0.0f;
     uint4 nearby = LightsNear(world);
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
@@ -619,6 +621,7 @@ float ChooseLocalLight(float3 world, float3 normal, inout Random random, out flo
             chosenDirection = toLight;
             chosenDistance = lightDistance;
             chosenClearance = ClearanceTowards(candidate, toLight);
+            chosenLamp = candidate.position.xyz;
         }
     }
 
@@ -626,6 +629,7 @@ float ChooseLocalLight(float3 world, float3 normal, inout Random random, out flo
 
     towardsLight = chosenDirection;
     rayLength = chosenDistance - chosenClearance;
+    lamp = chosenLamp;
     reaching = chosenLight * (total / chosenWeight);
     return total;
 }
@@ -787,11 +791,11 @@ float3 SunLight(float3 world, float3 normal, float3 origin, float tolerance, boo
 // still frame under Ray Reconstruction from Mother Base's stairwells to the prologue's hospital (bisected, 2026-12-03).
 float3 SampledLocalLightReaching(float3 world, float3 normal, float3 origin, float tolerance, inout Random random, out float3 towardsLight)
 {
-    float3 reaching;
+    float3 reaching, lamp;
     float rayLength;
-    if (!(ChooseLocalLight(world, normal, random, reaching, towardsLight, rayLength) > 0.0f)) return 0.0f;
+    if (!(ChooseLocalLight(world, normal, random, reaching, towardsLight, rayLength, lamp) > 0.0f)) return 0.0f;
 
-    float visibility = rayLength > 0.0f ? VisibilityFromSurface(origin, normal, tolerance, towardsLight, rayLength, ShadowRayTowards(RayTowardsLamp)) : 1.0f;
+    float visibility = rayLength > 0.0f ? VisibilityFromSurface(origin, normal, tolerance, towardsLight, rayLength, ShadowRayTowards(RayTowardsLamp), lamp) : 1.0f;
     return reaching * visibility;
 }
 

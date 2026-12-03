@@ -154,8 +154,9 @@
 - **Lamps no longer shine through the walls and roofs of buildings.** At night a lamp outside a cabin or hut could
   light its floor from above, with sharp shadows of the furniture inside, while the room should stay dark. The
   ray-traced lamp shadows now take the building's shell into account for lamps outside it, as the sun's shadows
-  already did, so rooms keep only the light that comes in through their doors and windows. Lamps inside a building
-  light it as before.
+  already did, so rooms keep only the light that comes in through their doors and windows. A lamp inside a building
+  still lights it, but where the game builds the shell from several pieces, a piece that does not enclose the lamp
+  can keep its light off a wall.
 - **Dark places no longer shine with the game's own specular in ray tracing.** Only in the normal Ray Tracing mode
   (path tracing traces its own reflections), shelves, crates and floors in a room the rays leave dark kept the game's
   full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
