@@ -561,25 +561,37 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             logOnce(std::format("Ground relief: the terrain draws into {}x{} (format {}, depth {}), not the G-buffer; its stones cast no shadows.",
                 first.Width, first.Height, static_cast<int>(first.Format), depth ? "bound" : "none"));
         }
+        // The main view's G-buffer takes the relief's depth too. The game drew the terrain's depth first and draws its colour where
+        // the depth is equal: the relief, nearer than the mesh, is let through where nothing nearer was drawn.
+        ComPtr<ID3D11DepthStencilState> gameDepthState, reliefDepthState;
+        UINT stencilRef{};
+        // Raised to the stones' tops under the characters alone, so the stones hide their feet but not the leaves lying among them
+        // (passes/relief_target.hpp, "Feet, not leaves"); at the mesh's depth elsewhere. Each pixel is shaded by one of the two.
+        // Made before anything is bound: a state that cannot be made leaves the game's draw as it was bound.
+        ComPtr<ID3D11DepthStencilState> elsewhere, underCharacters;
+        if (isMainGBuffer)
+        {
+            context->OMGetDepthStencilState(gameDepthState.GetAddressOf(), &stencilRef);
+            reliefDepthState = nearerOrEqual(gameDepthState.Get());
+            if (reliefDepthState && relief_target::marksCharacters())
+            {
+                elsewhere = relief_target::onCharacters(reliefDepthState.Get(), false);
+                underCharacters = relief_target::onCharacters(reliefDepthState.Get(), true);
+            }
+        }
+
+        // Raised only where its depth is put back after it: raised and left so, the stones would cut every decal and plant drawn later.
+        bool isPutBack{};
         if (isMainGBuffer)
         {
             if (!relief_target::writesWhole(context)) logOnce("Ground relief: the terrain draws with a blend that would lose its stones' shadows; they cast none.");
             else
             {
                 const auto [width, height] = sizeOf(targets[0]);
-                shadow = relief_target::forDraw(context, width, height, true);
+                shadow = relief_target::forDraw(context, width, height, true, &isPutBack);
             }
         }
-
-        // The main view's G-buffer takes the relief's depth too. The game drew the terrain's depth first and draws its colour where
-        // the depth is equal: the relief, nearer than the mesh, is let through where nothing nearer was drawn.
-        ComPtr<ID3D11DepthStencilState> gameDepthState, reliefDepthState;
-        UINT stencilRef{};
-        if (isMainGBuffer)
-        {
-            context->OMGetDepthStencilState(gameDepthState.GetAddressOf(), &stencilRef);
-            reliefDepthState = nearerOrEqual(gameDepthState.Get());
-        }
+        const bool raises = shadow && isPutBack;
 
         const performance::Timed timed(context, performance::Pass::TerrainParallax);
 
@@ -602,18 +614,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
         };
 
-        // Raised to the stones' tops under the characters alone, so the stones hide their feet but not the leaves lying among them
-        // (passes/relief_target.hpp, "Feet, not leaves"); at the mesh's depth elsewhere. Each pixel is shaded by one of the two.
-        ComPtr<ID3D11DepthStencilState> elsewhere, underCharacters;
-        if (reliefDepthState && relief_target::marksCharacters())
-        {
-            elsewhere = relief_target::onCharacters(reliefDepthState.Get(), false);
-            underCharacters = relief_target::onCharacters(reliefDepthState.Get(), true);
-        }
-
         context->PSSetShader(ours.Get(), nullptr, 0);
         context->PSSetShaderResources(HeightSlot, 1, heights.GetAddressOf());
-        if (elsewhere && underCharacters)
+        if (raises && elsewhere && underCharacters)
         {
             context->OMSetDepthStencilState(elsewhere.Get(), relief_target::CharacterStencil);
             context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[0].GetAddressOf());
@@ -624,7 +627,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         }
         else
         {
-            context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[isMainGBuffer ? 1 : 0].GetAddressOf());
+            context->PSSetConstantBuffers(ParallaxSlot, 1, parallax[raises ? 1 : 0].GetAddressOf());
             drawGround();
         }
 

@@ -85,7 +85,9 @@ def make_height(normal, longest, plateau, scale, invert=False, despike=0, mirror
     low, high = np.percentile(z, 0.1), np.percentile(z, 99.9)
     span = max(float(high - low), 1e-6)
     height = terrain.plateaus(np.clip((z - low) / span, 0, 1), plateau)
-    angle, agreement = terrain.fidelity(height * span, p, q)
+    # In repeats of the texture's width, the UV's u, scaled and capped as exported: the fidelity measures the relief written.
+    relief = min(span / width * scale, DEEPEST_REPEATS)
+    angle, agreement = terrain.fidelity(height * relief * width, p, q)
     if rows != width:
         # The add-on's height maps are square (height_map.cpp's layoutOf); the shader samples them by the decal's UV, so a
         # rectangular map's heights stretched to a square still land on its texels.
@@ -93,7 +95,7 @@ def make_height(normal, longest, plateau, scale, invert=False, despike=0, mirror
         height = np.asarray(Image.fromarray(height.astype(np.float32), "F").resize((side, side), Image.BICUBIC))
     # In repeats of the texture's width, the UV's u: the shader measures the repeat on the surface as the geometric mean of its
     # two axes, so a texture the surface stretches there is drawn deeper or shallower by the square root of the stretch.
-    return height, min(span / width * scale, DEEPEST_REPEATS), angle, agreement, (p, q)
+    return height, relief, angle, agreement, (p, q)
 
 
 def main():

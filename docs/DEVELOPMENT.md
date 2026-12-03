@@ -2738,8 +2738,11 @@ enters it a relief's depth back towards the eye.
   fourth target of ours, `R32G32B32A32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at,
   z the sky the stones leave, w the mesh's own depth (see "Ambient occlusion on the relief"). The
   sun pass (`sun_light_pass`, its replacement shaders, `t13`, `g_reliefShadow`) multiplies the sun's diffuse and specular shadow
-  by it where that depth is the pixel's own (within 1e-4 of it), so anything drawn over the terrain later is left alone and no
-  clear is needed. Ground relief running makes the sun pass draw with its replacement shaders. `relief_target::drawn` gives
+  by it where that depth is the pixel's own (within 1e-4 of it), or the mesh's once the depth is put back, so anything drawn over
+  the terrain later is left alone. The depth alone would need no clear, but a ground decal draws no depth and marks its pixels
+  with `y` below zero, which the readers take at any depth (`shaders/relief.hlsli`): so `relief_target::executing` clears the
+  target once a frame, before its first command list, and a target made later in the frame is cleared as it is made
+  (`forDraw`), so a decal's mark never outlives its frame. Ground relief running makes the sun pass draw with its replacement shaders. `relief_target::drawn` gives
   the target when the main view drew it this frame or the last: the game records the sun pass and the terrain on threads of their
   own, so the sun pass can be recorded first. A blend state that would blend or mask the fourth target is logged and the stones
   cast nothing. The first build took only this frame's, and the sun pass never took the shadow at all.

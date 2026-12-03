@@ -62,8 +62,9 @@ ComPtr<ID3D11DepthStencilState> marking(ID3D11DepthStencilState* game)
             static_cast<int>(desc.BackFace.StencilDepthFailOp), static_cast<int>(desc.BackFace.StencilPassOp), static_cast<int>(desc.BackFace.StencilFunc));
     };
     const auto replacesOnPass = [](const D3D11_DEPTH_STENCILOP_DESC& face) {
-        return face.StencilPassOp == D3D11_STENCIL_OP_REPLACE && face.StencilFailOp != D3D11_STENCIL_OP_REPLACE
-            && face.StencilDepthFailOp != D3D11_STENCIL_OP_REPLACE;
+        // Kept where it fails: a fail op that writes would take the bit with it, and a hidden fragment could clear a visible one's mark.
+        return face.StencilPassOp == D3D11_STENCIL_OP_REPLACE && face.StencilFailOp == D3D11_STENCIL_OP_KEEP
+            && face.StencilDepthFailOp == D3D11_STENCIL_OP_KEEP;
     };
 
     ComPtr<ID3D11DepthStencilState> ours;
@@ -267,8 +268,9 @@ bool writesWhole(ID3D11DeviceContext* context)
     return !fourth.BlendEnable && fourth.RenderTargetWriteMask == D3D11_COLOR_WRITE_ENABLE_ALL;
 }
 
-ComPtr<ID3D11RenderTargetView> forDraw(ID3D11DeviceContext* context, UINT width, UINT height, bool isGround) noexcept
+ComPtr<ID3D11RenderTargetView> forDraw(ID3D11DeviceContext* context, UINT width, UINT height, bool isGround, bool* isPutBack) noexcept
 {
+    if (isPutBack) *isPutBack = false;
     try
     {
         ComPtr<ID3D11Device> device;
@@ -286,11 +288,20 @@ ComPtr<ID3D11RenderTargetView> forDraw(ID3D11DeviceContext* context, UINT width,
                 raised = std::move(resource);
             }
             else notes.note(reinterpret_cast<std::uint64_t>(context), [&](Notes& noted) { noted.groundDepth = std::move(resource); });
+            if (isPutBack) *isPutBack = true;
         }
 
         std::lock_guard lock(targetMutex);
         // Full floats: y must hold the depth exactly enough to tell the relief's own pixels from what was drawn over them.
+        const auto* was = target.target.Get();
         ensureDrawTarget(device.Get(), target, width, height, DXGI_FORMAT_R32G32B32A32_FLOAT, "Creating the relief's target");
+        // A target made now missed this frame's clear (executing), and a new texture's contents are undefined: cleared before this
+        // draw, so the readers find no relief where none drew.
+        if (target.target.Get() != was)
+        {
+            constexpr float none[4]{};
+            context->ClearRenderTargetView(target.target.Get(), none);
+        }
         drawnAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
         if (isGround) groundDrawnAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
         logOnce(std::format("Relief: its shadow and occlusion drawn at {}x{}.", width, height));

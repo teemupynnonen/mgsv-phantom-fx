@@ -18,16 +18,19 @@ class DrawnShader;
 // x how much of the sun the stones take, y the depth the relief drew the pixel at, so a reader takes a pixel something else drew
 // over later as no relief's, z how much of the sky the stones leave open, w the depth of the mesh the relief was drawn on. The sun
 // pass takes x; the traced light, blind to the relief, takes z (features/global_illumination/light_combine); the ground's depth is
-// put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli).
+// put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli). A ground decal draws no
+// depth, so it is not found by one: it writes y below zero (and w 1 where it shows), which the readers take whatever the depth. That
+// marker would outlive its frame, so the target is cleared once a frame, before its first command list (executing).
 namespace phantom_fx::relief_target
 {
 // Whether the bound blend writes a fourth target whole: a draw that blends or masks it would blend the depth too, and the readers
 // would no longer find the relief's pixels.
 bool writesWhole(ID3D11DeviceContext* context);
 // For a draw on `context` into the main view's G-buffer of this size: the target to bind fourth, made at that size, and marked
-// drawn this frame. The ground's (`isGround`) has its depth put back after it (executing). Null when it could not be made
-// (logged).
-Microsoft::WRL::ComPtr<ID3D11RenderTargetView> forDraw(ID3D11DeviceContext* context, UINT width, UINT height, bool isGround) noexcept;
+// drawn this frame. The ground's (`isGround`) has its depth put back after it (executing); `isPutBack` says whether it will be, so
+// the ground is raised only then. Null when it could not be made (logged).
+Microsoft::WRL::ComPtr<ID3D11RenderTargetView> forDraw(ID3D11DeviceContext* context, UINT width, UINT height, bool isGround,
+    bool* isPutBack = nullptr) noexcept;
 // For a reader at a depth of this size: the target, when a relief drew into it this frame or the last at that size; else null.
 // This frame's or the last: the game records the G-buffer and the lighting on threads of their own, so the lighting may be
 // recorded before this frame's relief is, though it is drawn after it.

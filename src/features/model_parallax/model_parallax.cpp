@@ -330,13 +330,20 @@ void ensureParallax(const ModelParallax& settings)
 
     try
     {
-        for (auto& [path, material] : materials) material.parallax = makeParallax(device.Get(), material, wanted);
+        // Every material's made before any is used, so a failure part way keeps the last whole set rather than two depths at once.
+        std::vector<ComPtr<ID3D11Buffer>> fresh;
+        fresh.reserve(materials.size());
+        for (const auto& [path, material] : materials) fresh.push_back(makeParallax(device.Get(), material, wanted));
+        auto next = fresh.begin();
+        for (auto& [path, material] : materials) material.parallax = std::move(*next++);
         made = wanted;
+        // The shaders are made (replacements[Walls]): only the constants had failed, and they are whole again.
+        hasPipelineFailed = false;
     }
     catch (const std::exception& error)
     {
         hasPipelineFailed = true;
-        log(std::string("Building relief is unavailable: ") + error.what());
+        logOnce(std::string("Building relief is unavailable: ") + error.what());
     }
 }
 
