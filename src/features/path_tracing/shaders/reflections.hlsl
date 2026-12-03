@@ -205,7 +205,9 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         if (ray == 1) hitDistance = min(travelled, SkyHitDistance);
         uint hitFlags = g_Geometries[FirstGeometry(g_Instances[hit.instance]) + hit.geometry].flags;
         float3 cached;
-        if (ray == 1 && isRough && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
+        // Unless the menu traces them (reconstruction.w): a cell's light jumps as it fills and is made again, and under Ray
+        // Reconstruction the cells crawled as squares over the prologue hospital's walls, also with the game paused (2026-12-03).
+        if (ray == 1 && isRough && !g_Frame.reconstruction.w && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
 
         HashGridCache_Visibility visibility = VisibilityOf(hit, direction);
         // Where the cache has nothing for a rough surface's hit, it is shaded as the diffuse rays shade theirs: under the blur its

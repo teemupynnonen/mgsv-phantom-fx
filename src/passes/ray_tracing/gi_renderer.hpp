@@ -134,6 +134,7 @@ struct Frame
     // Self-lit meshes' light: its scale from the game's units, and the most radiance one lights others with, so scaled;
     // what tunes each and a number that changes with it (scene_contents::GameScene).
     float emissionScale{}, emissionCap{};
+    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
     scene_description::SelfLightFilter selfLight{};
     std::uint64_t selfLightVersion{};
     // The game's shadow map range (cPSLight c8.x, c8.y, c6.x, and 1 once known) and the tangent of the sun's

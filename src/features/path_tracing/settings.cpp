@@ -43,5 +43,11 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
             .standard = Defaults.emission,
             .tip = "How strongly glowing surfaces such as bulbs and signs light what is around them. At 1 a ceiling tube adds a third of "
                    "the light of the game's own lamp beside it; 0 leaves their light out."});
+    visit.toggle(pathTracing.tracesRoughHits,
+        {.iniKey = "path_traced_rough_reflections",
+            .label = "Steady rough reflections",
+            .tip = "Rough surfaces such as painted walls and matte panels trace the light of what they reflect, instead of reading the "
+                   "bounce light's cache. Their reflections stop crawling in squares, even with the game paused, at about 2 ms a frame "
+                   "more in the prologue's hospital."});
 }
 }

@@ -1196,7 +1196,7 @@ Result render(Frame& frame)
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
             std::min(probePixel[1], frame.height - 1)};
         constants.lightDiagnostics = {0, 0, lightDebug ? static_cast<std::uint32_t>(frame.lightDebugView) : 0u, frame.mainViewCastsSun ? 1u : 0u};
-        constants.reconstruction = {traces.isForReconstruction ? 1u : 0u, materialSpecular ? 1u : 0u, skyCube ? 1u : 0u, 0};
+        constants.reconstruction = {traces.isForReconstruction ? 1u : 0u, materialSpecular ? 1u : 0u, skyCube ? 1u : 0u, frame.tracesRoughHits ? 1u : 0u};
         // The map is centred on the eye snapped to a texel, as cloud_density.hlsli's CloudShadowCentre does.
         const float cloudTexel = clouds::ShadowExtent / clouds::ShadowSize;
         constants.cloudShadow = {cloudShadow ? std::floor(frame.eye[0] / cloudTexel) * cloudTexel : 0.0f,
