@@ -27,7 +27,6 @@ void describe(TerrainParallax& parallax, SettingVisitor& visit)
             .max = 2.0f,
             .standard = Defaults.depth,
             .tip = "How deep the ground's relief reaches: 1 is each ground's own, up to about 12 cm for rock. Higher makes stones stand out "
-                   "further, and slides them more as you move.",
-            .visible = false}); // PhantomFX.ini's alone: the menu has no options for it
+                   "further, and slides them more as you move."});
 }
 }

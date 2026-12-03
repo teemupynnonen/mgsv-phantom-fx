@@ -9,8 +9,8 @@
   surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
   from heights made offline from the game's own terrain normal atlases (`tools/terrain_height`), for Afghanistan and
   Africa, up to 12 cm of relief as shipped and only near the player: it fades out over the first tens of metres and leaves the game's
-  distance rendering alone. The relief stands out of the ground rather than sinking into it. It has no options in the menu:
-  `terrain_parallax_depth` in PhantomFX.ini scales the relief (0.7 by default), and a terrain without an atlas is drawn by
+  distance rendering alone. The relief stands out of the ground rather than sinking into it. Its **Depth** slider scales the
+  relief (0.7 by default, also `terrain_parallax_depth` in PhantomFX.ini), and a terrain without an atlas is drawn by
   the game. The Diagnostics page shows the heights, the texture's offset and a material repeat's size in the ground's place.
   Development builds add hot reload of the shaders and the atlases, and `tools/terrain_height/materials.json` tunes each material on its own. The relief also takes
   the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and

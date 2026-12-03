@@ -5,6 +5,7 @@
 #include "dev/devkit_link.hpp"
 
 #include "core.hpp"
+#include "d3d11_helpers.hpp"
 #include "dev/game_shadow.hpp"
 #include "dev/held_camera.hpp"
 #include "dev/inspect_trace.hpp"
@@ -254,6 +255,47 @@ std::size_t saveImage(void* context, void* backBuffer, char* out, std::size_t ca
     return give(isSaved ? "saved " + imageName + ".dds\n" : "error: the back buffer could not be saved\n", out, cap);
 }
 
+// A game texture by its path hash, its first mip decoded to RGBA8 on the GPU and saved as a DDS: saveTexture cannot write the
+// game's block-compressed textures, and tools/ make height maps from a material's normal map this way.
+std::uint64_t texturePath{};
+std::string texturePathFile, texturePathName;
+std::size_t saveGameTexture(void* context, void*, char* out, std::size_t cap, void*)
+{
+    auto* const immediate = static_cast<ID3D11DeviceContext*>(context);
+    const auto loaded = engine_scene::loadedTextures({texturePath});
+    if (loaded.empty() || !loaded.front().texture) return give(std::format("error: the game has no texture {:x} loaded\n", texturePath), out, cap);
+
+    D3D11_TEXTURE2D_DESC desc{};
+    loaded.front().texture->GetDesc(&desc);
+    Microsoft::WRL::ComPtr<ID3D11Device> device;
+    immediate->GetDevice(device.GetAddressOf());
+
+    D3D11_SHADER_RESOURCE_VIEW_DESC viewDesc{};
+    viewDesc.Format = desc.Format;
+    viewDesc.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+    viewDesc.Texture2D.MipLevels = 1;
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> source;
+    check(device->CreateShaderResourceView(loaded.front().texture.Get(), &viewDesc, source.GetAddressOf()), "Viewing the game's texture");
+
+    static constexpr char Decode[] = "Texture2D<float4> source : register(t0); RWTexture2D<float4> decoded : register(u0);\n"
+                                     "[numthreads(8, 8, 1)] void main(uint3 id : SV_DispatchThreadID) { decoded[id.xy] = source.Load(int3(id.xy, 0)); }\n";
+    const auto shader = computeShader(device.Get(), Decode, "save-texture");
+    const auto decoded = makeComputeTexture(device.Get(), desc.Width, desc.Height, DXGI_FORMAT_R8G8B8A8_UNORM, "Decoding the game's texture");
+    {
+        const SavedComputeState saved(immediate, {.views = 1, .accesses = 1});
+        immediate->CSSetShader(shader.Get(), nullptr, 0);
+        immediate->CSSetShaderResources(0, 1, source.GetAddressOf());
+        immediate->CSSetUnorderedAccessViews(0, 1, decoded.access.GetAddressOf(), nullptr);
+        immediate->Dispatch(groups(desc.Width), groups(desc.Height), 1);
+    }
+
+    const bool isSaved = saveTexture(immediate, decoded.texture.Get(), DXGI_FORMAT_R8G8B8A8_UNORM, pathOf(texturePathFile));
+
+    return give(isSaved ? std::format("saved {} ({}x{}, {})\n", texturePathName, desc.Width, desc.Height, formatName(desc.Format))
+                        : "error: the texture could not be saved\n",
+        out, cap);
+}
+
 std::size_t saveRayTracingTextures(void* context, void*, char* out, std::size_t cap, void*)
 {
     const auto path = pathOf(texturesPath);
@@ -482,6 +524,25 @@ void textures(DevKitScript* script, std::string_view rest)
     texturesName = std::string(rest);
     texturesPath = utf8(root() / pathOf(rest));
     kit->presentJob(script, &saveRayTracingTextures, nullptr);
+}
+
+void saveTextureLine(DevKitScript* script, std::string_view rest)
+{
+    std::istringstream arguments{std::string(rest)};
+    std::string hash, name;
+    // The hash is a token of its own, wholly hex: "1a2bxyz shot" is no hash, not "1a2b" saved as "xyz".
+    const bool isNamed = static_cast<bool>(arguments >> hash >> name);
+    const std::string_view digits = hash.starts_with("0x") || hash.starts_with("0X") ? std::string_view(hash).substr(2) : std::string_view(hash);
+    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), texturePath, 16);
+    if (!isNamed || digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() || !texturePath)
+    {
+        say(script, "error: save_texture <path hash, hex> <file>\n");
+        return;
+    }
+
+    texturePathName = name + ".dds";
+    texturePathFile = utf8(root() / pathOf(texturePathName));
+    kit->presentJob(script, &saveGameTexture, nullptr);
 }
 
 void remasterLine(DevKitScript* script, std::string_view rest)
@@ -736,6 +797,7 @@ void plug()
     add("record_costs", &handle<recordCosts>);
     add("image", &handle<imageLine>);
     add("textures", &handle<textures>);
+    add("save_texture", &handle<saveTextureLine>);
     add("remaster", &handle<remasterLine>);
     add("game_shadow", &handle<gameShadow>);
     add("enhancements", &handle<enhancements>);
