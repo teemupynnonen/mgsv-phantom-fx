@@ -529,8 +529,12 @@ void textures(DevKitScript* script, std::string_view rest)
 void saveTextureLine(DevKitScript* script, std::string_view rest)
 {
     std::istringstream arguments{std::string(rest)};
-    std::string name;
-    if (!(arguments >> std::hex >> texturePath >> name) || !texturePath)
+    std::string hash, name;
+    // The hash is a token of its own, wholly hex: "1a2bxyz shot" is no hash, not "1a2b" saved as "xyz".
+    const bool isNamed = static_cast<bool>(arguments >> hash >> name);
+    const std::string_view digits = hash.starts_with("0x") || hash.starts_with("0X") ? std::string_view(hash).substr(2) : std::string_view(hash);
+    const auto parsed = std::from_chars(digits.data(), digits.data() + digits.size(), texturePath, 16);
+    if (!isNamed || digits.empty() || parsed.ec != std::errc{} || parsed.ptr != digits.data() + digits.size() || !texturePath)
     {
         say(script, "error: save_texture <path hash, hex> <file>\n");
         return;
