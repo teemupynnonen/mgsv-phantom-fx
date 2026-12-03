@@ -27,12 +27,12 @@
     "clock": "66600",
     "weather": "1 0",
     "expect": {
-      "scene_lacks": 18.956,
-      "in_front": 1.009,
+      "scene_lacks": 18.346,
+      "in_front": 1.174,
       "in_sky": 0.006,
-      "extra_shadow": 2.716,
-      "missing_shadow": 1.232,
-      "light": 0.782
+      "extra_shadow": 2.13,
+      "missing_shadow": 0.604,
+      "light": 0.932
     }
   },
   {
