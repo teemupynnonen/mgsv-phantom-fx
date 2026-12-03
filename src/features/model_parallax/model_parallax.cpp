@@ -9,6 +9,7 @@
 #include "log.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
 #include "passes/relief_target.hpp"
+#include "passes/shader_copies.hpp"
 #include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "shader_bytecode.hpp"
@@ -67,7 +68,7 @@ constexpr UINT HeightSlots[VariantCount]{3, 3, 5, 3};
 
 // The decals blend over what is below: the menu's decal toggle, the relief target written whole where they show, depth not written.
 constexpr bool isDecal(std::size_t variant) { return variant == Decals || variant == ModelDecals; }
-std::array<std::atomic<IUnknown*>, VariantCount> gameShaders{};
+ShaderCopies gameShaders; // Every copy of the game's shaders, by variant
 
 struct Parallax
 {
@@ -532,6 +533,7 @@ void detach() noexcept
     for (auto& shader : replacements) shader.Reset();
     materials.clear();
     flatParallax.Reset();
+    gameShaders.clear();
     device.Reset();
     made.reset();
     sunWorld = {};
@@ -565,8 +567,8 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
         if (!hash) return;
 
         const auto hex = toHex(*hash);
-        for (std::size_t i = 0; i < gameShaders.size(); ++i)
-            if (hex == Checksums[i]) gameShaders[i].store(shader, std::memory_order_relaxed);
+        for (std::size_t i = 0; i < VariantCount; ++i)
+            if (hex == Checksums[i]) gameShaders.created(shader, i);
     }
     catch (...)
     {
@@ -583,9 +585,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto* bound = shader.object();
         if (!bound) return false;
 
-        std::size_t variant = VariantCount;
-        for (std::size_t i = 0; i < gameShaders.size(); ++i)
-            if (gameShaders[i].load(std::memory_order_relaxed) == bound) variant = i;
+        const std::size_t variant = gameShaders.variantOf(bound).value_or(VariantCount);
         if (variant == VariantCount || (isDecal(variant) && !settings.decals)) return false;
 
         ComPtr<ID3D11ShaderResourceView> normalView;

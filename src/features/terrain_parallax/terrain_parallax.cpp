@@ -9,6 +9,7 @@
 #include "hresult.hpp"
 #include "log.hpp"
 #include "passes/relief_target.hpp"
+#include "passes/shader_copies.hpp"
 #include "passes/sun_light_pass.hpp"
 #include "performance.hpp"
 #include "shader_bytecode.hpp"
@@ -58,7 +59,7 @@ constexpr UINT ParallaxSlot = 8, HeightSlot = 3;
 
 // The game's two terrain G-buffer shaders by their DXBC checksum: with the world texture, and the near one without.
 constexpr std::string_view Checksums[2]{"d599e1f139f2d5e79467ed409cbb68c8", "faab3d907cce757022ded1d9742f576a"};
-std::array<std::atomic<IUnknown*>, 2> gameShaders{};
+ShaderCopies gameShaders; // Every copy of the game's two shaders, by their Checksums index
 
 struct Parallax
 {
@@ -437,6 +438,7 @@ void detach() noexcept
         std::lock_guard lock(depthStatesMutex);
         depthStates.clear();
     }
+    gameShaders.clear();
     std::lock_guard lock(resourceMutex);
     for (auto& shader : replacements) shader.Reset();
     maps.clear();
@@ -471,8 +473,8 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
         if (!hash) return;
 
         const auto hex = toHex(*hash);
-        for (std::size_t i = 0; i < gameShaders.size(); ++i)
-            if (hex == Checksums[i]) gameShaders[i].store(shader, std::memory_order_relaxed);
+        for (std::size_t i = 0; i < std::size(Checksums); ++i)
+            if (hex == Checksums[i]) gameShaders.created(shader, i);
     }
     catch (...)
     {
@@ -489,10 +491,9 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto* bound = shader.object();
         if (!bound) return false;
 
-        std::size_t variant = gameShaders.size();
-        for (std::size_t i = 0; i < gameShaders.size(); ++i)
-            if (gameShaders[i].load(std::memory_order_relaxed) == bound) variant = i;
-        if (variant == gameShaders.size()) return false;
+        const auto found = gameShaders.variantOf(bound);
+        if (!found) return false;
+        const std::size_t variant = *found;
 
         const auto object = constant_capture::pixelShaderReads<ObjectConstants>(context);
         if (!object) return false;
