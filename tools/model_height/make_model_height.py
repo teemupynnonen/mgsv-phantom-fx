@@ -2,7 +2,10 @@
 save_texture writes it: the game's texture decoded to RGBA8, its first mip.
 
     uv run --with numpy --with pillow python tools/model_height/make_model_height.py <path hash>=<normal.dds> [...] --out <folder>
-        [--out <folder>...] [--preview <folder>]
+        [--out <folder>...] [--preview <folder>] [--invert] [--longest <repeats>] [--scale <times>] [--despike <texels>]
+        [--mirror] [--level]
+
+The whole process, from finding a surface's normal map to checking its relief in the game, is in README.md beside this file.
 
 The probe names each mesh's normal map by its path hash (DevKit: probe <x> <y>, then probe_text), and save_texture <hash> <name>
 saves it. Each --out folder (PhantomFX/Models beside the add-on) gets <path hash>.dds; a dev build reloads it as it is written.
