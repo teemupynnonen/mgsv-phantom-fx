@@ -99,7 +99,7 @@ Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float
     output.color0 = float4(outAlbedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), srm.z);
     output.color2 = float4(srm.y, srm.x, m_materials[0].x, 0.0f);
-    output.relief = float4(1.0f - shadow, hitDepth, occlusion, position.z);
+    output.relief = float4(1.0f - shadow, hitDepth, occlusion, -position.z);
     output.depth = hitDepth;
     return output;
 }

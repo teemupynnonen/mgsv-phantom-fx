@@ -32,7 +32,7 @@ struct Output
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
     // passes/relief_target.hpp, in the main view alone: x the sun the bricks take, y this depth, z the sky they leave,
-    // w the mesh's own depth.
+    // w the mesh's own depth negated: a wall's depth is not put back as the ground's is (shaders/relief.hlsli).
     float4 relief : SV_Target3;
     float depth : SV_DepthGreaterEqual; // Where the eye meets the relief, so a foot among the bricks is hidden behind them
 };
@@ -67,7 +67,7 @@ Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float
     output.color0 = float4(outAlbedo, 1.0f);
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), srm.z);
     output.color2 = float4(srm.y, srm.x, m_materials[0].x, 0.0f);
-    output.relief = float4(1.0f - shadow, hitDepth, occlusion, position.z);
+    output.relief = float4(1.0f - shadow, hitDepth, occlusion, -position.z);
     output.depth = hitDepth;
     return output;
 }

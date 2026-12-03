@@ -18,7 +18,8 @@ class DrawnShader;
 // x how much of the sun the stones take, y the depth the relief drew the pixel at, so a reader takes a pixel something else drew
 // over later as no relief's, z how much of the sky the stones leave open, w the depth of the mesh the relief was drawn on. The sun
 // pass takes x; the traced light, blind to the relief, takes z (features/global_illumination/light_combine); the ground's depth is
-// put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli). A ground decal draws no
+// put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli). A wall or road writes its
+// mesh's depth negated in w: its depth is not put back, so its bricks keep hiding what is drawn after them, and it is found at y. A ground decal draws no
 // depth, so it is not found by one: it writes its mesh's depth negated in y (and w 1 where it shows), and the readers take it where
 // nothing nearer was drawn over it. It would match a later frame's ground too, so the target is cleared once a frame, before its
 // first command list (executing).

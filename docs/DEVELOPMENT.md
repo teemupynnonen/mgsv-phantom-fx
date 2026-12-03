@@ -2736,7 +2736,8 @@ enters it a relief's depth back towards the eye.
 - **The shadow takes the sun alone.** It was first multiplied into the albedo; that dimmed the sky's light too, and in the game's
   own shadows (a cliff at 15:00 in Afghanistan) the stones cast sun shadows where no sun reached. Now the terrain writes it to a
   fourth target of ours, `R32G32B32A32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at,
-  z the sky the stones leave, w the mesh's own depth (see "Ambient occlusion on the relief"). The
+  z the sky the stones leave, w the mesh's own depth (see "Ambient occlusion on the relief"); walls and roads write theirs negated,
+  so the ground's depth put-back (`relief_flatten.ps.hlsl`, which takes `w > 0` alone) leaves their bricks standing. The
   sun pass (`sun_light_pass`, its replacement shaders, `t13`, `g_reliefShadow`) multiplies the sun's diffuse and specular shadow
   by it where that depth is the pixel's own (within 1e-4 of it), or the mesh's once the depth is put back, so anything drawn over
   the terrain later is left alone. A ground decal draws no depth, and the ground under it may lie a little behind it: it writes
