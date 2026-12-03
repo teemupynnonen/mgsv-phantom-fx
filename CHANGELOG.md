@@ -102,10 +102,8 @@
    stand.
 
 - **Path tracing's light costs several milliseconds less with Ray Reconstruction.** A ray's hit takes the light cache's
-  light whenever it is a few cache cells away, not only past 10 metres, and a hit it still lights traces one shadow
-  ray to a lamp or a glowing mesh, picked by how much light each gives there, instead of one to each; the sun keeps its
-  own ray. At Africa's spawn at night (1440x810, Ray Reconstruction) the cache change alone took the global
-  illumination's rays from about 21 to about 16.5 ms. The image looks the same.
+  light whenever it is a few cache cells away, not only past 10 metres. At Africa's spawn at night (1440x810, Ray
+  Reconstruction) that took the global illumination's rays from about 21 to about 16.5 ms. The image looks the same.
 
 - **Path-traced reflections on rough surfaces cost less.** On rough surfaces, which is most of what the game draws,
   the blurred reflection now looks only as far as the bounce light's rays (100 m with **Short rays**) and shows the

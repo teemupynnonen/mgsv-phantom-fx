@@ -2384,11 +2384,14 @@ with `fx.py scenarios`.
 6. **The cache by the hit's cells, and one light ray a hit** (2026-11-27). A first hit takes its cell's light when it is
    at least `lightRays.z` of its own cells away (`HashGridCache_CellSize`, 4 by default; Developer page, "Light cache"),
    not past a fixed 10 m: the cell blurs the light by about a cell over the ray's length, so a hit a few cells off loses
-   nothing the ray would show, and near the eye, where cells are small, far more hits qualify. A shaded hit
-   (`LocalOwnLightReaching`) picks one of a lamp and a self-lit mesh by its light there without the shadow and traces
-   that one shadow ray over the chance it was picked, in place of one to each; the cache's hits (`HitDirectLight`) do
-   the same. The sun keeps its own ray (`SunReaching`): with it among the choice, a hit in the shade spent its one ray on
-   a sun it could not see, lost the lamp's light that frame, and the shade flickered under Ray Reconstruction. Africa's
+   nothing the ray would show, and near the eye, where cells are small, far more hits qualify. A shaded hit also
+   picked one of a lamp and a self-lit mesh by its light there without the shadow and traced that one shadow ray over
+   the chance it was picked, in place of one to each, the sun keeping its own ray (with it among the choice, a hit in
+   the shade spent its one ray on a sun it could not see and the shade flickered under Ray Reconstruction). Taken out
+   on 2026-12-03: the global illumination boiled on a still frame under Ray Reconstruction, at Mother Base's
+   stairwells at 22:00 and in the prologue's hospital, from this commit on (bisected by eye from `3c2e51e`, the cache's
+   reach at 0 boiling still, a ray each steady). A lamp and a self-lit mesh have their own rays again
+   (`SampledLocalLightReaching`, `SampledEmitterLight`); the cache by cells stays. Africa's
    spawn at 22:00, frozen, 1440x810 with Ray Reconstruction, 180 frames a run, the rays' phase: about 19.5 to 20 ms
    before, 16.5 with the cells alone (21 with the cache off; 71% of first hits from the cache, 36% before). The one
    shared ray with the sun among the choice took 2 ms more off, but flickered; the version without the sun is not timed
@@ -3723,7 +3726,7 @@ With DLSS Ray Reconstruction denoising, the rays go out without the filter (see 
   casters. Before 2026-10-24 each light took one ray to its centre
   and a bit, and its hard edge showed every pixel's difference.
 - **Bounce.** With the global illumination on, the same lights light the surfaces its rays hit
-  (`ChooseLocalLight` and `OwnLightReaching` in `src/passes/ray_tracing/shaders/gi_hit_light.hlsli`), first and later
+  (`ChooseLocalLight` and `SampledLocalLightReaching` in `src/passes/ray_tracing/shaders/gi_hit_light.hlsli`), first and later
   bounces, besides the sun and the sky: every light's diffuse light there without shadows, as the game's shaders work it out
   (`LocalLightAt`: the falloff, a point's least and added distance, a spot's cap and cone, the colour
   in the sun's units), picks one in proportion (weighted reservoir sampling, a candidate a light), and

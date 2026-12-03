@@ -781,41 +781,18 @@ float3 SunLight(float3 world, float3 normal, float3 origin, float tolerance, boo
     return SunReaching(world, normal, origin, tolerance, leaf, true, random, direction) * abs(dot(normal, g_Frame.sunDirection.xyz));
 }
 
-static const uint OwnLightLamp = 1u, OwnLightEmitter = 2u;
-
-// The light a hit gets from a point or spot light or a self-lit mesh, through one shadow ray to one of them, not one to
-// each: each has a weight, its light there without its shadow, cosine included, in the same units (the totals of their own
-// sampling, ChooseLocalLight and ChooseEmitter, which stay as they are). One is chosen by it, its ray traced and its light
-// taken over the chance it was chosen: unbiased, as that is above 0 for each that reaches the hit. The sun keeps its own
-// ray (SunReaching): chosen among them by its light without the shadow, a hit in the shade spent its one ray on a sun it
-// could not see as often as the sun outweighed the lamps, and the shade flickered under Ray Reconstruction (2026-11-27).
-// `reaching`: a lamp's light before the cosine and the albedo, a self-lit mesh's with its cosines already (`kind`).
-float3 LocalOwnLightReaching(float3 world, float3 normal, float3 origin, float tolerance, inout Random random, out float3 direction, out uint kind)
+// The light at a hit from one of the frame's point and spot lights (ChooseLocalLight), through a shadow ray to it: its
+// light before the cosine, over the chance it was chosen. A lamp and a self-lit mesh each keep their own ray: one ray
+// shared between them, chosen by their light without the shadow (2026-11-27), made the global illumination boil on a
+// still frame under Ray Reconstruction from Mother Base's stairwells to the prologue's hospital (bisected, 2026-12-03).
+float3 SampledLocalLightReaching(float3 world, float3 normal, float3 origin, float tolerance, inout Random random, out float3 towardsLight)
 {
-    kind = OwnLightLamp;
-    direction = normal;
-    float3 lampLight, towardsLamp;
-    float lampLength;
-    float lampWeight = ChooseLocalLight(world, normal, random, lampLight, towardsLamp, lampLength);
-    uint emitter;
-    float emitterChances;
-    float emitterWeight = ChooseEmitter(world, normal, random, emitter, emitterChances);
-    float total = lampWeight + emitterWeight;
-    if (!(total > 0.0f)) return 0.0f;
-
-    if (random.rand() * total < lampWeight)
-    {
-        direction = towardsLamp;
-        float visibility = lampLength > 0.0f ? VisibilityFromSurface(origin, normal, tolerance, direction, lampLength, ShadowRayTowards(RayTowardsLamp)) : 1.0f;
-        return lampLight * (total / lampWeight * visibility);
-    }
-
-    kind = OwnLightEmitter;
+    float3 reaching;
     float rayLength;
-    float3 light = EmitterLightTowards(world, normal, emitter, emitterChances, random, direction, rayLength) * (total / emitterWeight);
-    if (!any(light > 0.0f)) return 0.0f;
+    if (!(ChooseLocalLight(world, normal, random, reaching, towardsLight, rayLength) > 0.0f)) return 0.0f;
 
-    return light * VisibilityFromSurface(origin, normal, tolerance, direction, rayLength, ShadowRayTowards(RayTowardsLamp));
+    float visibility = rayLength > 0.0f ? VisibilityFromSurface(origin, normal, tolerance, towardsLight, rayLength, ShadowRayTowards(RayTowardsLamp)) : 1.0f;
+    return reaching * visibility;
 }
 
 // The light a hit sends towards `toEye` from the sun, a point or spot light and a self-lit mesh: their diffuse light
@@ -825,13 +802,11 @@ float3 LocalOwnLightReaching(float3 world, float3 normal, float3 origin, float t
 float3 HitOwnLight(HitMaterial material, float3 toEye, float3 origin, float tolerance, inout Random random)
 {
     float3 toSun, toLight;
-    uint kind;
     float3 sun = SunReaching(material.world, material.geometric, origin, tolerance, material.isLeaf, material.isMatte, random, toSun);
-    float3 local = LocalOwnLightReaching(material.world, material.geometric, origin, tolerance, random, toLight, kind);
-    float3 lamp = kind == OwnLightLamp ? local : 0.0f;
+    float3 lamp = SampledLocalLightReaching(material.world, material.geometric, origin, tolerance, random, toLight);
     float sunCosine = dot(material.normal, toSun);
     float3 light = material.albedo * (sun * (material.isLeaf ? abs(sunCosine) : saturate(sunCosine)) + lamp * saturate(dot(material.normal, toLight)));
-    if (kind == OwnLightEmitter) light += material.albedo * local;
+    light += material.albedo * SampledEmitterLight(material.world, material.geometric, origin, tolerance, random);
     if (!any(material.specularColor > 0.0f)) return light;
 
     float3 specular = GgxSpecular(sun, material.normal, toEye, toSun, material.roughness, material.specularColor);
@@ -854,9 +829,8 @@ float3 HitDirectLight(float3 world, float3 normal, float3 albedo, bool leaf, ino
     float tolerance = CopyTolerance(world);
     float3 light = SunLight(world, normal, origin, tolerance, leaf, random);
     float3 toLight;
-    uint kind;
-    float3 local = LocalOwnLightReaching(world, normal, origin, tolerance, random, toLight, kind);
-    light += kind == OwnLightLamp ? local * saturate(dot(normal, toLight)) : local;
+    light += SampledLocalLightReaching(world, normal, origin, tolerance, random, toLight) * saturate(dot(normal, toLight));
+    light += SampledEmitterLight(world, normal, origin, tolerance, random);
 
     // The sky through a cosine-weighted ray: its radiance is irradiance over pi for that sample.
     float skyWeight;
