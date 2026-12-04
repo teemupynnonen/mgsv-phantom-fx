@@ -8,7 +8,7 @@
   such as the mud pools on Africa's dirt roads, get the same relief as the other ground decals, so a pool's rim stands up and
   its water sinks instead of looking painted onto the road.
 
-- **The building relief's height maps now come with the add-on.** They are installed into `PhantomFX/HeightMaps`, so the relief shows
+- **The building relief's height maps now come with the add-on.** They are installed into `PhantomFX/assets/height-maps`, so the relief shows
   on walls, roads and decals without making or copying any map by hand.
 
 - **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
