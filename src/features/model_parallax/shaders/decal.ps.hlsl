@@ -2,6 +2,9 @@
 // G-buffer by their alpha) as its disassembly reads, with parallax occlusion mapping added as on the walls (blin.ps.hlsl). Its
 // texture coordinate is made per pixel from the world position along the curve rather than read from the vertices; the march needs
 // only that it is smooth. Everything else is the game's, step for step.
+//
+// With ORTHOGONAL defined (decal_orthogonal.ps.hlsl), the game's NewTerrain_DecalOrthogonal_ps: patches laid straight down onto
+// the terrain (mud pools), whose coordinate the vertices carry, swapped, and is only scaled; the rest is the same shader.
 #include "parallax.hlsli"
 
 cbuffer cPSLight : register(b3)
@@ -42,11 +45,15 @@ Output main(centroid float4 position : SV_Position, float4 color : COLOR0, float
     float3 world : TEXCOORD2, float3 tangentToView0 : TEXCOORD5, float3 tangentToView1 : TEXCOORD6, float3 tangentToView2 : TEXCOORD7,
     float4 clip : TEXCOORD3)
 {
+#ifdef ORTHOGONAL
+    const float2 uv = along.yx * m_materials[4].xy + m_materials[4].zw;
+#else
     // ---- The texture coordinate along the curve ----
     const float v = along.x / along.y;
     const float4 base = v * m_materials[2] + m_materials[3];
     const float u = dot(base.zw - base.xy, world.xz - base.xy);
     const float2 uv = float2(u, v) * m_materials[4].xy + m_materials[4].zw;
+#endif
 
     const float2 uvDx = ddx_fine(uv), uvDy = ddy_fine(uv);
     float reliefDepth, hitDepth, occlusion, shadow;

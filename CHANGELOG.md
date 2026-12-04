@@ -4,6 +4,10 @@
 
 ### New
 
+- **Relief on mud pools and other patches laid straight down onto the ground.** The ground decals the game projects from above,
+  such as the mud pools on Africa's dirt roads, get the same relief as the other ground decals, so a pool's rim stands up and
+  its water sinks instead of looking painted onto the road.
+
 - **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
   relief too, so their surface stands out and shifts as you move instead of looking painted on. They blend into the
   ground as the game draws them, and do not cut the decals lying over them.

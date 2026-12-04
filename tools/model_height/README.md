@@ -66,7 +66,8 @@ height files are square; the shader samples them by the surface's UV, so they st
 
 | Path hash | What | Options |
 |---|---|---|
-| `156b4a1fd1b5044f` | Africa, dirt road decal | `--invert` |
+| `156b4a1fd1b5044f` | Africa, dirt road decal | `--scale 0.56` |
+| `156819af3758cac0` | Africa, mud pool on the dirt road, orthogonal ground decal | `--scale 0.5` |
 | `156a6a7d4b4f0be7` | Africa, dirt road decal, 512 x 1024 | `--invert` |
 | `156b40c1e19a2ce4` | Africa, ground decal | |
 | `156805b5f8dc3015` | Africa, tyre tracks decal | |
