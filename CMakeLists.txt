@@ -480,7 +480,7 @@ install(FILES "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" DESTINATIO
 install(FILES "${AGILITY_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME Microsoft-Agility-SDK-LICENSE.txt COMPONENT addon)
 install(FILES README.md CHANGELOG.md LICENSE DESTINATION PhantomFX COMPONENT addon)
 # The building relief's height maps (tools/model_height); a surface without one is drawn flat.
-install(DIRECTORY assets/PhantomFX/Relief DESTINATION PhantomFX COMPONENT addon FILES_MATCHING PATTERN "*.dds")
+install(DIRECTORY assets/PhantomFX/HeightMaps DESTINATION PhantomFX COMPONENT addon FILES_MATCHING PATTERN "*.dds")
 install(FILES "${DLSS_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME NVIDIA-DLSS-LICENSE.txt COMPONENT addon)
 install(FILES "${STREAMLINE_DIR}/license.txt" DESTINATION PhantomFX RENAME NVIDIA-Streamline-LICENSE.txt COMPONENT addon)
 install(FILES "${FIDELITYFX_DIR}/license.md" DESTINATION PhantomFX RENAME AMD-FSR-SDK-LICENSE.txt COMPONENT addon)

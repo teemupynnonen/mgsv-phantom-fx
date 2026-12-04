@@ -454,7 +454,7 @@ void reloadChanged()
 
 void initialize(const std::filesystem::path& addonDirectory) noexcept
 {
-    folder = addonDirectory / "PhantomFX" / "Relief";
+    folder = addonDirectory / "PhantomFX" / "HeightMaps";
 }
 
 void attach(ID3D11Device* gameDevice) noexcept

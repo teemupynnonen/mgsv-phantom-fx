@@ -8,7 +8,7 @@ save_texture writes it: the game's texture decoded to RGBA8, its first mip.
 The whole process, from finding a surface's normal map to checking its relief in the game, is in README.md beside this file.
 
 The probe names each mesh's normal map by its path hash (DevKit: probe <x> <y>, then probe_text), and save_texture <hash> <name>
-saves it. Each --out folder (PhantomFX/Relief beside the add-on) gets <path hash>.dds; a dev build reloads it as it is written.
+saves it. Each --out folder (PhantomFX/HeightMaps beside the add-on) gets <path hash>.dds; a dev build reloads it as it is written.
 
 The normals (x in alpha, y in green, inverted, as the ground's) are integrated into heights as tools/terrain_height does. The
 relief is kept in repeats, a fraction of the texture's width: a model's texture has no size of its own in metres, and the shader
@@ -104,7 +104,7 @@ def make_height(normal, longest, plateau, scale, invert=False, despike=0, mirror
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("maps", nargs="+", help="<path hash, hex>=<normal map saved by save_texture>")
-    parser.add_argument("--out", action="append", required=True, help="a PhantomFX/Relief folder; repeat for several")
+    parser.add_argument("--out", action="append", required=True, help="a PhantomFX/HeightMaps folder; repeat for several")
     parser.add_argument("--preview", help="a folder for each map's preview: its heights, its normals lit, and those rebuilt lit")
     parser.add_argument("--longest", type=float, default=1.0, help="the longest swell kept, in repeats")
     parser.add_argument("--plateau", type=float, default=0.0, help="flat tops and steep edges, 0 none to 1 all")

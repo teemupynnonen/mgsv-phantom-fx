@@ -16,7 +16,7 @@ class DrawnShader;
 // Relief on buildings: the game's plain model G-buffer draws (fox3ddf_blin_ps) whose normal map has heights, drawn with the
 // game's shader rebuilt, plus parallax occlusion mapping through those heights (shaders/blin.ps.hlsl); and with its own toggle,
 // the ground decals (NewTerrain_Decal_ps, shaders/decal.ps.hlsl) likewise. The heights are a file a
-// normal map, named by its path hash, beside the add-on in PhantomFX/Relief (height_map.hpp); a draw whose normal map has none is
+// normal map, named by its path hash, beside the add-on in PhantomFX/HeightMaps (height_map.hpp); a draw whose normal map has none is
 // drawn by the game.
 namespace phantom_fx::model_parallax
 {
