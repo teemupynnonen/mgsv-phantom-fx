@@ -4,7 +4,7 @@ The building relief's height maps (`src/features/model_parallax`): one a normal 
 roads and other models the game draws with `fox3ddf_blin_ps`, and the ground decals it draws with `NewTerrain_Decal_ps`. A
 surface without a height map is drawn by the game, flat.
 
-A height map is `PhantomFX/HeightMaps/<path hash>.dds` beside the add-on, named by the path hash of the normal map it was made from.
+A height map is `PhantomFX/assets/height-maps/<path hash>.dds` beside the add-on, named by the path hash of the normal map it was made from.
 The files are not in the repository: they are made from the game's textures, so they are made on the machine that runs the game.
 
 ## What it needs
@@ -31,7 +31,7 @@ Drive the game with the automation tools (`.agents/skills/mgsv-automation`), the
 3. **Make the heights**, into the game's folder, with a preview to check them:
 
    ```
-   uv run --with numpy --with pillow python tools/model_height/make_model_height.py <path hash>=<game>/DevKit/<name>.dds --out <game>/PhantomFX/HeightMaps --preview <folder>
+   uv run --with numpy --with pillow python tools/model_height/make_model_height.py <path hash>=<game>/DevKit/<name>.dds --out <game>/PhantomFX/assets/height-maps --preview <folder>
    ```
 
    Several `<path hash>=<file>` pairs make several maps with the same options. Make into another folder first to compare.
@@ -44,7 +44,7 @@ Drive the game with the automation tools (`.agents/skills/mgsv-automation`), the
 6. **Look in the game.** The log says `Building relief: loaded the heights of <path hash>.` Compare the surface with building
    relief off and on (`setting model_parallax 0` / `1`, or `model_parallax_decals` for a decal) from a low angle, where the relief
    shows most; from above it barely does.
-7. **Keep the file**: copy it into the player's `PhantomFX/HeightMaps` too, and record it in the table below.
+7. **Keep the file**: copy it into the player's `PhantomFX/assets/height-maps` too, and record it in the table below.
 
 ## Options
 
