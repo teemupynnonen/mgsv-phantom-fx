@@ -1,0 +1,70 @@
+# Builds the release ZIP as 2.0.0's was (docs/DEVELOPMENT.md, "Package a release") and drafts its GitHub release.
+# Push a tag vX.Y.Z once CHANGELOG.md has its "## X.Y.Z" section and CMakeLists.txt has the version. The release is a
+# draft: finish its notes, then publish it. Run by hand (Actions > Release > Run workflow) to build the ZIP alone.
+name: Release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: ilammy/msvc-dev-cmd@v1
+
+      - name: Version
+        id: version
+        shell: bash
+        run: |
+          version=$(sed -nE 's/^project\(PhantomFX VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
+            echo "Tag ${GITHUB_REF_NAME} is not v$version, CMakeLists.txt's version." >&2
+            exit 1
+          fi
+
+      - name: Build
+        run: |
+          cmake --preset release
+          cmake --build --preset release
+
+      - name: Test
+        run: ctest --test-dir build/release --output-on-failure
+
+      - name: No dev tools in the add-on
+        run: python tools/automation/check_release.py
+
+      - name: Package
+        run: cpack --config build/release/CPackConfig.cmake -B build/release
+
+      - name: Release notes
+        if: github.ref_type == 'tag'
+        run: python tools/release/release_notes.py "${{ steps.version.outputs.version }}" build/release/notes.md
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: PhantomFX-${{ steps.version.outputs.version }}
+          path: |
+            build/release/PhantomFX-${{ steps.version.outputs.version }}.zip
+            build/release/PhantomFX-${{ steps.version.outputs.version }}.zip.sha256
+
+      - name: Draft the release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: >
+          gh release create "${{ github.ref_name }}"
+          "build/release/PhantomFX-${{ steps.version.outputs.version }}.zip"
+          "build/release/PhantomFX-${{ steps.version.outputs.version }}.zip.sha256"
+          --draft --verify-tag
+          --title "Phantom FX ${{ steps.version.outputs.version }}"
+          --notes-file build/release/notes.md

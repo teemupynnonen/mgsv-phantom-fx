@@ -225,6 +225,13 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
 
+`.github/workflows/release.yml` does this on GitHub when a tag `vX.Y.Z` is pushed: it builds, runs the tests and
+`tools/automation/check_release.py`, packages the ZIP and drafts the release with the ZIP and its `.sha256`. The tag must
+match the version in `CMakeLists.txt`, and `CHANGELOG.md` must already have its `## X.Y.Z` section.
+`tools/release/release_notes.py` writes the notes from `tools/release/release_notes_template.md` (2.0.0's layout) with the
+section's new features as "What's new". Finish the draft by hand (a "Settings change" line, the contributors), then publish
+it. Run the workflow by hand to build the ZIP alone.
+
 ## Sources
 
 The code is laid out by what it does for the player:
