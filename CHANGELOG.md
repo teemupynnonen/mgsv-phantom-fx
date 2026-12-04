@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+## 2.1.0
+
 ### New
 
 - **Relief on mud pools and other patches laid straight down onto the ground.** The ground decals the game projects from above,
