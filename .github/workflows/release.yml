@@ -1,12 +1,25 @@
-# Builds the release ZIP as 2.0.0's was (docs/DEVELOPMENT.md, "Package a release") and drafts its GitHub release.
-# Push a tag vX.Y.Z once CHANGELOG.md has its "## X.Y.Z" section and CMakeLists.txt has the version. The release is a
-# draft: finish its notes, then publish it. Run by hand (Actions > Release > Run workflow) to build the ZIP alone.
+# Builds the release ZIP as 2.0.0's was (docs/DEVELOPMENT.md, "Package a release") and, when asked, creates its GitHub release.
+# Run it by hand: Actions > Release > Run workflow, on the branch to release (master). CHANGELOG.md must already have its
+# "## X.Y.Z" section and CMakeLists.txt the version, which you type as the "version" input to confirm it. With "Create the release" on, it tags master's current commit vX.Y.Z, with the version you typed, and makes the release
+# from the ZIP, its checksum and the notes; as a draft by default, to finish the notes (a "Settings change" line, the
+# contributors) and publish. With it off, it builds and tests the ZIP and leaves it as the run's artifact.
 name: Release
 
 on:
-  push:
-    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: The version to release, such as 2.1.0 (the one in CMakeLists.txt and CHANGELOG.md)
+        type: string
+        required: true
+      release:
+        description: Create the release (off builds the ZIP only)
+        type: boolean
+        default: false
+      draft:
+        description: Leave the release a draft, to finish its notes
+        type: boolean
+        default: true
 
 permissions:
   contents: write
@@ -26,9 +39,17 @@ jobs:
         shell: bash
         run: |
           version=$(sed -nE 's/^project\(PhantomFX VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [ "$version" != "${{ inputs.version }}" ]; then
+            echo "CMakeLists.txt's version is $version, not ${{ inputs.version }}: raise it first." >&2
+            exit 1
+          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v$version" ]; then
-            echo "Tag ${GITHUB_REF_NAME} is not v$version, CMakeLists.txt's version." >&2
+          if [ "${{ inputs.release }}" = "true" ]; then
+            if [ "$GITHUB_REF_NAME" != master ]; then echo "Release from master, not $GITHUB_REF_NAME." >&2; exit 1; fi
+            if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then echo "master has moved on since this run started: run it again." >&2; exit 1; fi
+          fi
+          if [ "${{ inputs.release }}" = "true" ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
+            echo "v$version already exists." >&2
             exit 1
           fi
 
@@ -47,7 +68,7 @@ jobs:
         run: cpack --config build/release/CPackConfig.cmake -B build/release
 
       - name: Release notes
-        if: github.ref_type == 'tag'
+        if: inputs.release
         run: python tools/release/release_notes.py "${{ steps.version.outputs.version }}" build/release/notes.md
 
       - uses: actions/upload-artifact@v4
@@ -57,14 +78,27 @@ jobs:
             build/release/PhantomFX-${{ steps.version.outputs.version }}.zip
             build/release/PhantomFX-${{ steps.version.outputs.version }}.zip.sha256
 
-      - name: Draft the release
-        if: github.ref_type == 'tag'
+      - name: Tag master with the version
+        if: inputs.release
+        shell: bash
+        env:
+          VERSION: ${{ steps.version.outputs.version }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git tag -a "v$VERSION" "$GITHUB_SHA" -m "Phantom FX $VERSION"
+          git push origin "v$VERSION"
+
+      - name: Create the release
+        if: inputs.release
+        shell: bash
         env:
           GH_TOKEN: ${{ github.token }}
-        run: >
-          gh release create "${{ github.ref_name }}"
-          "build/release/PhantomFX-${{ steps.version.outputs.version }}.zip"
-          "build/release/PhantomFX-${{ steps.version.outputs.version }}.zip.sha256"
-          --draft --verify-tag
-          --title "Phantom FX ${{ steps.version.outputs.version }}"
-          --notes-file build/release/notes.md
+          VERSION: ${{ steps.version.outputs.version }}
+          DRAFT: ${{ inputs.draft }}
+        run: |
+          flags=()
+          if [ "$DRAFT" = "true" ]; then flags+=(--draft); fi
+          gh release create "v$VERSION" \
+            "build/release/PhantomFX-$VERSION.zip" "build/release/PhantomFX-$VERSION.zip.sha256" \
+            --verify-tag --title "Phantom FX $VERSION" --notes-file build/release/notes.md "${flags[@]}"
