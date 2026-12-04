@@ -1,9 +1,9 @@
-# Release: builds and tests the ZIP and, if asked, tags master and drafts the GitHub release.
+# Release: builds and tests the ZIP, tags master with the version and drafts the GitHub release. Turn "release" off to only build.
 #
 # Run it by hand from Actions > Release > Run workflow, on master. The version is the one in CMakeLists.txt: raise it and add
 # its "## X.Y.Z" section to CHANGELOG.md. See docs/DEVELOPMENT.md, "Package a release".
 name: Release
-run-name: Release${{ inputs.release && '' || ' (build only)' }}
+run-name: ${{ inputs.release && 'Release' || 'Release (build only)' }}
 
 on:
   workflow_dispatch:
@@ -11,7 +11,7 @@ on:
       release:
         description: "Tag master and create the GitHub release. Off: only build and test the ZIP"
         type: boolean
-        default: false
+        default: true
       draft:
         description: "Create the release as a draft, to finish its notes before publishing"
         type: boolean
@@ -23,11 +23,11 @@ jobs:
   release:
     runs-on: windows-2022
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           submodules: recursive
 
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
 
       - name: Version
         id: version
@@ -62,7 +62,7 @@ jobs:
         if: inputs.release
         run: python tools/release/release_notes.py "${{ steps.version.outputs.version }}" build/release/notes.md
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: PhantomFX-${{ steps.version.outputs.version }}
           path: |
