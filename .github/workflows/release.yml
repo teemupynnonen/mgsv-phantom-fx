@@ -1,17 +1,13 @@
 # Release: builds and tests the ZIP and, if asked, tags master and drafts the GitHub release.
 #
-# Run it by hand from Actions > Release > Run workflow, on master. Before a release, raise the version in CMakeLists.txt and add
+# Run it by hand from Actions > Release > Run workflow, on master. The version is the one in CMakeLists.txt: raise it and add
 # its "## X.Y.Z" section to CHANGELOG.md. See docs/DEVELOPMENT.md, "Package a release".
 name: Release
-run-name: Release ${{ inputs.version }}${{ inputs.release && '' || ' (build only)' }}
+run-name: Release${{ inputs.release && '' || ' (build only)' }}
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: "Version, such as 2.1.0. Must match CMakeLists.txt"
-        type: string
-        required: true
       release:
         description: "Tag master and create the GitHub release. Off: only build and test the ZIP"
         type: boolean
@@ -38,10 +34,6 @@ jobs:
         shell: bash
         run: |
           version=$(sed -nE 's/^project\(PhantomFX VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
-          if [ "$version" != "${{ inputs.version }}" ]; then
-            echo "CMakeLists.txt's version is $version, not ${{ inputs.version }}: raise it first." >&2
-            exit 1
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.release }}" = "true" ]; then
             if [ "$GITHUB_REF_NAME" != master ]; then echo "Release from master, not $GITHUB_REF_NAME." >&2; exit 1; fi
