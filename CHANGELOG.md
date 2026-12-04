@@ -34,8 +34,6 @@
     `indirect_light_radius` value now reads as that many metres, so check it in the menu.
 - **Grass and bushes sway with the wind in the ray-traced scene**, each with its own material's wind as the game moves
   it, so their traced shadows, bounce light and reflections move with them. The clone plugin's rocks and props stay put.
-- **Steady rough reflections** under Reflections and light (Ray traced: Ultra): much more precise reflections, especially
-  on rough materials, but it can be costly. Off by default.
 - **Photo mode: No near clip plane**: moves the free camera's near clip plane from 7 cm to 1 mm, so what the camera
   nearly touches no longer vanishes. Off by default.
 - **DevKit**: a developer toolkit for any MGSV add-on, with shader lookup, a frame recorder, automation of a game copy and
@@ -47,9 +45,8 @@
   shadows the sun in the fog; **Physical sky** (`physical_sky`, with **Haze**) only replaces the sky and the air, and no
   longer needs the light shafts. A settings file with the old Physical look turns both on, so nothing changes on screen.
   A new install starts Haze at 10%, so the far hills fade instead of standing razor-sharp.
-- **The Sea looks like the game's again, with the add-on's waves and reflections.** The water is the game's darker teal
-  with its turquoise wash, and the sun sparkles on the waves out to the horizon. The sparkles hold still under Ray
-  Reconstruction, are dim under the moon, and the sea stops while the game is paused or in photo mode.
+- **The Sea is re-tuned to look closer to the game's own.** Its colour and the sun's sparkles on the waves follow the
+  game's sea; the add-on's waves and reflections are unchanged.
 
 ### Performance
 
@@ -61,6 +58,9 @@
   - Reflections on rough surfaces look only as far as the bounce light's rays and show the sky past that: 0.54 to
     0.49 ms at Mother Base's helipad.
   - No sun ray for a surface turned away from the sun, which is often a large share of the screen with the sun low.
+- **Steady rough reflections**, a scalability setting under Reflections and light (Ray traced: Ultra), off by default.
+  Off, rough surfaces take their reflections' light from the light cache, which is cheaper. On, they trace it: steadier
+  under Ray Reconstruction, with no crawling squares, for about 2 ms more in the prologue hospital (5.6 to 7.7 ms).
 - **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights, that was
   about 3.3 ms a frame.
 
