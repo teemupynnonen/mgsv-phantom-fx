@@ -1,26 +1,21 @@
-# Builds the release ZIP as 2.0.0's was (docs/DEVELOPMENT.md, "Package a release") and, when asked, creates its GitHub release.
-# Run it by hand: Actions > Release > Run workflow, on the branch to release (master). CHANGELOG.md must already have its
-# "## X.Y.Z" section and CMakeLists.txt the version, which you type as the "version" input to confirm it. With "Create the release" on, it tags master's current commit vX.Y.Z, with the version you typed, and makes the release
-# from the ZIP, its checksum and the notes; as a draft by default, to finish the notes (a "Settings change" line, the
-# contributors) and publish. With it off, it builds and tests the ZIP and leaves it as the run's artifact.
+# Release: builds and tests the ZIP and, if asked, tags master and drafts the GitHub release.
+#
+# Run it by hand from Actions > Release > Run workflow, on master. The version is the one in CMakeLists.txt: raise it and add
+# its "## X.Y.Z" section to CHANGELOG.md. See docs/DEVELOPMENT.md, "Package a release".
 name: Release
+run-name: Release${{ inputs.release && '' || ' (build only)' }}
 
 on:
   workflow_dispatch:
     inputs:
-      version:
-        description: The version to release, such as 2.1.0 (the one in CMakeLists.txt and CHANGELOG.md)
-        type: string
-        required: true
       release:
-        description: Create the release (off builds the ZIP only)
+        description: "Tag master and create the GitHub release. Off: only build and test the ZIP"
         type: boolean
         default: false
       draft:
-        description: Leave the release a draft, to finish its notes
+        description: "Create the release as a draft, to finish its notes before publishing"
         type: boolean
         default: true
-
 permissions:
   contents: write
 
@@ -39,10 +34,6 @@ jobs:
         shell: bash
         run: |
           version=$(sed -nE 's/^project\(PhantomFX VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
-          if [ "$version" != "${{ inputs.version }}" ]; then
-            echo "CMakeLists.txt's version is $version, not ${{ inputs.version }}: raise it first." >&2
-            exit 1
-          fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
           if [ "${{ inputs.release }}" = "true" ]; then
             if [ "$GITHUB_REF_NAME" != master ]; then echo "Release from master, not $GITHUB_REF_NAME." >&2; exit 1; fi
