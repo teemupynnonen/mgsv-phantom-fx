@@ -1,23 +1,29 @@
-# Release: builds and tests the ZIP, tags master with the version and drafts the GitHub release. Turn "release" off to only build.
+# Release: builds and tests the ZIP, tags master with the version and drafts the GitHub release. Tick "build_only" to only build.
 #
 # Run it by hand from Actions > Release > Run workflow, on master. The version is the one in CMakeLists.txt: raise it and add
 # its "## X.Y.Z" section to CHANGELOG.md. See docs/DEVELOPMENT.md, "Package a release".
 name: Release
-run-name: ${{ inputs.release && 'Release' || 'Release (build only)' }}
+run-name: ${{ inputs.build_only && 'Release (build only)' || 'Release' }}
 
 on:
   workflow_dispatch:
     inputs:
-      release:
-        description: "Tag master and create the GitHub release. Off: only build and test the ZIP"
+      build_only:
+        description: "Only build and test the ZIP: no tag, no release"
         type: boolean
-        default: true
-      draft:
-        description: "Create the release as a draft, to finish its notes before publishing"
+        default: false
+      publish:
+        description: "Publish the release now, not as a draft"
         type: boolean
-        default: true
+        default: false
+
 permissions:
   contents: write
+
+# Two runs at once could both find the tag free; the second waits for the first.
+concurrency:
+  group: release
+  cancel-in-progress: false
 
 jobs:
   release:
@@ -27,22 +33,28 @@ jobs:
         with:
           submodules: recursive
 
-      - uses: ilammy/msvc-dev-cmd@v1.13.0
-
       - name: Version
         id: version
         shell: bash
+        env:
+          BUILD_ONLY: ${{ inputs.build_only }}
         run: |
           version=$(sed -nE 's/^project\(PhantomFX VERSION ([0-9.]+).*/\1/p' CMakeLists.txt)
+          if [ -z "$version" ]; then echo "No version found in CMakeLists.txt's project()." >&2; exit 1; fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          if [ "${{ inputs.release }}" = "true" ]; then
-            if [ "$GITHUB_REF_NAME" != master ]; then echo "Release from master, not $GITHUB_REF_NAME." >&2; exit 1; fi
-            if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then echo "master has moved on since this run started: run it again." >&2; exit 1; fi
+          if [ "$BUILD_ONLY" = "true" ]; then exit 0; fi
+          if [ "$GITHUB_REF_NAME" != master ]; then echo "Release from master, not $GITHUB_REF_NAME." >&2; exit 1; fi
+          if [ "$(git ls-remote origin refs/heads/master | cut -f1)" != "$GITHUB_SHA" ]; then
+            echo "master has moved on since this run started: run it again." >&2; exit 1
           fi
-          if [ "${{ inputs.release }}" = "true" ] && git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then
-            echo "v$version already exists." >&2
-            exit 1
-          fi
+          if git ls-remote --exit-code --tags origin "refs/tags/v$version" >/dev/null; then echo "v$version already exists." >&2; exit 1; fi
+
+      # Before the build, so a missing changelog section fails in seconds rather than after it.
+      - name: Release notes
+        if: ${{ !inputs.build_only }}
+        run: python tools/release/release_notes.py "${{ steps.version.outputs.version }}" release-notes.md
+
+      - uses: ilammy/msvc-dev-cmd@v1.13.0
 
       - name: Build
         run: |
@@ -58,10 +70,6 @@ jobs:
       - name: Package
         run: cpack --config build/release/CPackConfig.cmake -B build/release
 
-      - name: Release notes
-        if: inputs.release
-        run: python tools/release/release_notes.py "${{ steps.version.outputs.version }}" build/release/notes.md
-
       - uses: actions/upload-artifact@v7
         with:
           name: PhantomFX-${{ steps.version.outputs.version }}
@@ -69,27 +77,26 @@ jobs:
             build/release/PhantomFX-${{ steps.version.outputs.version }}.zip
             build/release/PhantomFX-${{ steps.version.outputs.version }}.zip.sha256
 
-      - name: Tag master with the version
-        if: inputs.release
+      # The tag is pushed first so master is tagged even while the release is a draft (GitHub makes a draft's tag only on
+      # publishing); if the release then fails, the tag is taken back so the run can be repeated.
+      - name: Tag master and create the release
+        if: ${{ !inputs.build_only }}
         shell: bash
         env:
+          GH_TOKEN: ${{ github.token }}
           VERSION: ${{ steps.version.outputs.version }}
+          PUBLISH: ${{ inputs.publish }}
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git tag -a "v$VERSION" "$GITHUB_SHA" -m "Phantom FX $VERSION"
           git push origin "v$VERSION"
-
-      - name: Create the release
-        if: inputs.release
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-          VERSION: ${{ steps.version.outputs.version }}
-          DRAFT: ${{ inputs.draft }}
-        run: |
           flags=()
-          if [ "$DRAFT" = "true" ]; then flags+=(--draft); fi
-          gh release create "v$VERSION" \
-            "build/release/PhantomFX-$VERSION.zip" "build/release/PhantomFX-$VERSION.zip.sha256" \
-            --verify-tag --title "Phantom FX $VERSION" --notes-file build/release/notes.md "${flags[@]}"
+          if [ "$PUBLISH" != "true" ]; then flags+=(--draft); fi
+          if ! gh release create "v$VERSION" \
+              "build/release/PhantomFX-$VERSION.zip" "build/release/PhantomFX-$VERSION.zip.sha256" \
+              --verify-tag --title "Phantom FX $VERSION" --notes-file release-notes.md "${flags[@]}"; then
+            echo "The release failed: removing the tag v$VERSION so the run can be repeated." >&2
+            git push --delete origin "v$VERSION"
+            exit 1
+          fi
