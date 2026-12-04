@@ -4,6 +4,9 @@
 
 ### New
 
+- **The building relief's height maps now come with the add-on.** They are installed into `PhantomFX/Models`, so the relief shows
+  on walls, roads and decals without making or copying any map by hand.
+
 - **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
   relief too, so their surface stands out and shifts as you move instead of looking painted on. They blend into the
   ground as the game draws them, and do not cut the decals lying over them.
