@@ -59,15 +59,16 @@ constexpr UINT ParallaxSlot = 8, SceneSlot = 2, NormalSlot = 1;
 // The game's shaders by their DXBC checksum: the walls' fox3ddf_blin_ps, the ground decals' NewTerrain_Decal_ps, and the layered
 // models' fox3ddf_blin_layer_bl_mu_ps (roads), which is the walls' with a colour laid over by a mask; drawn as the walls are; and
 // the model decals' fox3ddf_blin_decal_ps (patches modelled over the ground), the walls' blended by its alpha; drawn as the ground
-// decals are.
-enum Variant : std::size_t { Walls, Decals, Layered, ModelDecals, VariantCount };
+// decals are; and the orthogonal ground decals' NewTerrain_DecalOrthogonal_ps (mud pools laid straight down), the ground decals'
+// with the coordinate its vertices carry.
+enum Variant : std::size_t { Walls, Decals, Layered, ModelDecals, OrthogonalDecals, VariantCount };
 constexpr std::string_view Checksums[VariantCount]{"3942f4da227e6ac7c19daf284d4d7024", "65a18ddb4d196f316358a23c87c3b41d",
-    "6e420cff524a7a32de44c16086c96f74", "bc3d6c1b435069f9ec731febaa69eac7"};
+    "6e420cff524a7a32de44c16086c96f74", "bc3d6c1b435069f9ec731febaa69eac7", "41a7dee0502e8d59b8c3ab2f1e2ca649"};
 // Where each takes the heights: t3, but for the layered shader, whose layer is there (t0-t4, t15).
-constexpr UINT HeightSlots[VariantCount]{3, 3, 5, 3};
+constexpr UINT HeightSlots[VariantCount]{3, 3, 5, 3, 3};
 
 // The decals blend over what is below: the menu's decal toggle, the relief target written whole where they show, depth not written.
-constexpr bool isDecal(std::size_t variant) { return variant == Decals || variant == ModelDecals; }
+constexpr bool isDecal(std::size_t variant) { return variant == Decals || variant == ModelDecals || variant == OrthogonalDecals; }
 ShaderCopies gameShaders; // Every copy of the game's shaders, by variant
 
 struct Parallax
@@ -310,11 +311,13 @@ void ensurePipeline()
         if (!hot[Decals]) hot[Decals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_DECAL_HLSL, "ps_5_0");
         if (!hot[Layered]) hot[Layered] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_LAYER_HLSL, "ps_5_0");
         if (!hot[ModelDecals]) hot[ModelDecals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_MODEL_DECAL_HLSL, "ps_5_0");
+        if (!hot[OrthogonalDecals]) hot[OrthogonalDecals] = std::make_unique<HotShader>(PHANTOM_FX_MODEL_DECAL_ORTHOGONAL_HLSL, "ps_5_0");
 #endif
         // The walls' last, so it marks a complete pipeline.
         replacements[Decals] = pixelShader(device.Get(), shaders::Decal, "model-parallax-decal");
         replacements[Layered] = pixelShader(device.Get(), shaders::Layer, "model-parallax-layer");
         replacements[ModelDecals] = pixelShader(device.Get(), shaders::ModelDecal, "model-parallax-model-decal");
+        replacements[OrthogonalDecals] = pixelShader(device.Get(), shaders::DecalOrthogonal, "model-parallax-decal-orthogonal");
         replacements[Walls] = pixelShader(device.Get(), shaders::Blin, "model-parallax-blin");
     }
     catch (const std::exception& error)
@@ -398,7 +401,9 @@ void nameWaiting()
 #endif
         }
     }
-    const auto kind = [](Variant variant) { return variant == Decals ? "ground decal" : variant == ModelDecals ? "model decal" : "wall"; };
+    const auto kind = [](Variant variant) {
+        return variant == Decals || variant == OrthogonalDecals ? "ground decal" : variant == ModelDecals ? "model decal" : "wall";
+    };
     for (const auto& [path, variant] : met)
         log(std::format("Building relief: drawing the {}s of normal map {:016x} with their relief.", kind(variant), path));
     for (const auto& [path, variant] : bare) log(std::format("Building relief: a {}'s normal map {:016x} has no heights.", kind(variant), path));

@@ -4,6 +4,10 @@
 
 ### New
 
+- **Relief on mud pools and other patches laid straight down onto the ground.** The ground decals the game projects from above,
+  such as the mud pools on Africa's dirt roads, get the same relief as the other ground decals, so a pool's rim stands up and
+  its water sinks instead of looking painted onto the road.
+
 - **The building relief's height maps now come with the add-on.** They are installed into `PhantomFX/HeightMaps`, so the relief shows
   on walls, roads and decals without making or copying any map by hand.
 
