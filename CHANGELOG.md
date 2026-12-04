@@ -6,233 +6,87 @@
 
 ### New
 
-- **Relief on mud pools and other patches laid straight down onto the ground.** The ground decals the game projects from above,
-  such as the mud pools on Africa's dirt roads, get the same relief as the other ground decals, so a pool's rim stands up and
-  its water sinks instead of looking painted onto the road.
-
-- **The building relief's height maps now come with the add-on.** They are installed into `PhantomFX/assets/height-maps`, so the relief shows
-  on walls, roads and decals without making or copying any map by hand.
-
-- **Relief on decals modelled into the world.** Patches and stones laid over the ground as their own models get the walls'
-  relief too, so their surface stands out and shifts as you move instead of looking painted on. They blend into the
-  ground as the game draws them, and do not cut the decals lying over them.
-
-- **Relief on roads drawn with the game's layered shader, and ground decals that no longer cut each other.** Roads that
-  blend a second texture over their own get their heights like walls do, and a ground decal's relief no longer writes
-  depth, so a decal laid over another (a tyre-track road over gravel) is not clipped by it.
-
-- **Relief now shades, shadows and hides like real geometry.** Stones, bricks and paths cast the sun's shadows inside their
-  own relief, darken the ray-traced and ambient light in their cracks, and are cut by the depth they stand at. The ground's
-  stones hide a character's feet but, wherever the characters can be told from the ground (every place checked), not the
-  leaves, litter and decals lying among them. A plant or a character standing over a decal no longer takes the decal's stone
-  shadows, and a flat decal laid over relief (a dirt patch over a stony path) no longer shows the shadows of the stones it covers.
-
-- **Building relief: bricks stand out of walls.** The game's plain model shader is rebuilt with parallax occlusion mapping
-  for the walls that have heights, made offline from each wall's own normal map (`tools/model_height`) and found by the
-  normal map's path in the game, so the bricks stand out of the wall and shift as you move instead of looking painted on.
-  First on the brick walls in Africa; any other model is drawn by the game. **Depth** scales the relief (1 by default).
-
-- **Building relief: Ground decals, a toggle of its own.** The stone paths and patches the game lays over the ground get the
-  same relief, so a flagstone path's stones stand up out of the dirt instead of looking printed on it. Off by default, and
-  only on the decals that have heights; any other looks as the game draws it.
-
-- **Ground relief: the terrain's stones and cracks now stand out of the ground.** The ground's shaders are rebuilt with
-  parallax occlusion mapping: each pixel's view ray is marched through a height atlas of the terrain's materials, so the
-  surface between them shifts as you move and stones hide what lies behind them, instead of looking painted on. It works
-  from heights made offline from the game's own terrain normal atlases (`tools/terrain_height`), for Afghanistan and
-  Africa, up to 12 cm of relief as shipped and only near the player: it fades out over the first tens of metres and leaves the game's
-  distance rendering alone. The relief stands out of the ground rather than sinking into it. Its **Depth** slider scales the
-  relief (0.7 by default, also `terrain_parallax_depth` in PhantomFX.ini), and a terrain without an atlas is drawn by
-  the game. The Diagnostics page shows the heights, the texture's offset and a material repeat's size in the ground's place.
-  Development builds add hot reload of the shaders and the atlases, and `tools/terrain_height/materials.json` tunes each material on its own. The relief also takes
-  the sun: each point marches toward the sun through the heights, so stones cast short shadows that lengthen as it lowers and
-  the ground reads as shape rather than as a picture. The shadows take only the sun's light, so they stay lit by the sky and
-  vanish inside the game's own shadows, and Afghanistan's dune ripples are drawn deeper so they no longer read flat. With
-  **Ambient occlusion (GTVBAO)** on, the occlusion sees the relief too: the gaps between stones and the foot of rocks darken
-  under the sky's light, where before it saw the ground flat.
-- **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
-  MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
-  over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the
-  sectors a surface uncovers first, so occluders stop the light and thin ones hide only what lies behind them. Its
-  temporal accumulation (against the game's velocity buffer, which is forced on while it runs), a-trous denoiser and
-  joint-bilateral resolve ghost and shimmer less, and the sampling noise is spread evenly over pixels and frames. The
-  bounce is the light the hemisphere receives, so **Strength** now defaults to 3 (up to 6). **Samples** sets the slices
-  (one per four) and the new **Visibility** the march steps along each side of one (2 to 8, 5 by default, so the
-  occlusion test cannot be switched off). More new settings: **Resolution** (full, half or quarter; below full, each
-  frame reads a different pixel of every block), **Denoise passes**, **History** and a **Debug view**. **Radius** is now
-  a distance in metres (2.5 m by default, 0.25 to 8 m), the same around near and far surfaces; an old
-  `indirect_light_radius` value, a share of the screen's height, now reads as that many metres, so check it in the menu.
-  The `indirect_light` switch and the strength key are unchanged.
-
-- **Bushes and grass move with the wind in the ray-traced scene.** Their traced shadows, bounce light and reflections
-  move with them. The clone plugin's rocks and props stay put.
-
-- **DevKit: a developer toolkit of its own, for any MGSV add-on.** It runs beside Phantom FX with shader lookup, a frame
-  recorder, keyboard-free automation of a game copy, and an MCP server; `--preset tools` builds it without Phantom FX's
-  changes to the frame. It is built from source and is not in the download.
-
-- **Clouds shaped from Perlin-Worley and Worley noise.** The billows are soft and round, fading in over hundreds of
-  metres instead of ending in a hard shell, and far clouds melt into the sky with distance. The noise and the density
-  ramp are adapted from [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
-
-- **Clouds: a Full resolution switch.** Under Clouds, **Full resolution** draws them at the game's render size instead
-  of half of it, with any Quality: sharper edges and finer billows, for about four times the clouds' cost. Off by
-  default.
-
-- **Photo mode: no near clip plane.** The **No near clip plane** switch under Photo mode moves the free camera's near
-  clip plane from 7 cm to 1 mm, so what the camera nearly touches no longer vanishes. Off by default.
-- **"Steady rough reflections" under Reflections and light.** Much more precise reflections, especially on rough
-  materials, but it can be costly. Off by default.
+- **Parallax Occlusion Mapping** (off by default): stones, bricks and cracks stand out of the surface and shift as you
+  move, instead of looking painted on.
+  - **Ground relief**: the terrain in Afghanistan and Africa, near the player; it fades out over the first tens of metres
+    and leaves the game's distance rendering alone. **Depth** slider, 0.7 by default.
+  - **Building relief**: brick walls, roads and the patches and stones modelled into the world. **Ground decals** adds
+    the paths, patches and mud pools laid over the ground. **Depth** slider, 1 by default.
+  - It shades like real geometry: the sun casts short shadows inside it that lengthen as it lowers, the cracks darken
+    under the ray-traced light and **Ambient occlusion (GTVBAO)**, and the ground's stones hide a character's feet.
+  - Only the surfaces that have a height map get it; any other looks as the game draws it. The height maps come with the
+    add-on, in `PhantomFX/assets/height-maps`.
+- **Clouds** (off by default): volumetric clouds, shaped from Perlin-Worley and Worley noise adapted from
+  [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
+  - They follow the weather: a few separate cumulus on a fair day, large banks when it is cloudy, and a soft dark grey
+    deck in rain. They stay at night.
+  - Each billow shades the ones behind it, and the clouds cast shadows on the ground. They drift with the weather's wind
+    and the game's clock, follow the curve of the Earth and fade into the horizon under the game's fog; with Physical
+    sky they take the air's haze and the sun's colour at dusk.
+  - They show from the ACC's windows too.
+  - **Coverage**, **Size**, **Ground shadow** and **Quality**. **Full resolution** draws them at the render size instead
+    of half of it: sharper, for about four times the cost. They have their own line in the Budget.
+- **Bounce light is now VB-SSGI**, replacing SSILVB: a visibility-bitmask gather ported from the RenoDX MGSV add-on's
+  indirect lighting, where occluders stop the light and thin ones hide only what lies behind them. It ghosts and
+  shimmers less.
+  - New settings: **Visibility**, **Resolution**, **Denoise passes**, **History** and a **Debug view**.
+  - **Strength** now defaults to 3 (up to 6). **Radius** is now a distance in metres, 2.5 m by default; an old
+    `indirect_light_radius` value now reads as that many metres, so check it in the menu.
+- **Grass and bushes sway with the wind in the ray-traced scene**, each with its own material's wind as the game moves
+  it, so their traced shadows, bounce light and reflections move with them. The clone plugin's rocks and props stay put.
+- **Steady rough reflections** under Reflections and light (Ray traced: Ultra): much more precise reflections, especially
+  on rough materials, but it can be costly. Off by default.
+- **Photo mode: No near clip plane**: moves the free camera's near clip plane from 7 cm to 1 mm, so what the camera
+  nearly touches no longer vanishes. Off by default.
+- **DevKit**: a developer toolkit for any MGSV add-on, with shader lookup, a frame recorder, automation of a game copy and
+  an MCP server. It is built from source and is not in the download.
 
 ### Changed
 
-- **The game's fog now always covers the clouds.** The "Fog on clouds" toggle is gone: with it off, distant clouds kept
-  their own colour and showed a hard edge against the hazy hills, so the deck now always melts into the horizon.
-- **The shaded sides of clouds are brighter.** The parts of a cloud facing away from the sun were a dark grey; the sky's
-  light on them is now more than twice as strong with the physical sky, so they read as soft grey and keep their shape.
-- **Clouds are shaded inside, not flat white.** Each billow shades the ones behind it from the sun, the thin folds
-  between billows are darker than their rounded faces, and a cloud's underside and inner folds take less of the sky's
-  light than its top, so a cumulus reads as a heap of billows instead of one cut-out shape.
-- **Clouds show from the ACC.** The helicopter's sky has no cloud draw of its own, so with Clouds on its windows looked
-  out on an empty sky. The clouds are now drawn there too, with or without Physical sky; without it they follow the
-  ACC's own sun and moon as its clock changes, and show once you have been out in the field.
-- **Cloudy, foggy and rainy weather fill the sky.** Coverage now sets a fair day's sky, and the weather moves it from
-  there towards an overcast: cloudy about 40% of the way, fog about half, rain two thirds. Before, a cloudy sky looked
-  the same as a sunny one at the usual coverage.
-- **Clouds look like a sky of cumulus, not rows of streaks.** The cloud noise no longer stretches every cloud along one
-  axis or repeats every few kilometres, which lined the clouds up in rows running to the horizon. Clouds now drift with
-  the weather's wind and stop when the game is paused, gather in clumps with open sky between them, and rise tallest at
-  their core. Coverage now follows its slider all the way, and the game's painted wisps no longer show through.
-- **Clouds cost about a quarter of what they did, and no longer flicker or grain.** They are marched at half the render
-  size, with steps sized to the layer instead of a fixed count, and each frame is blended into the last ten, so the
-  edges are steady. They now have their own line in the Budget, with their real cost.
-- **Clouds follow the curve of the Earth and fade into the distance.** The horizon is no longer a solid wall of
-  cloud, and with Physical sky the far clouds take on the air's haze and the sun's colour at dusk instead of
-  staying white.
-- **The clouds and the sky start where they look best.** A new install gets Coverage 40% (a few clouds in clumps in fair
-  weather, where 100% was a busy sky) and Physical sky gets Haze 10% (a little dust, so the far hills fade instead of
-  standing razor-sharp). Both are the same sliders, at a different starting point.
-- **Clouds stay at night.** Their coverage now comes from the weather, so the sky no longer clears itself when the
-  sun sets.
-- **Volumetric fog is now two switches: Light shafts and Physical sky.** Volumetric fog used to shadow the sun in the
-  fog and, with its Look set to Physical, also replace the game's sky and haze, so one switch did two unrelated things.
-  **Light shafts** (the `volumetric_fog` key) only shadows the sun in the fog. **Physical sky** (`physical_sky`, with
-  **Haze**) only replaces the sky and the air, and now works without the light shafts. A settings file with the old
-  Physical look turns both on, so nothing changes on screen.
-
-- **The Sea looks like the game's again, with the add-on's waves and reflections.** The water is the game's darker
-  teal, with its turquoise wash in the upper sea, and the sun sparkles on the waves out to the horizon as the game's
-  does. The sparkles hold still under Ray Reconstruction instead of smearing with the wind, are dim under the moon,
-  and the sea stops moving while the game is paused or in photo mode.
+- **Volumetric fog is now two switches: Light shafts and Physical sky.** **Light shafts** (`volumetric_fog`) only
+  shadows the sun in the fog; **Physical sky** (`physical_sky`, with **Haze**) only replaces the sky and the air, and no
+  longer needs the light shafts. A settings file with the old Physical look turns both on, so nothing changes on screen.
+  A new install starts Haze at 10%, so the far hills fade instead of standing razor-sharp.
+- **The Sea looks like the game's again, with the add-on's waves and reflections.** The water is the game's darker teal
+  with its turquoise wash, and the sun sparkles on the waves out to the horizon. The sparkles hold still under Ray
+  Reconstruction, are dim under the moon, and the sea stops while the game is paused or in photo mode.
 
 ### Performance
 
-- **Path tracing's rays wait less for each other.** With Ray Reconstruction, the lamps' light and the sun's rays now
-  run alongside the global illumination's rays instead of each waiting for the last to finish, so the GPU stays busy
-  through each trace's slowest rays. The image is the same. The budget counts their time in Global illumination's line.
-
-- **Path tracing's distant hits read the light cache.** What a global illumination ray finds 10 metres or more away
-  now takes its light from the light cache instead of tracing its own shadow and bounce rays. At DLAA in Africa that
-  saves about 0.3 ms in most places, and about 3 ms of a 58 ms frame (night) in the heaviest areas of Africa. The image holds in the scenes
-   checked. The Developer page's Light cache has the distance and a button that measures what the cache saves where you
-   stand.
-
-- **Path tracing's light costs several milliseconds less with Ray Reconstruction.** A ray's hit takes the light cache's
-  light whenever it is a few cache cells away, not only past 10 metres. At Africa's spawn at night (1440x810, Ray
-  Reconstruction) that took the global illumination's rays from about 21 to about 16.5 ms. The image looks the same.
-
-- **Path-traced reflections on rough surfaces cost less.** On rough surfaces, which is most of what the game draws,
-  the blurred reflection now looks only as far as the bounce light's rays (100 m with **Short rays**) and shows the
-  sky past that. Where the light cache has nothing for what it hits, that hit is lit like the bounce light's own
-  hits, without the reflection's extra rays. Leaves' cut-outs in a reflection are also read at the blur's own detail,
-  not a sharp pixel's. At Mother Base's helipad the reflection pass went from 0.54 to 0.49 ms, and the image looks the
-  same.
-
-- **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights traced, that
-  was 128 dispatches a frame, about 3.3 ms: roughly 16% of a 1080p frame and 6-8% at 4K. A light undrawn for 60 frames
-  is measured again, so a new map keeps none of the old one's boxes.
-
-- **Path tracing traces no sun ray where the sun cannot light the surface.** A surface turned away from the sun, and
-  not see-through like leaves or cloth the game lights from behind, gets no sun whatever its shadow, so its sun ray is
-  skipped and it is taken as shadowed. That is often a large share of the screen with the sun low. With Ray
-  Reconstruction the sun's rays are a small part of the frame: 0.15 ms of 36 ms at DLAA, nothing measurable at Ultra
-  Performance. Ray-traced shadows without path tracing still trace every pixel, as their sky reflection reads the shadow.
+- **Path tracing costs less.**
+  - With Ray Reconstruction, the lamps' and the sun's rays run alongside the global illumination's rays instead of
+    waiting for them.
+  - With Ray Reconstruction, a ray's hit a few light-cache cells away takes the cache's light instead of tracing its
+    own: at Africa's spawn at night, the global illumination's rays went from about 21 to 16.5 ms.
+  - Reflections on rough surfaces look only as far as the bounce light's rays and show the sky past that: 0.54 to
+    0.49 ms at Mother Base's helipad.
+  - No sun ray for a surface turned away from the sun, which is often a large share of the screen with the sun low.
+- **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights, that was
+  about 3.3 ms a frame.
 
 ### Fixed
 
-- **Lamps no longer shine through the walls and roofs of buildings.** At night a lamp outside a cabin or hut could
-  light its floor from above, with sharp shadows of the furniture inside, while the room should stay dark. The
-  ray-traced lamp shadows now take the building's shell into account for lamps outside it, as the sun's shadows
-  already did, so rooms keep only the light that comes in through their doors and windows. A lamp inside a building
-  still lights it, but where the game builds the shell from several pieces, a piece that does not enclose the lamp
-  can keep its light off a wall.
-- **Dark places no longer shine with the game's own specular in ray tracing.** Only in the normal Ray Tracing mode
-  (path tracing traces its own reflections), shelves, crates and floors in a room the rays leave dark kept the game's
-  full sheen of the sky, so they looked wet and lit against black walls. The game's specular light now dims as much as
-  the traced light dims the diffuse light there, and stays as it was where the sun or a lamp lights the surface. Path
-  tracing is unchanged.
-- **A fallback for the game's image missing under the HUD in a window larger than the game's resolution.** When
-  the game renders below its window's size (borderless, or Windows display scaling), Phantom FX draws the HUD at the
-  window's size over the game's image. If that image is found missing for a few frames in a row, the game now draws
-  the HUD itself, as in exclusive fullscreen, and the log says so. This may be what #188 showed (the HUD over black),
-  but that report's cause is not known, so it may not cover it.
-- **Far clouds keep their shading under the game's fog.** With Fog on clouds and the game's sky, clouds near the horizon
-  now fade softly into the sky and keep their lit tops and shaded bases. Before, the fog painted them over in a flat blue,
-  so they looked like cut-outs pasted on the sky.
-- **Clouds follow the weather.** A fair sky has a few separate cumulus that fill in as the game's own sky does, a cloudy
-  sky brings many more and large banks, and rain closes them into a soft, dark grey deck that fades into the fog at the
-  horizon. Before, the weather only made the same clouds bigger, even rain left most of the sky above you clear, and the
-  rain's fog washed the clouds into a pale, flat sky, so bad weather looked like a fair day.
-- **No dark band under the ACC's horizon.** With Sea on, the sea far below the helicopter showed as a dark strip across
-  the bottom of the windows; the ACC now keeps the game's own sea, which fades into the sky.
-- **Grass and bush shadows sway with the plants again, and no longer flicker.** The ray-traced shadows took one wind for
-  all vegetation, from whichever plant the game drew last, so most clumps swayed out of step with the grass on screen
-  and their shadows jumped as that wind changed many times a frame. Each plant now sways with its own material's wind,
-  as the game moves it, by the same distance at its top.
-- **Cloud shadows lie under their clouds again.** The shadows on the ground were worked out for the sky's sun, which sets
-  below the horizon while the game still lights the ground with a sun 26 degrees up, so near dusk and dawn there were far
-  more shadows than clouds. They now follow the sun the ground is lit by.
-- **Clouds move faster when time does.** Their drift followed the real clock, so sleeping or speeding up the day left
-  them where they were. They now follow the game's clock: the same pace as before at normal speed, faster when time
-  runs fast, and still when it stops.
-- **Physical sky is no longer blown out to white.** It was lit with the game's own sky sun, which is several times
-  the sunlight on the ground and grows as the sun sets, so at dusk the whole sky clipped and the clouds lost their
-  shape. It now takes the ground's sunlight back through the air, so the sky, the clouds and the sea keep their colour
-  from noon to sunset.
-- **The sky outside the ACC's windows is no longer blinding.** With Physical sky the windows showed a white glare:
-  the horizon sat at eye level where the game lowers it, the haze below it and the full fog over the sky turned white
-  against the dark cabin. The sky now lowers its horizon, keeps the horizon's colour below it and takes only the game's
-  share of the fog, as the game's own sky does, so the ACC shows a blue sky. It also no longer flares up about 50 times
-  when the helicopter's sky turns its sun to the horizon.
-- **The light cache no longer makes fireflies in dark rooms.** A ray's distant hit took a cell's light as soon as it
-  had one sample, and from a coarser cell area when it had few, which in an unlit interior divided one bright sample by
-  a small weight, or averaged in a sunlit wall beyond the room. It now takes only the hit's own cell once a full cell's
-  samples and some bounce light are in; a less-lit cell traces its own rays as before.
-
+- **Lamps no longer shine through the walls and roofs of buildings.** A lamp outside a cabin no longer lights its floor
+  from above; rooms keep only the light that comes in through their doors and windows.
+- **Dark rooms no longer shine with the game's own specular under Ray traced.** Shelves, crates and floors the rays
+  leave dark no longer keep the game's full sheen of the sky. Ray traced: Ultra is unchanged.
 - **Glass reflections and shadows are right again.** Panes reflect sharply and their inner face keeps the sun's glow;
-  the cheaper glass tracing of 2.0.0 is undone.
-
-- **Textures stay sharper in the lower upscaling modes.** Ultra Performance looked muddy even at 4K because the
-  texture bias only matched the render size. It now sharpens one more step, as AMD advises, and applies by itself:
-  the **Texture detail bias** slider is gone.
-
+  2.0.0's cheaper glass tracing is undone.
+- **Textures stay sharper in the lower upscaling modes.** Ultra Performance looked muddy even at 4K; the texture bias
+  now sharpens one more step, as AMD advises, and sets itself, so the **Texture detail bias** slider is gone.
+- **Wall lamps no longer flicker.** Neither with the upscaler while the camera holds still, nor when the game draws a
+  lamp as two spots, nor by swapping their light between frames while you move.
+- **Physical sky is no longer blown out to white at dusk.** It is lit with the ground's sunlight instead of the game's
+  far brighter sky sun, so the sky and the sea keep their colour from noon to sunset.
+- **The ACC's windows no longer show a white glare with Physical sky, or a dark band with Sea.** The sky keeps the
+  game's lowered horizon and share of fog, and the add-on's sea no longer draws in the ACC.
 - **The Mother Base emblem shows again in Sortie Prep.** It was a black square in front of Snake, the horse and the
-  helicopter; it now keeps its texture and place, with a steady edge along a character.
-
-- **Wall lamps no longer flicker with the upscaler, however still the camera.** The upscaler's jitter no longer reaches
-  the depth their volumes test against. At Africa's villa lamps, 0.24% of the pixels flickered; now 0.000%.
-
-- **A lamp drawn as two spots no longer makes its wall flicker.** Lights at one place are chosen together, so the wall
-  no longer jumps between the rays and the game's unshadowed draw. At the villa's lamps its brightness swung
-  `0.23 -> 0.79`; it now stays within `0.25 -> 0.28`.
-
-- **Wall lamps no longer swap their light between frames while you move.** A spot's direction is now part of its
-  identity, and the traced lights no longer change with the upscaler's jitter.
-
+  helicopter.
+- **The HUD over a black screen** in a window larger than the game's resolution: if the game's image goes missing under
+  the HUD for a few frames, the game now draws the HUD itself. The cause of the report (#188) is not known, so this
+  may not cover every case.
 - Ray-traced light where things touch the ground: no pale glow under Snake's arm when he lies prone, and no black
-  patches by a boot or a knee on a slope.
-- The ray-traced ground is the game's own terrain as it draws it, near and far, so shadows, bounce light and
-  reflections meet the ground where it really is.
+  patches by a boot or a knee on a slope. The ray-traced ground is the game's own terrain, near and far.
 - Ray-traced bounce light and reflections no longer leak in from outside: no orange glow or pale lines along pipes,
   frames and furniture standing close to a room's wall.
 - Ray-traced shadows: opaque surfaces facing away from the sun no longer get sunlight through their own back, so shaded
