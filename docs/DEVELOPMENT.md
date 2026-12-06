@@ -2703,7 +2703,7 @@ Not handled yet: the same lights without specular, and the masked spots, which h
 ## Ground relief
 
 Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. Off by
-default (`pom`, which switches the buildings' relief too; **Ground depth** is `terrain_parallax_depth`, default 0.7, and **Distance** is `pom_distance`, shared with the buildings; the Diagnostics page's
+default (`pom`, which switches the buildings' relief too; **Ground depth** is `terrain_parallax_depth`, default 1, and **Distance** is `pom_distance`, shared with the buildings; the Diagnostics page's
 **Ground relief** view shows Ground, Heights, Offset or Repeat, not saved). Up close the stones and cracks of the ground's materials
 stand out of it and hide what lies behind them as the eye moves. The relief stands out of the mesh, the mesh its bottom: the march
 enters it a relief's depth back towards the eye.

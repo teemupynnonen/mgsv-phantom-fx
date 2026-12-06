@@ -14,7 +14,7 @@ enum class TerrainView : std::uint8_t { Ground, Heights, Offset, Repeat };
 
 struct TerrainParallax
 {
-    float depth{0.7f};
+    float depth{1.0f};
     float distance{1.0f}; // Relief's, set when the module takes its settings; not described here
     TerrainView view{TerrainView::Ground}; // The Diagnostics page's (Diagnostics::groundReliefView), not saved
 
