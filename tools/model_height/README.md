@@ -75,3 +75,4 @@ height files are square; the shader samples them by the surface's UV, so they st
 | `1569f5e3a68f185a` | Africa, ground decal | |
 | `156b67e04df05380` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 0 | |
 | `156b4f30bde95787` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 1 | `--longest 0.2 --scale 2 --despike 12` |
+| `156b94d5156adaa2` | Africa, ground decal (normals off by 22 degrees) | `--scale 0.36` |
