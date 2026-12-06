@@ -10,11 +10,10 @@ constexpr Relief Defaults{};
 void describe(Relief& relief, SettingVisitor& visit)
 {
     visit.feature(relief.on,
-        {.menuId = "relief",
-            .iniKey = "relief",
+        {.menuId = "pom",
+            .iniKey = "pom",
             .section = Section::World,
-            .name = "Ground relief",
-            .tech = "POM",
+            .name = "POM",
             .tip = "Gives surfaces depth: stones, bricks, ripples and cracks stand out of the ground, walls, roads and the paths and "
                    "patches laid over the ground, and hide what lies behind them as you move, instead of looking painted on. Up close "
                    "only, and only on the surfaces the add-on has heights for.",
@@ -23,14 +22,13 @@ void describe(Relief& relief, SettingVisitor& visit)
             .effect = Effect::TerrainParallax,
             .needsSupportedBuild = true});
     visit.feature(relief.on,
-        {.menuId = "relief",
+        {.menuId = "pom",
             .section = Section::World,
-            .name = "Building relief",
-            .tech = "POM",
+            .name = "Building POM",
             .effect = Effect::ModelParallax,
             .needsSupportedBuild = true});
     visit.slider(relief.distance,
-        {.iniKey = "relief_distance",
+        {.iniKey = "pom_distance",
             .label = "Distance",
             .min = 0.5f,
             .max = 3.0f,
