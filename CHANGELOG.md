@@ -7,12 +7,12 @@
 ### New
 
 - **Parallax Occlusion Mapping** (off by default): stones, bricks and cracks stand out of the surface and shift as you
-  move, instead of looking painted on. One switch covers every surface, with a **Distance** slider for how far it reaches
-  before it fades out.
+  move, instead of looking painted on. One switch covers every surface, with **Depth** (1 by default) and **Distance** sliders for how deep it goes
+  and how far it reaches before it fades out.
   - **Ground**: the terrain in Afghanistan and Africa, near the player; it fades out over the first tens of metres
-    and leaves the game's distance rendering alone. **Ground depth** slider, 1 by default.
+    and leaves the game's distance rendering alone.
   - **Buildings**: brick walls, roads and the patches and stones modelled into the world, and the paths, patches and mud
-    pools laid over the ground. **Building depth** slider, 1 by default.
+    pools laid over the ground.
   - It shades like real geometry: the sun casts short shadows inside it that lengthen as it lowers, the cracks darken
     under the ray-traced light and **Ambient occlusion (GTVBAO)**, and the ground's stones hide a character's feet.
   - Only the surfaces that have a height map get it; any other looks as the game draws it. The height maps come with the

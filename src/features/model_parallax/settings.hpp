@@ -13,7 +13,7 @@ enum class ModelView : std::uint8_t { Surface, Heights, Offset };
 
 struct ModelParallax
 {
-    float depth{1.0f};
+    float depth{1.0f}; // Relief's, set when the module takes its settings; not described here
     float distance{1.0f}; // Relief's, set when the module takes its settings; not described here
     ModelView view{ModelView::Surface}; // A dev build's alone; a player's build draws the surface
 

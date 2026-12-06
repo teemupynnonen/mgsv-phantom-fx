@@ -12,6 +12,7 @@ namespace phantom_fx
 struct Relief
 {
     bool on{false};
+    float depth{1.0f};    // How deep it reaches, 1 as each surface's own relief measures it; the ground and the buildings both take it
     float distance{1.0f}; // How far the relief reaches, 1 as it did before the slider: it fades out as the surface gets small on the screen
     TerrainParallax ground;
     ModelParallax buildings;

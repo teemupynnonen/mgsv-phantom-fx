@@ -404,6 +404,7 @@ void attach(ID3D11Device* gameDevice) noexcept
 void configure(const Configuration& configuration) noexcept
 {
     auto parallax = configuration.settings.relief.ground;
+    parallax.depth = configuration.settings.relief.depth;
     parallax.distance = configuration.settings.relief.distance;
     parallax.view = configuration.diagnostics.groundReliefView;
     latch.set({parallax, configuration.effects.runs(Effect::TerrainParallax)});

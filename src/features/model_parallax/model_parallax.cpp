@@ -476,6 +476,7 @@ void attach(ID3D11Device* gameDevice) noexcept
 void configure(const Configuration& configuration) noexcept
 {
     auto parallax = configuration.settings.relief.buildings;
+    parallax.depth = configuration.settings.relief.depth;
     parallax.distance = configuration.settings.relief.distance;
     latch.set({parallax, configuration.effects.runs(Effect::ModelParallax)});
     if (!latch.latest().isRunning) return;

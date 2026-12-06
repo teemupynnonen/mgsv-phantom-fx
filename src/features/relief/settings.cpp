@@ -37,7 +37,14 @@ void describe(Relief& relief, SettingVisitor& visit)
             .tip = "How far the relief reaches before it fades out. 1 is the default: a few metres, as far as the eye sees the stones "
                    "move. Higher keeps it further out, and costs more as more of the screen is marched; lower fades it sooner. The "
                    "ground still gives way to the game's own distant ground at the distance the game picks."});
-    describe(relief.ground, visit);
-    describe(relief.buildings, visit);
+    visit.slider(relief.depth,
+        {.iniKey = "pom_depth",
+            .label = "Depth",
+            .min = 0.0f,
+            .max = 2.0f,
+            .standard = Defaults.depth,
+            .tip = "How deep the relief reaches: 1 is each surface's own, as its shading measures it. Higher makes stones and bricks "
+                   "stand out further, and slides them more as you move."});
+    describe(relief.buildings, visit); // The development view alone
 }
 }
