@@ -15,6 +15,7 @@ cbuffer Parallax : register(b8)
     float View;       // ModelView: 0 the surface, 1 its heights, 2 the texture's offset
     float HeightSize; // The height map's width in texels
     float3 SunWorld;  // Towards the sun, in the world, from the game's sun pass; zero before one has run
+    float Reach;      // The menu's distance: the relief's shift on screen is counted this many times, so 2 shows it twice as far
 };
 
 // A slot the game's shader leaves free: t3 for most, another where the game binds its own there (model_parallax.cpp's HeightSlots).
@@ -147,7 +148,7 @@ float2 March(float4 position, float2 uv, float2 uvDx, float2 uvDy, out float rel
     const float full = Relief / repeatsPerMetre;
     const float2 shift = slope * full;
     const float2 shiftPixels = float2(uvDy.y * shift.x - uvDy.x * shift.y, uvDx.x * shift.y - uvDx.y * shift.x) / determinant;
-    const float fade = saturate((length(shiftPixels) - GonePixels) / (FullPixels - GonePixels));
+    const float fade = saturate((length(shiftPixels) * Reach - GonePixels) / (FullPixels - GonePixels));
     const float deepest = full * fade;
     if (deepest <= 1e-5f) return marched;
 

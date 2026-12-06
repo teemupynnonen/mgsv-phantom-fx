@@ -67,7 +67,7 @@ constexpr std::string_view Checksums[VariantCount]{"3942f4da227e6ac7c19daf284d4d
 // Where each takes the heights: t3, but for the layered shader, whose layer is there (t0-t4, t15).
 constexpr UINT HeightSlots[VariantCount]{3, 3, 5, 3, 3};
 
-// The decals blend over what is below: the menu's decal toggle, the relief target written whole where they show, depth not written.
+// The decals blend over what is below: the relief target written whole where they show, depth not written.
 constexpr bool isDecal(std::size_t variant) { return variant == Decals || variant == ModelDecals || variant == OrthogonalDecals; }
 ShaderCopies gameShaders; // Every copy of the game's shaders, by variant
 
@@ -76,7 +76,7 @@ struct Parallax
     float relief; // In repeats, times the menu's depth
     float steps, view, heightSize;
     std::array<float, 3> sun; // Towards it, in the world
-    float padding{};
+    float reach;              // The menu's distance: the relief's shift on screen is counted this many times
 };
 
 static_assert(sizeof(Parallax) == 32, "The shader's Parallax is two registers.");
@@ -266,7 +266,8 @@ Material loadMaterial(ID3D11Device* on, const std::filesystem::path& file)
 ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, const Made& wanted)
 {
     Parallax values{.relief = material.reliefRepeats * wanted.settings.depth, .steps = Steps, .view = 0.0f,
-        .heightSize = static_cast<float>(material.size), .sun = wanted.sun};
+        .heightSize = static_cast<float>(material.size), .sun = wanted.sun,
+        .reach = wanted.settings.distance};
 #if PHANTOM_FX_DEV_TOOLS
     values.view = static_cast<float>(wanted.settings.view);
 #endif
@@ -474,7 +475,9 @@ void attach(ID3D11Device* gameDevice) noexcept
 
 void configure(const Configuration& configuration) noexcept
 {
-    latch.set({configuration.settings.modelParallax, configuration.effects.runs(Effect::ModelParallax)});
+    auto parallax = configuration.settings.relief.buildings;
+    parallax.distance = configuration.settings.relief.distance;
+    latch.set({parallax, configuration.effects.runs(Effect::ModelParallax)});
     if (!latch.latest().isRunning) return;
 
     std::lock_guard lock(resourceMutex);
@@ -591,7 +594,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (!bound) return false;
 
         const std::size_t variant = gameShaders.variantOf(bound).value_or(VariantCount);
-        if (variant == VariantCount || (isDecal(variant) && !settings.decals)) return false;
+        if (variant == VariantCount) return false;
 
         ComPtr<ID3D11ShaderResourceView> normalView;
         context->PSGetShaderResources(NormalSlot, 1, normalView.GetAddressOf());

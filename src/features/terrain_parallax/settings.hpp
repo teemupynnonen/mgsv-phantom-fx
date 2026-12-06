@@ -14,8 +14,8 @@ enum class TerrainView : std::uint8_t { Ground, Heights, Offset, Repeat };
 
 struct TerrainParallax
 {
-    bool on{false};
     float depth{0.7f};
+    float distance{1.0f}; // Relief's, set when the module takes its settings; not described here
     TerrainView view{TerrainView::Ground}; // The Diagnostics page's (Diagnostics::groundReliefView), not saved
 
     bool operator==(const TerrainParallax&) const = default;

@@ -69,7 +69,7 @@ struct Parallax
     // shader writes the relief's depth, the main view's G-buffer.
     float writesDepth;
     float sun[3]; // Towards the sun, in the world; each draw turns it by its own view matrix
-    float padding1;
+    float lodBias; // Added to the material LOD the fades go by: -log2 of the menu's distance, so 2x reaches twice as far
 };
 
 static_assert(sizeof(Parallax) == 96 && offsetof(Parallax, sun) == 80, "The shader's SunWorld is at c5: a float3 cannot straddle a register.");
@@ -107,6 +107,7 @@ std::vector<MapResources> maps;
 struct Made
 {
     float depth;
+    float distance;
     TerrainView view;
     std::array<float, 3> sun;
     bool operator==(const Made&) const = default;
@@ -156,6 +157,7 @@ ComPtr<ID3D11Buffer> makeParallax(const MapResources& resources, const Made& set
 {
     Parallax values{.steps = Steps, .worldMetres = resources.map->worldScale[0], .writesDepth = writesDepth ? 1.0f : 0.0f, .sun = {sun[0], sun[1], sun[2]}};
     values.view = static_cast<float>(settings.view);
+    values.lodBias = -std::log2(settings.distance);
     for (std::size_t i = 0; i < MaterialCount; ++i) values.depth[i] = resources.heights.reliefMetres[i] * settings.depth;
 
     D3D11_BUFFER_DESC desc{};
@@ -282,7 +284,7 @@ void ensureParallax(const TerrainParallax& settings)
         std::lock_guard lock(sunMutex);
         sun = sunWorld;
     }
-    const Made wanted{settings.depth, settings.view, sun};
+    const Made wanted{settings.depth, settings.distance, settings.view, sun};
     if (!replacements[0] || made == wanted) return;
 
     try
@@ -401,7 +403,8 @@ void attach(ID3D11Device* gameDevice) noexcept
 
 void configure(const Configuration& configuration) noexcept
 {
-    auto parallax = configuration.settings.terrainParallax;
+    auto parallax = configuration.settings.relief.ground;
+    parallax.distance = configuration.settings.relief.distance;
     parallax.view = configuration.diagnostics.groundReliefView;
     latch.set({parallax, configuration.effects.runs(Effect::TerrainParallax)});
     // The terrain draws' world scale and offset (cPSObject), to tell one map's terrain from another's.

@@ -13,9 +13,8 @@ enum class ModelView : std::uint8_t { Surface, Heights, Offset };
 
 struct ModelParallax
 {
-    bool on{false};
-    bool decals{false}; // The paths and patches laid over the ground, as well as the walls
     float depth{1.0f};
+    float distance{1.0f}; // Relief's, set when the module takes its settings; not described here
     ModelView view{ModelView::Surface}; // A dev build's alone; a player's build draws the surface
 
     bool operator==(const ModelParallax&) const = default;
