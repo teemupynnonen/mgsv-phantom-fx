@@ -36,7 +36,7 @@ cbuffer Parallax : register(b8)
     float WritesDepth; // 1 in the main view's G-buffer: the depth where the eye meets the relief; elsewhere, as a shadow cascade
                        // with its own projection, the mesh's
     float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
-    float Padding1;
+    float LodBias;     // Added to the material LOD the relief's fades go by: -log2 of the menu's distance
 };
 
 Texture2D<float4> inAlbedoTexture : register(t0);
@@ -239,7 +239,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         repeatMetres = 1.0f / max(repeatsPerMetre.x, 1e-6f);
         // Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), under the game's own fade to the world
         // texture, and on ground seen edge on.
-        const float fade = saturate((4.0f - materialLod) / 1.5f) * (1.0f - saturate(lodParam))
+        const float fade = saturate((4.0f - (materialLod + LodBias)) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
         const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
@@ -305,7 +305,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         // ---- The sun: how far ahead of the point the relief rises into its way ----
         // Further than the relief itself: past a few metres the eye no longer sees the texture move, but a dune's ripples still
         // cast shadows the length of a ripple. Gone by material LOD 4.5, about 22 texels a pixel.
-        const float shadowFade = saturate((4.5f - materialLod) / 1.5f) * (1.0f - saturate(lodParam))
+        const float shadowFade = saturate((4.5f - (materialLod + LodBias)) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float shadowDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * shadowFade * ShadowGain;
         // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.

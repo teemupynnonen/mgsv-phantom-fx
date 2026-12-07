@@ -11,7 +11,7 @@ The files are not in the repository: they are made from the game's textures, so 
 
 - A dev build (`cmake --preset dev`) in the game: its DevKit has `save_texture` and the probe that names a mesh's textures, and
   it reloads a height file within a second of it being written.
-- Building relief on (`model_parallax=1`); for the ground decals, its decals too (`model_parallax_decals=1`).
+- POM on (`pom=1`); it covers the walls and the ground decals alike.
 - For the probe, ray-traced shadows or path tracing on, and the game's graphics at Extra High: below it the ray tracing stops,
   and the probe answers nothing.
 
@@ -42,7 +42,7 @@ Drive the game with the automation tools (`.agents/skills/mgsv-automation`), the
    the last two should look alike. Cracks, ruts and joints should be dark: dents. If they are white, the map is upside down
    (`--invert`).
 6. **Look in the game.** The log says `Building relief: loaded the heights of <path hash>.` Compare the surface with building
-   relief off and on (`setting model_parallax 0` / `1`, or `model_parallax_decals` for a decal) from a low angle, where the relief
+   relief off and on (`setting pom 0` / `1`) from a low angle, where the relief
    shows most; from above it barely does.
 7. **Keep the file**: copy it into the player's `PhantomFX/assets/height-maps` too, and record it in the table below.
 
@@ -75,3 +75,4 @@ height files are square; the shader samples them by the surface's UV, so they st
 | `1569f5e3a68f185a` | Africa, ground decal | |
 | `156b67e04df05380` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 0 | |
 | `156b4f30bde95787` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 1 | `--longest 0.2 --scale 2 --despike 12` |
+| `156b94d5156adaa2` | Africa, ground decal (normals off by 22 degrees) | `--scale 0.36` |
