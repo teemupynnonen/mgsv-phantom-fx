@@ -8,7 +8,7 @@ The ground relief's height atlases (`src/features/terrain_parallax`), made from 
 2. Make the atlases straight into the game's folder; a dev build reloads them within a second:
 
    ```
-   uv run --with numpy --with pillow python tools/terrain_height/make_height_atlas.py --unpacked <game files> --out <game>/PhantomFX/Terrain --preview <folder>
+   uv run --with numpy --with pillow python tools/terrain_height/make_height_atlas.py --unpacked <game files> --out <game>/PhantomFX/assets/height-maps/terrains --preview <folder>
    ```
 
    It prints each material's relief and how well its heights hold the game's normals: under about 15 degrees and a positive slope

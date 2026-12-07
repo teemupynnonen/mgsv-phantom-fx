@@ -16,7 +16,7 @@ class DrawnShader;
 
 // Relief on the ground: the terrain's G-buffer draws (NewTerrain_PackedMaterial_ps and its near variant) drawn with the game's
 // shader rebuilt, plus parallax occlusion mapping through each material's heights (shaders/terrain_material.hlsli). The heights
-// are an atlas a map, beside the add-on in PhantomFX/Terrain (height_atlas.hpp); a map without one is drawn by the game.
+// are an atlas a map, beside the add-on in PhantomFX/assets/height-maps/terrains (height_atlas.hpp); a map without one is drawn by the game.
 namespace phantom_fx::terrain_parallax
 {
 // Where the atlases are: the add-on's folder.
