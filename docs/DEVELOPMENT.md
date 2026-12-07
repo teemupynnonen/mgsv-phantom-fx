@@ -2732,14 +2732,15 @@ enters it a relief's depth back towards the eye.
   up close at 4K those are a float's last bits and the march scatters from pixel to pixel, which an upscaler then blurs. The
   height is read `HeightBlur` (1.5) mips coarser than the colour for the same reason: a hit jumping between neighbouring texels
   flickers with the upscaler's jitter.
-- **The fade.** Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), nothing at the packed atlas's LODs,
+- **The fade.** Full to material LOD 2.5 (about 6 texels a pixel), gone by LOD 4 (16), each moved by log2 of the menu's
+  **Distance** (`LodBias`): at the default 1 nothing reaches the packed atlas's LODs (5 and up), above 2 the relief does,
   under the game's own fade to the world texture (`lodParam`), and on ground seen edge on (`facing` under 0.02). The ray's slope is capped at about 2.7 times the depth (70 degrees from straight down): further, the texture smears.
 - **The shadow.** The sun's shadow is marched through the heights, not through the screen: the relief is not in the depth buffer,
   so the contact shadows' trace cannot see it. From where the eye met the relief, `ReliefShadow` takes `ShadowSteps` (10) steps
   along the sun's ray over the repeat, as far as the relief's own depth over how high the sun is above the ground, and blocks where
   the ground ahead is less deep than the ray has risen. Stones cast as if `ShadowGain` (1.6) times as proud, because 12 cm of
   gravel's real shadow is a faint smudge; the edge is a tenth of the relief wide. The shadow reaches further than the relief
-  (gone by material LOD 4.5): past where the texture visibly moves, a dune's ripples still cast shadows a ripple long.
+  (gone by material LOD 4.5, moved by the same log2 of **Distance**): past where the texture visibly moves, a dune's ripples still cast shadows a ripple long.
 - **The shadow takes the sun alone.** It was first multiplied into the albedo; that dimmed the sky's light too, and in the game's
   own shadows (a cliff at 15:00 in Afghanistan) the stones cast sun shadows where no sun reached. Now the terrain writes it to a
   fourth target of ours, `R32G32B32A32_FLOAT` at the G-buffer's size: x how much of the sun the stones take, y the depth drawn at,

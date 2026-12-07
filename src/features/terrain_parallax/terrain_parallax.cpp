@@ -295,6 +295,7 @@ void ensureParallax(const TerrainParallax& settings)
             resources.parallax = {makeParallax(resources, wanted, sun, false), makeParallax(resources, wanted, sun, true)};
         }
         made = wanted;
+        hasPipelineFailed = false; // A failed rebuild is retried; once one succeeds, the relief is drawn again
     }
     catch (const std::exception& error)
     {
