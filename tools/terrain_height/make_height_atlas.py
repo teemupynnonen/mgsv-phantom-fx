@@ -6,7 +6,7 @@ albedo atlases, tuned per material by materials.json beside this script.
 
 <game files> is the game unpacked (GzsTool and FtexTool, mgsvmoddingwiki.github.io), with each map's
 Assets/tpp/level/location/<map>/block_common/<map>_common_terrain_{nrm,bsm}.ftex converted to .dds beside it. Each --out folder
-(PhantomFX/Terrain beside the add-on) gets afgh.dds and mafr.dds; a dev build reloads them as they are written. --preview writes
+(PhantomFX/assets/height-maps/terrains beside the add-on) gets afgh.dds and mafr.dds; a dev build reloads them as they are written. --preview writes
 a sheet a map, each material's albedo, heights, and its normals lit beside the ones rebuilt from the heights.
 
 The atlas is 4x4 tiles of 1024 texels; the game's shader reads each as a 960-texel repeat inside a 32-texel wrapped gutter, and
@@ -230,7 +230,7 @@ def preview_sheet(previews):
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     parser.add_argument("--unpacked", required=True, help="the game's files, unpacked and converted to DDS")
-    parser.add_argument("--out", action="append", required=True, help="a PhantomFX/Terrain folder; repeat for several")
+    parser.add_argument("--out", action="append", required=True, help="a PhantomFX/assets/height-maps/terrains folder; repeat for several")
     parser.add_argument("--preview", help="a folder for each map's preview sheet")
     parser.add_argument("--maps", nargs="+", default=["afgh", "mafr"])
     args = parser.parse_args()

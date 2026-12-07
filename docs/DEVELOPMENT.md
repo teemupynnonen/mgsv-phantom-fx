@@ -217,7 +217,8 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | --- | --- |
 | `PhantomFX.addon64`, `nvngx_dlss.dll`, `nvngx_dlssd.dll` | The add-on and the DLSS and Ray Reconstruction models, beside `mgsvtpp.exe` |
 | `PhantomFX/D3D12/D3D12Core.dll` | The Direct3D 12 Agility SDK runtime, for opacity micromaps |
-| `PhantomFX/assets/height-maps/*.dds` | The building relief's height maps, named by their normal map's path hash (`tools/model_height`) |
+| `PhantomFX/assets/height-maps/decals/*.dds` | The building relief's height maps, named by their normal map's path hash (`tools/model_height`) |
+| `PhantomFX/assets/height-maps/terrains/afgh.dds`, `mafr.dds` | The ground relief's height atlases, one a map (`tools/terrain_height`) |
 | `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline and the frame generation model |
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
@@ -2714,7 +2715,7 @@ enters it a relief's depth back towards the eye.
   HLSL (`terrain_material.hlsli`), each step in its order; only the march and the shadow are added. Slots the game's shaders leave free
   carry ours: `t3` the heights, `b8` the constants; both are put back after the draw. In the main view (the G-buffer's three
   targets, the viewport filling them) a fourth target of ours is bound beside them for the stones' shadow (see "The shadow takes the sun alone").
-- **Heights.** One R8_UNORM atlas a map (`PhantomFX/Terrain/<map>.dds`, Afghanistan and Africa), laid out as the game's packed
+- **Heights.** One R8_UNORM atlas a map (`PhantomFX/assets/height-maps/terrains/<map>.dds`, Afghanistan and Africa), laid out as the game's packed
   material atlas: 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter, every mip. 1 is the top of a
   material's relief, 0 its bottom. A trailer after the mips (`PFXR`, 16 floats) gives each material's relief in metres (12 cm
   at most by `deepest_metres`' default; a tile's own setting may go up to the metre `layoutOf` accepts), so the depths travel
