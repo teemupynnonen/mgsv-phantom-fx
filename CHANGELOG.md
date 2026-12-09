@@ -23,9 +23,9 @@
   [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
   - They follow the weather: a few separate cumulus on a fair day, large banks when it is cloudy, and a soft dark grey
     deck in rain. They stay at night.
-  - Each billow shades the ones behind it, and the clouds cast shadows on the ground. They drift with the weather's wind
-    and the game's clock, follow the curve of the Earth and fade into the horizon under the game's fog; with Physical
-    sky they take the air's haze and the sun's colour at dusk.
+  - Each billow shades the ones behind it, and with a ray-traced **Lighting Mode** the clouds cast shadows on the
+    ground. They drift with the weather's wind and the game's clock, follow the curve of the Earth and fade into the
+    horizon under the game's fog; with Physical sky they take the air's haze and the sun's colour at dusk.
   - They show from the ACC's windows too.
   - **Coverage**, **Size**, **Ground shadow** and **Quality**. **Full resolution** draws them at the render size instead
     of half of it: sharper, for about four times the cost. They have their own line in the Budget.

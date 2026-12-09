@@ -64,7 +64,7 @@ Needs DXR 1.1.
 - **Ambient occlusion** (GTVBAO)
 - **Bounce light** (VB-SSGI)
 - **Light shafts** through the game's fog, and a **physical sky** and air
-- **Volumetric clouds** that follow the weather and cast shadows on the ground
+- **Volumetric clouds** that follow the weather and, with a ray-traced Lighting Mode, cast shadows on the ground
 - **Parallax Occlusion Mapping:** stones, bricks and cracks stand out of the ground and walls
 - **Sea:** ocean waves around Mother Base, lit and reflected like the rest of the world
 - **Water caustics:** rippling sunlight on riverbeds
