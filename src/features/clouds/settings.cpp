@@ -69,8 +69,8 @@ void describe(Clouds& clouds, SettingVisitor& visit)
             .standard = Defaults.shadow,
             .format = "%.0f%%",
             .readoutScale = 100,
-            .tip = "How much of the sun the clouds keep from the ground. The shadow follows the clouds' own shape and drift; with "
-                   "ray-traced shadows it falls through the rays, and 0% leaves the ground lit.",
+            .tip = "How much of the sun the clouds keep from the ground, following the clouds' own shape and drift; 0% leaves the "
+                   "ground lit. Needs a ray-traced Lighting Mode: without one the ground keeps the game's own cloud shadows.",
             .visible = clouds.on});
 }
 }
