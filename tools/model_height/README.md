@@ -64,6 +64,8 @@ height files are square; the shader samples them by the surface's UV, so they st
 
 ## Made so far
 
+Where each decal is in the world, with a camera to go back to it: `docs/DECALS.md`.
+
 | Path hash | What | Options |
 |---|---|---|
 | `156b4a1fd1b5044f` | Africa, dirt road decal | `--scale 0.56` |
@@ -76,5 +78,15 @@ height files are square; the shader samples them by the surface's UV, so they st
 | `156b67e04df05380` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 0 | |
 | `156b4f30bde95787` | Africa, asphalt road, model `84a21bcfb7e67901` mesh 1 | `--longest 0.2 --scale 2 --despike 12` |
 | `156b94d5156adaa2` | Africa, ground decal (normals off by 22 degrees) | `--scale 0.36` |
-| `156b4b544d7f639b` | Africa, gravel dirt road with tyre ruts, ground decal (normals off by 23 degrees) | `--longest 0.3 --despike 12 --scale 0.4` |
-| `156a731d552da13d` | Afghanistan, gravel ground decal near (1162, 317, 1802) (normals off by 15 degrees) | `--scale 2` |
+| `156b4b544d7f639b` | Africa and Afghanistan, gravel dirt road with tyre ruts, ground decal (normals off by 17 degrees) | `--longest 0.3 --despike 12 --scale 0.8` |
+| `156a731d552da13d` | Afghanistan, gravel ground decal (normals off by 11 degrees) | |
+| `156a83ea37fbb51a` | Afghanistan, rocky ground of large flat stones, ground decal | |
+| `1568d7e044aab2a5` | Afghanistan, ground decal blended under `156a83ea37fbb51a` | |
+| `156b52d11c90122e` | Afghanistan, pebbles and gravel, ground decal | |
+| `156b45949bd73a5f` | Afghanistan, ground decal blended with `156b52d11c90122e` | |
+| `156b731dc2be1263` | Afghanistan, rocky ground decal | `--scale 0.5` |
+| `1569d4fb7295a0e1` | Afghanistan, wooden surface, model `84a1a9ef9949b027` mesh 4 | `--scale 2` |
+| `156ba4875745c18d` | Afghanistan, stone floor of a room, model `84a1bb91c90e15dc` mesh 7 | `--scale 0.7` |
+| `15693d79ac249840` | Afghanistan, pile of nuts under sandbags, model `84a3414dd7456849` mesh 1 (normals off by 19 degrees) | `--scale 0.3` |
+| `156b58e559bf8ad9` | Afghanistan, ground decal, no spot found yet | |
+| `156bb05d59ab64f4` | Afghanistan, ground decal, 512 x 1024, no spot found yet (normals off by 21 degrees) | |

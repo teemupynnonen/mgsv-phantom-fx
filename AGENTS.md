@@ -34,6 +34,9 @@ part you are about to change.
 - Don't commit build output, logs, captures or local settings. Check `git status` before staging.
 - Don't force-push, rewrite history, or remove branches and worktrees you did not create. Ask before anything
   irreversible or player-visible.
+- Put into the player's game folder only what the user asked for. Anything else you add or change there (a decal or
+  terrain height map, any other file, a setting) must be named file by file in your reply, and you must ask whether to add it to the repo. Never
+  leave anything in the game that is not in the repo or not stated.
 
 ## Verifying lighting
 
