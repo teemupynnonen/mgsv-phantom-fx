@@ -43,10 +43,13 @@ std::optional<HeightLayout> layoutOf(std::span<const std::uint8_t> file) noexcep
         offset += std::size_t{width >> mip} * (width >> mip);
     }
 
-    if (offset + TrailerSize != file.size() || read<std::uint32_t>(file, offset) != ReliefMagic) return std::nullopt;
+    const bool hasProud = offset + TrailerSize + sizeof(float) == file.size();
+    if ((offset + TrailerSize != file.size() && !hasProud) || read<std::uint32_t>(file, offset) != ReliefMagic) return std::nullopt;
 
     layout.reliefRepeats = read<float>(file, offset + 4);
     if (!(layout.reliefRepeats >= 0.0f && layout.reliefRepeats <= 0.1f)) return std::nullopt;
+    if (hasProud) layout.proud = read<float>(file, offset + TrailerSize);
+    if (!(layout.proud >= 0.0f && layout.proud <= 1.0f)) return std::nullopt;
 
     return layout;
 }

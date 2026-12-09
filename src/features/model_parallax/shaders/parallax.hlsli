@@ -16,6 +16,11 @@ cbuffer Parallax : register(b8)
     float HeightSize; // The height map's width in texels
     float3 SunWorld;  // Towards the sun, in the world, from the game's sun pass; zero before one has run
     float Reach;      // The menu's distance: the relief's shift on screen is counted this many times, so 2 shows it twice as far
+    // How much of the relief stands out of the surface, the rest sunk into it (the height file's, 0.5 unless it says): what walks
+    // on the surface rests near the stones' tops, as a foot does on a path, and only their tallest hide a little of it. A floor that
+    // things lie on takes 0, so none of its relief comes up through a carpet laid a little above it.
+    float Proud;
+    float3 Unused;
 };
 
 // A slot the game's shader leaves free: t3 for most, another where the game binds its own there (model_parallax.cpp's HeightSlots).
@@ -33,10 +38,6 @@ static const float HeightBlur = 1.0f;
 // the eye sees. Measured on screen rather than in height texels, so big stones keep their relief as far as small bricks keep theirs
 // in proportion.
 static const float GonePixels = 0.5f, FullPixels = 2.0f;
-
-// How much of the relief stands out of the surface, the rest sunk into it: what walks on the surface rests near the stones' tops,
-// as a foot does on a path, and only their tallest hide a little of it. 1 would stand them all out, burying a foot among them.
-static const float Proud = 0.5f;
 
 // Below this, a pixel's footprint has no area, as on a surface seen edge-on: a shift in the texture cannot be carried to another
 // coordinate laid by the same triangle (layer.ps.hlsl's Carried), so such a surface is drawn as the game drew it.
