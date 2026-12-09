@@ -64,6 +64,8 @@ Needs DXR 1.1.
 - **Ambient occlusion** (GTVBAO)
 - **Bounce light** (VB-SSGI)
 - **Light shafts** through the game's fog, and a **physical sky** and air
+- **Volumetric clouds** that follow the weather and cast shadows on the ground
+- **Parallax Occlusion Mapping:** stones, bricks and cracks stand out of the ground and walls
 - **Sea:** ocean waves around Mother Base, lit and reflected like the rest of the world
 - **Water caustics:** rippling sunlight on riverbeds
 
@@ -123,7 +125,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Credits
 
-- Clouds: based on Andrew Schneider's SIGGRAPH talks [The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn](https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf) (2015) and [Nubis: Authoring Realtime Volumetric Cloudscapes with the Decima Engine](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf) (2017).
+- Clouds: based on Andrew Schneider's SIGGRAPH talks [The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn](https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf) (2015) and [Nubis: Authoring Realtime Volumetric Cloudscapes with the Decima Engine](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf) (2017). Their noise is adapted from [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
 
 ## License
 
