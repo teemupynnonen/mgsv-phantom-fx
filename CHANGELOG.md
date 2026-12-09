@@ -25,9 +25,9 @@
   [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
   - They follow the weather: a few separate cumulus on a fair day, large banks when it is cloudy, and a soft dark grey
     deck in rain. They stay at night.
-  - Each billow shades the ones behind it, and the clouds cast shadows on the ground. They drift with the weather's wind
-    and the game's clock, follow the curve of the Earth and fade into the horizon under the game's fog; with Physical
-    sky they take the air's haze and the sun's colour at dusk.
+  - Each billow shades the ones behind it, and with a ray-traced **Lighting Mode** the clouds cast shadows on the
+    ground. They drift with the weather's wind and the game's clock, follow the curve of the Earth and fade into the
+    horizon under the game's fog; with Physical sky they take the air's haze and the sun's colour at dusk.
   - They show from the ACC's windows too.
   - **Coverage**, **Size**, **Ground shadow** and **Quality**. **Full resolution** draws them at the render size instead
     of half of it: sharper, for about four times the cost. They have their own line in the Budget.
@@ -87,15 +87,15 @@
   game's lowered horizon and share of fog, and the add-on's sea no longer draws in the ACC.
 - **The Mother Base emblem shows again in Sortie Prep.** It was a black square in front of Snake, the horse and the
   helicopter.
-- **The HUD over a black screen** in a window larger than the game's resolution: if the game's image goes missing under
-  the HUD for a few frames, the game now draws the HUD itself. The cause of the report (#188) is not known, so this
-  may not cover every case.
-- Ray-traced light where things touch the ground: no pale glow under Snake's arm when he lies prone, and no black
-  patches by a boot or a knee on a slope. The ray-traced ground is the game's own terrain, near and far.
-- Ray-traced bounce light and reflections no longer leak in from outside: no orange glow or pale lines along pipes,
-  frames and furniture standing close to a room's wall.
-- Ray-traced shadows: opaque surfaces facing away from the sun no longer get sunlight through their own back, so shaded
-  walls no longer show bright specular dots.
+- **The HUD no longer sits over a black screen** in a window larger than the game's resolution: if the game's image
+  goes missing under the HUD for a few frames, the game now draws the HUD itself. The cause of the report (#188) is not
+  known, so this may not cover every case.
+- **Ray-traced light is right where things touch the ground.** No pale glow under Snake's arm when he lies prone, and
+  no black patches by a boot or a knee on a slope. The ray-traced ground is the game's own terrain, near and far.
+- **Ray-traced bounce light and reflections no longer leak in from outside.** No orange glow or pale lines along
+  pipes, frames and furniture standing close to a room's wall.
+- **Shaded walls no longer show bright specular dots under ray-traced shadows.** Opaque surfaces facing away from the
+  sun no longer get sunlight through their own back.
 
 ## 2.0.0
 

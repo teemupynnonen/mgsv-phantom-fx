@@ -41,38 +41,58 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 
 ### Upscaling and frame rate
 
-- **DLSS:** DLAA and upscaling
-- **DLSS Ray Reconstruction:** denoises the ray-traced lighting and upscales, with any ray-traced effect on
-- **FSR:** Native AA and upscaling, FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 elsewhere
-- **DLSS Frame Generation:** 2x to 6x, with NVIDIA Reflex
-- **FSR frame generation:** 2x, on any GPU
-- **Unlock frame rate:** lifts the 60 fps cap
+- **DLSS and DLAA:** NVIDIA's upscaler, or anti-aliasing at native resolution.
+- **DLSS Ray Reconstruction:** denoises the ray-traced lighting while it upscales.
+- **FSR:** AMD's upscaler and Native AA for any GPU. FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 elsewhere.
+- **Frame generation:** DLSS Frame Generation from 2x to 6x on RTX 40 and 50, with NVIDIA Reflex, or FSR frame
+  generation at 2x on any GPU.
+- **Unlocked frame rate:** lifts the game's 60 fps cap.
 
-### Ray tracing
+### Lighting
 
-Needs DXR 1.1.
+Pick a level under **Lighting > Mode** on the **Graphics** tab.
 
-- **Ray-traced shadows** for the sun
-- **Ray-traced lights:** shadows for every lamp, spot light and flashlight
-- **Ray-traced global illumination** (NVIDIA NRD denoiser)
-- **Path tracing:** traced reflections, sunlight and lamplight with real materials, glowing surfaces that light the scene and the game's own sky in every reflection, with DLSS Ray Reconstruction
+#### Raster and screen space
 
-### Lighting and atmosphere
+Any GPU.
 
-- **Soft shadows** (PCSS)
-- **Contact shadows** (Bend Studio's screen-space shadows)
-- **Ambient occlusion** (GTVBAO)
-- **Bounce light** (VB-SSGI)
-- **Light shafts** through the game's fog, and a **physical sky** and air
-- **Sea:** ocean waves around Mother Base, lit and reflected like the rest of the world
-- **Water caustics:** rippling sunlight on riverbeds
+- **Soft shadows (PCSS):** contact-hardening shadows from the sun's and the lamps' shadow maps, sharp where an object
+  meets the ground and softer the farther they fall.
+- **Contact shadows:** Bend Studio's screen-space shadows fill in the small shadows the shadow maps miss.
+- **Ambient occlusion (GTVBAO):** corners, crevices and the ground under objects darken.
+- **Bounce light (VB-SSGI):** lit surfaces spill their light and colour onto what is near them.
+
+#### Ray traced
+
+NVIDIA RTX, AMD Radeon RX 6000 and newer, or Intel Arc.
+
+- **Sun shadows:** traced in place of the game's shadow map, which still shades leaves and grass.
+- **Shadows for every lamp, spotlight and flashlight.**
+- **Global illumination:** traced bounce light, denoised with NVIDIA NRD.
+
+#### Ray traced: Ultra
+
+Path tracing for NVIDIA RTX, with DLSS Ray Reconstruction.
+
+- **Reflections** on every surface, sharp on smooth ones and spread on rough ones, with the game's sky.
+- **Sunlight and lamplight** from the rays, with each material's roughness and shine.
+
+### World
+
+- **Volumetric clouds:** follow the weather and drift with its wind. With a ray-traced Lighting Mode they cast
+  shadows on the ground.
+- **Light shafts and physical sky:** sunbeams through the game's fog, and a sky and air with haze over far hills.
+- **Parallax Occlusion Mapping:** stones, bricks and cracks on the ground and walls stand out of the surface and
+  shift as you move.
+- **Sea:** ocean waves around Mother Base that follow the wind and weather.
+- **Water caustics:** rippling sunlight on riverbeds.
 
 ### Output and tools
 
 - **HDR10 output**
 - **Photo mode**
 - **Weather and time of day controls**
-- **Character swapper:** Snake, the avatar, soldiers, Ocelot or Quiet, in any outfit
+- **Character swapper:** Snake, the avatar, soldiers, Ocelot or Quiet, in any outfit.
 
 ## Requirements
 
@@ -123,7 +143,7 @@ See [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md).
 
 ## Credits
 
-- Clouds: based on Andrew Schneider's SIGGRAPH talks [The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn](https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf) (2015) and [Nubis: Authoring Realtime Volumetric Cloudscapes with the Decima Engine](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf) (2017).
+- Clouds: based on Andrew Schneider's SIGGRAPH talks [The Real-time Volumetric Cloudscapes of Horizon: Zero Dawn](https://advances.realtimerendering.com/s2015/The%20Real-time%20Volumetric%20Cloudscapes%20of%20Horizon%20-%20Zero%20Dawn%20-%20ARTR.pdf) (2015) and [Nubis: Authoring Realtime Volumetric Cloudscapes with the Decima Engine](https://advances.realtimerendering.com/s2017/Nubis%20-%20Authoring%20Realtime%20Volumetric%20Cloudscapes%20with%20the%20Decima%20Engine%20-%20Final%20.pdf) (2017). Their noise is adapted from [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
 
 ## License
 
