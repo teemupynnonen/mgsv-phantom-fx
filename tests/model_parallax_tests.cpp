@@ -75,6 +75,29 @@ void readsTheHeightFile()
     expect(!layoutOf(unmarked), "A file without the relief's trailer is refused.");
 }
 
+// The trailer's second float: how much of the relief stands out of the surface, half when a file does not say.
+std::vector<std::uint8_t> withProud(std::vector<std::uint8_t> file, float proud)
+{
+    const auto end = file.size();
+    file.resize(end + sizeof(float));
+    std::memcpy(file.data() + end, &proud, sizeof(proud));
+    return file;
+}
+
+void readsWhatStandsOut()
+{
+    expect(layoutOf(heightFile(512, 512, 10, 61))->proud == 0.5f, "A file that does not say stands half its relief out.");
+    const auto sunk = layoutOf(withProud(heightFile(512, 512, 10, 61, 0.007f), 0.0f));
+    expect(sunk.has_value() && sunk->proud == 0.0f, "A sunk floor's file is read, none of its relief out.");
+    expect(sunk->reliefRepeats == 0.007f, "Its relief is still read before it.");
+    expect(layoutOf(withProud(heightFile(512, 512, 10, 61), 1.0f))->proud == 1.0f, "All of it may stand out.");
+    expect(!layoutOf(withProud(heightFile(512, 512, 10, 61), 1.5f)), "More than all of it is refused.");
+    expect(!layoutOf(withProud(heightFile(512, 512, 10, 61), -0.1f)), "Less than none is refused.");
+    auto longer = withProud(heightFile(512, 512, 10, 61), 0.0f);
+    longer.push_back(0);
+    expect(!layoutOf(longer), "A trailer longer than both floats is refused.");
+}
+
 void namesEachFile()
 {
     expect(pathOfFile("156922116c53cc3f.dds") == 0x156922116c53cc3full, "A file is named by its normal map's path hash.");
@@ -128,6 +151,7 @@ int main()
     try
     {
         readsTheHeightFile();
+        readsWhatStandsOut();
         namesEachFile();
         readsTheGameInputs(g_model_parallax_blin, sizeof(g_model_parallax_blin), BlinInput, 4, "blin.ps.hlsl");
         readsTheGameInputs(g_model_parallax_decal, sizeof(g_model_parallax_decal), DecalInput, 4, "decal.ps.hlsl");

@@ -4,7 +4,8 @@
 
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
-  are deeper, and a wooden floor and a pile of nuts at a base have relief too.
+  are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
+  sinks into the floor rather than standing out of it, so the carpets laid on them are no longer pierced by the stones.
 
 ## 2.1.0
 

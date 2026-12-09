@@ -57,6 +57,7 @@ Drive the game with the automation tools (`.agents/skills/mgsv-automation`), the
 | `--level` | Takes out the profile across the width that runs the whole length (a road's edge bevel), which the parallax would make a trench; what changes along the surface, such as a crack, stays |
 | `--despike <texels>` | Eases down peaks that stand over the ground within this many texels, and leaves the dents: a rivet or pebble in the normal map otherwise becomes a spike the parallax stretches into a needle. 12 suits a 1024 map |
 | `--plateau <0 to 1>` | Pushes the heights toward flat tops and flat ground with steep edges: a smooth dome magnifies its texture into a blur |
+| `--sunk` | The relief wholly below the surface instead of half standing out of it: for a floor that things lie on. A carpet laid a little above a floor otherwise has the floor's stones come up through it. Written as a second float in the trailer (`height_map.hpp`) |
 | `--preview <folder>` | Writes `<path hash>_preview.png` for each map |
 
 A normal map that is not square (512 x 1024) is integrated at its own size and its heights stretched to a square, as the add-on's
@@ -86,7 +87,7 @@ Where each decal is in the world, with a camera to go back to it: `docs/DECALS.m
 | `156b45949bd73a5f` | Afghanistan, ground decal blended with `156b52d11c90122e` | |
 | `156b731dc2be1263` | Afghanistan, rocky ground decal | `--scale 0.5` |
 | `1569d4fb7295a0e1` | Afghanistan, wooden surface, model `84a1a9ef9949b027` mesh 4 | `--scale 2` |
-| `156ba4875745c18d` | Afghanistan, stone floor of a room, model `84a1bb91c90e15dc` mesh 7 | `--scale 0.7` |
+| `156ba4875745c18d` | Afghanistan, stone floor of rooms, models `84a1bb91c90e15dc` mesh 7 and `84a27d9172ded730` mesh 0; carpets lie on it | `--scale 0.35 --sunk` |
 | `15693d79ac249840` | Afghanistan, pile of nuts under sandbags, model `84a3414dd7456849` mesh 1 (normals off by 19 degrees) | `--scale 0.3` |
 | `156b58e559bf8ad9` | Afghanistan, ground decal, no spot found yet | |
 | `156bb05d59ab64f4` | Afghanistan, ground decal, 512 x 1024, no spot found yet (normals off by 21 degrees) | |

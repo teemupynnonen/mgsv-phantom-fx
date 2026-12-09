@@ -77,9 +77,11 @@ struct Parallax
     float steps, view, heightSize;
     std::array<float, 3> sun; // Towards it, in the world
     float reach;              // The menu's distance: the relief's shift on screen is counted this many times
+    float proud;              // How much of the relief stands out of the surface, the height file's
+    std::array<float, 3> unused;
 };
 
-static_assert(sizeof(Parallax) == 32, "The shader's Parallax is two registers.");
+static_assert(sizeof(Parallax) == 48, "The shader's Parallax is three registers.");
 
 // What the constants were made from: the menu, and the sun, remade when it moves by more than a degree.
 struct Made
@@ -103,6 +105,7 @@ struct Material
 {
     ComPtr<ID3D11ShaderResourceView> heights;
     float reliefRepeats{};
+    float proud = 0.5f;
     UINT size{};
     ComPtr<ID3D11Buffer> parallax; // Remade when the menu changes
     std::filesystem::file_time_type written{};
@@ -256,7 +259,7 @@ Material loadMaterial(ID3D11Device* on, const std::filesystem::path& file)
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
 
     ComPtr<ID3D11Texture2D> texture;
-    Material material{.reliefRepeats = layout->reliefRepeats, .size = layout->size, .written = writtenAt(file)};
+    Material material{.reliefRepeats = layout->reliefRepeats, .proud = layout->proud, .size = layout->size, .written = writtenAt(file)};
     check(on->CreateTexture2D(&desc, data.data(), texture.GetAddressOf()), "Creating a wall's heights");
     check(on->CreateShaderResourceView(texture.Get(), nullptr, material.heights.GetAddressOf()), "Creating a wall's heights' view");
 
@@ -267,7 +270,7 @@ ComPtr<ID3D11Buffer> makeParallax(ID3D11Device* on, const Material& material, co
 {
     Parallax values{.relief = material.reliefRepeats * wanted.settings.depth, .steps = Steps, .view = 0.0f,
         .heightSize = static_cast<float>(material.size), .sun = wanted.sun,
-        .reach = wanted.settings.distance};
+        .reach = wanted.settings.distance, .proud = material.proud, .unused = {}};
 #if PHANTOM_FX_DEV_TOOLS
     values.view = static_cast<float>(wanted.settings.view);
 #endif

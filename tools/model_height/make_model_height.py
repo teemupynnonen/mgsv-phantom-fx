@@ -3,7 +3,7 @@ save_texture writes it: the game's texture decoded to RGBA8, its first mip.
 
     uv run --with numpy --with pillow python tools/model_height/make_model_height.py <path hash>=<normal.dds> [...] --out <folder>
         [--out <folder>...] [--preview <folder>] [--invert] [--longest <repeats>] [--scale <times>] [--despike <texels>]
-        [--mirror] [--level]
+        [--mirror] [--level] [--sunk]
 
 The whole process, from finding a surface's normal map to checking its relief in the game, is in README.md beside this file.
 
@@ -41,8 +41,9 @@ def read_rgba(path):
     return texels.astype(np.float32) / 255
 
 
-def height_bytes(mips, relief_repeats):
-    """R8_UNORM through a DX10 header, every mip, then the relief's trailer (height_map.cpp's layoutOf)."""
+def height_bytes(mips, relief_repeats, proud=None):
+    """R8_UNORM through a DX10 header, every mip, then the relief's trailer (height_map.cpp's layoutOf): with `proud`, how much of
+    the relief stands out of the surface after it; without, the add-on stands half of it out."""
     size = mips[0].shape[0]
     header = bytearray(124)
     struct.pack_into("<IIIIIII", header, 0, 124, 0x1 | 0x2 | 0x4 | 0x1000 | 0x20000 | 0x8, size, size, size, 0, len(mips))
@@ -50,7 +51,8 @@ def height_bytes(mips, relief_repeats):
     struct.pack_into("<I", header, 104, 0x1000 | 0x400000 | 0x8)
     dx10 = struct.pack("<IIIII", 61, 3, 0, 1, 0)
     texels = b"".join((np.clip(mip, 0, 1) * 255 + 0.5).astype(np.uint8).tobytes() for mip in mips)
-    return b"DDS " + bytes(header) + dx10 + texels + RELIEF_MAGIC + struct.pack("<f", relief_repeats)
+    trailer = RELIEF_MAGIC + struct.pack("<f", relief_repeats) + (b"" if proud is None else struct.pack("<f", proud))
+    return b"DDS " + bytes(header) + dx10 + texels + trailer
 
 
 def despiked(z, radius, keep=95.0):
@@ -113,6 +115,7 @@ def main():
     parser.add_argument("--despike", type=int, default=0, help="ease down peaks over the ground within this many texels, keeping the dents")
     parser.add_argument("--mirror", action="store_true", help="the texture does not repeat across its width (a road): no slope from side to side")
     parser.add_argument("--level", action="store_true", help="no profile across the width (a road's edge bevel), only what changes along it")
+    parser.add_argument("--sunk", action="store_true", help="the relief wholly below the surface: a floor that things lie on, such as a carpet")
     args = parser.parse_args()
 
     terrain.check_integration()
@@ -120,7 +123,7 @@ def main():
         name, _, file = entry.partition("=")
         path_hash = int(name, 16)
         height, relief, angle, agreement, (p, q) = make_height(read_rgba(file), args.longest, args.plateau, args.scale, args.invert, args.despike, args.mirror, args.level)
-        data = height_bytes(terrain.mips_of(height), relief)
+        data = height_bytes(terrain.mips_of(height), relief, 0.0 if args.sunk else None)
         for out in args.out:
             terrain.write_whole(Path(out) / f"{path_hash:016x}.dds", data)
         print(f"{path_hash:016x}: relief {relief * 100:.2f}% of a repeat, normals off by {angle:.1f} deg, slopes agree {agreement:+.2f}")
