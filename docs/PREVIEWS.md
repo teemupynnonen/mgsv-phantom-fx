@@ -19,3 +19,9 @@ Midnight, fog.
 Indoors, lit by a downward-facing tube light.
 
 ![Barracks: vanilla and Phantom FX (ray-traced), flipping](images/barracks-flip-4k.webp)
+
+## River canyon
+
+Africa, daytime, sunny. Vanilla, raster enhancements and RT Ultra.
+
+![River canyon: vanilla, raster enhancements and RT Ultra, flipping](images/river-canyon-flip-4k.webp)
