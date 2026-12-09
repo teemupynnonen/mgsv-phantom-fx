@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Gravel patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, a gravel ground patch that
+  still looked flat now shows its stones like the ground around it.
+
 ## 2.1.0
 
 ### New
