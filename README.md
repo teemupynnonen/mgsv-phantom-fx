@@ -48,13 +48,15 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 - **FSR frame generation:** 2x, on any GPU
 - **Unlock frame rate:** lifts the 60 fps cap
 
-### Screen space
+### Lighting
+
+#### Screen space
 
 - **Contact shadows** (Bend Studio's screen-space shadows)
 - **Ambient occlusion** (GTVBAO)
 - **Bounce light** (VB-SSGI)
 
-### Ray tracing
+#### Ray tracing
 
 Needs DXR 1.1.
 
