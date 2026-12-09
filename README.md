@@ -48,6 +48,12 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 - **FSR frame generation:** 2x, on any GPU
 - **Unlock frame rate:** lifts the 60 fps cap
 
+### Screen space
+
+- **Contact shadows** (Bend Studio's screen-space shadows)
+- **Ambient occlusion** (GTVBAO)
+- **Bounce light** (VB-SSGI)
+
 ### Ray tracing
 
 Needs DXR 1.1.
@@ -57,12 +63,9 @@ Needs DXR 1.1.
 - **Ray-traced global illumination** (NVIDIA NRD denoiser)
 - **Path tracing:** traced reflections, sunlight and lamplight with real materials, glowing surfaces that light the scene and the game's own sky in every reflection, with DLSS Ray Reconstruction
 
-### Lighting and atmosphere
+### Enhancements
 
-- **Soft shadows** (PCSS)
-- **Contact shadows** (Bend Studio's screen-space shadows)
-- **Ambient occlusion** (GTVBAO)
-- **Bounce light** (VB-SSGI)
+- **Soft shadows** (PCSS) for the game's shadow maps
 - **Light shafts** through the game's fog, and a **physical sky** and air
 - **Volumetric clouds** that follow the weather and, with a ray-traced Lighting Mode, cast shadows on the ground
 - **Parallax Occlusion Mapping:** stones, bricks and cracks stand out of the ground and walls
