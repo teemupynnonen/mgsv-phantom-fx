@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.25)
-project(PhantomFX VERSION 2.1.0 LANGUAGES C CXX)
+project(PhantomFX VERSION 2.1.1 LANGUAGES C CXX)
 
 # The commit the build was configured from, for the Developer page. Not in a checkout, it stays "unknown". The source
 # tree must hold its own .git (a directory, or a file in a worktree): rev-parse alone would take a parent repository's.
