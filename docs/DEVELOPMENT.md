@@ -2408,6 +2408,16 @@ with `fx.py scenarios`.
    were left to skip; no change without it), and, for NRD only, half the
    light pixels a frame (NRD's checkerboard, 1.95 to 1.1 ms) and foliage's doubled rays only under 8 frames of history
    (1.95 to 1.6 ms on a frozen frame).
+7. **The light's hits in full waves** (2026-12-10, the `TraceLight` half of option 2). About two thirds of the light
+   pixels find nothing within the rays' reach, so a wave of `TraceLight` lit its few hits (`ShadeLightHit`: the sun's and
+   a lamp's shadow rays, a self-lit mesh's, and the bounce) with most of its lanes idle. Each light pixel now hands its
+   first hit to light afresh to `ShadeLightHits` (`g_Light_Hits`, `g_Light_HitPixels`, `GI_COUNTER_SHADED_HITS`, one a
+   light pixel at most), an indirect dispatch that lights them in full waves and adds each into its pixel's
+   `g_Light_Partial` and `g_Light_Path`; a pixel's later hits (foliage's second ray) are lit in place. Afghanistan's
+   spawn at noon, 1280x720 with Ray Reconstruction, replays of one case (the same view, the same hits and bounces, the
+   light ratio 1.17 both): the rays' phase 2.60 to 2.04 ms, the GPU frame 15.36 to 14.82 ms. Splitting the phase first
+   on the same frame: the bounces were 0.70 ms of it and the hits' shadow rays 0.60 ms, and taking more hits from the
+   cache (its reach from 4 cells to 1) saved 0.05 ms, as each wave still waited for its slowest hit.
 
 ## HDR
 

@@ -6,6 +6,10 @@
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
   sinks into the floor rather than standing out of it, so the carpets laid on them are no longer pierced by the stones.
+- **Ray-traced global illumination is about half a millisecond cheaper.** Most of its rays find nothing nearby, and the
+  few that hit something used to light their hit while the rest of the GPU's batch waited. Those hits are now gathered
+  and lit together in full batches. At Afghanistan's free roam spawn (720p, Ray Reconstruction) the frame went from
+  15.36 to 14.82 ms of GPU time. The light is the same.
 
 ## 2.1.0
 

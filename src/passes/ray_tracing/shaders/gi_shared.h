@@ -113,6 +113,7 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 #define GI_COUNTER_MAX_OUTPUT     23u // A pixel's light at the render size, before the exposure (CompositeLight)
 #define GI_COUNTER_MAXIMA_FIRST   16u
 #define GI_COUNTER_MAXIMA         8u
+#define GI_COUNTER_SHADED_HITS    24u // First hits TraceLight hands to ShadeLightHits, one a light pixel at most
 #define GI_COUNTER_COUNT          32u
 #define GI_COUNTER_NONE           0xFFFFFFFFu
 

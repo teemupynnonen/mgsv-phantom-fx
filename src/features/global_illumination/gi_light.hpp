@@ -55,6 +55,8 @@ private:
     gi_d3d12::ComPtr<ID3D12Resource> pick, validation;
     gi_d3d12::ComPtr<ID3D12Resource> hash, decay, values, indirectValues, updateTiles, updateValues, updateIndirectValues, visibility,
         visibilityCells, visibilityQueries, multibounce, lights, packedTiles[2];
+    // The first hits TraceLight hands to ShadeLightHits, a light pixel's worth: the hits and their light pixels.
+    gi_d3d12::ComPtr<ID3D12Resource> lightHits, lightHitPixels;
     // The foliage memory (gi_light.hlsl, "Foliage's light by world position").
     gi_d3d12::ComPtr<ID3D12Resource> foliageKeys, foliageTouched, foliageAdded, foliageLight;
 };
