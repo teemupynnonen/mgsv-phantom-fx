@@ -64,6 +64,8 @@ Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixe
     visibilityQueries = buffer(std::uint64_t{rayCount} * 3 * 4, "Creating the hits' rays");
     multibounce = buffer(std::uint64_t{rayCount} * 8, "Creating the multibounce weights");
     lights = buffer(std::uint64_t{rayCount} * 3 * 4, "Creating the hits to light");
+    lightHits = buffer(std::uint64_t{rayCount} * 16, "Creating the light's hits to shade");
+    lightHitPixels = buffer(std::uint64_t{rayCount} * 4, "Creating the light's hits' pixels");
     foliageKeys = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's keys");
     foliageTouched = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's ages");
     foliageAdded = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 16, "Creating the foliage memory's new light");
@@ -111,6 +113,8 @@ void Light::describe(gi_d3d12::Descriptors& d, std::uint32_t parity) const
     d.outputBuffer(binding::HashGridCache_PackedTileIndexBuffer, packedTiles[now].Get(), 4, HashTiles);
     d.outputBuffer(binding::HashGridCache_PreviousPackedTileIndexBuffer, packedTiles[last].Get(), 4, HashTiles);
     d.outputBuffer(binding::HashGridCache_LightBuffer, lights.Get(), 4, std::uint64_t{rayCount} * 3);
+    d.outputBuffer(binding::Light_Hits, lightHits.Get(), 16, rayCount);
+    d.outputBuffer(binding::Light_HitPixels, lightHitPixels.Get(), 4, rayCount);
     d.outputTexture(binding::Light_LastViewZ, viewZ[last].Get(), DXGI_FORMAT_R32_FLOAT);
     d.outputBuffer(binding::FoliageMemory_Keys, foliageKeys.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
     d.outputBuffer(binding::FoliageMemory_Touched, foliageTouched.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
@@ -148,10 +152,12 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
 
     r.mark("rays and their hits' light", performance::Pass::GiRays);
     // No barrier between the rays and what runs alongside them: each dispatch's last waves leave most of the GPU
-    // idle, which the others fill. The albedos the rays' hits read are learned after them.
+    // idle, which the others fill. The hits the rays hand off are lit in full waves after them; the albedos the hits
+    // read are learned after that.
     r.dispatch(Kernel::TraceLight, groups(lightWidth, 8), groups(lightHeight, 8));
     if (alongsideRays) alongsideRays();
     r.barrier();
+    r.indirect(Kernel::ShadeLightHits, GI_COUNTER_SHADED_HITS, 64);
     r.dispatch(Kernel::LearnAlbedo, groups(std::uint64_t{groups(lightWidth, 16)} * groups(lightHeight, 16), 64));
     r.barrier();
 
