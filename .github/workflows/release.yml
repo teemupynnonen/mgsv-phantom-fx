@@ -56,10 +56,27 @@ jobs:
 
       - uses: ilammy/msvc-dev-cmd@v1.13.0
 
+      # The pinned SDKs and FetchContent sources, keyed on the CMake files that pin them; their builds are left out.
+      - name: Dependency cache
+        uses: actions/cache@v6
+        with:
+          path: |
+            build/release/_deps
+            !build/release/_deps/*-build
+          key: deps-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'CMakePresets.json', 'src/core/CMakeLists.txt') }}
+
+      # Compiled objects, in the Actions cache. The shaders (fxc, DXC) are custom commands and still compile every run.
+      - uses: mozilla-actions/sccache-action@v0.0.11
+
+      # sccache cannot cache /Zi's shared PDB, so objects carry their debug information (/Z7); the linker still
+      # writes the same PDB.
       - name: Build
+        env:
+          SCCACHE_GHA_ENABLED: "true"
         run: |
-          cmake --preset release
+          cmake --preset release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           cmake --build --preset release
+          sccache --show-stats
 
       - name: Test
         run: ctest --test-dir build/release --output-on-failure
