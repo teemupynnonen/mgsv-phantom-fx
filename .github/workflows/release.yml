@@ -76,7 +76,11 @@ jobs:
         run: |
           cmake --preset release -DCMAKE_C_COMPILER_LAUNCHER=sccache -DCMAKE_CXX_COMPILER_LAUNCHER=sccache -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded
           cmake --build --preset release
-          sccache --show-stats
+
+      # A step of its own: last in Build, its success would hide a failed build.
+      - name: Compile cache statistics
+        if: ${{ always() }}
+        run: sccache --show-stats
 
       - name: Test
         run: ctest --test-dir build/release --output-on-failure
