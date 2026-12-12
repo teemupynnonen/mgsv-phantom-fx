@@ -788,14 +788,10 @@ void drawDiagnostics(const upscaler::Status& state)
             "With ground relief on, what the ground shows: its colour; the heights where the eye meets them, white the tops; or how far "
             "the relief moved the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, "
             "blue more.");
-        constexpr Choice<int> roughGround[]{{0, "Off"}, {1, "On"}, {2, "Show where"}};
-        changed |= fxui::combo("Rough surface light", options.roughGroundLight, roughGround,
-            "The sun lights rough surfaces as they are: the ground, rock, concrete, sandbags and cloth brighter with the sun behind you, "
-            "flatter against it, where the game lights them as smooth matte surfaces. Smooth ones, metal, glass and vehicles, grass, "
-            "leaves and the sea stay as they were. With ground relief on, the ground is lit as soil whatever its shine. To compare. Show "
-            "where paints the sun's light by what it found: blue the ground, green a path or patch laid on it with relief, cyan one "
-            "without; magenta any other rough surface, brighter the rougher; yellow a smooth wall or road with relief, red a path or "
-            "patch it could not place, both lit as before. Unpainted: lit as before.");
+        changed |= fxui::checkbox("Show where rough light applies", options.showRoughLight,
+            "With rough surface light on (World), paints the sun's light by what it found: blue the ground, green a path or patch laid on "
+            "it with relief, cyan one without; magenta any other rough surface, brighter the rougher; yellow a smooth wall or road with "
+            "relief, red a path or patch it could not place, both lit as before. Unpainted: lit as before.");
     }
     if (changed) core::applyDiagnostics(options);
 

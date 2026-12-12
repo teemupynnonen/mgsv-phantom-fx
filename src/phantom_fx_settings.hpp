@@ -22,6 +22,7 @@
 #include "features/upscaling/settings.hpp"
 #include "features/volumetric_fog/settings.hpp"
 #include "features/relief/settings.hpp"
+#include "features/rough_light/settings.hpp"
 #include "features/water_caustics/settings.hpp"
 
 #include <cstdint>
@@ -52,6 +53,7 @@ struct Settings
     Sea sea;
     WaterCaustics waterCaustics;
     Relief relief;
+    RoughLight roughLight;
     DepthOfField depthOfField;
     MotionBlur motionBlur;
     PhotoMode photoMode;
@@ -82,6 +84,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.sea);
     visit(settings.waterCaustics);
     visit(settings.relief);
+    visit(settings.roughLight);
     visit(settings.depthOfField);
     visit(settings.motionBlur);
     visit(settings.photoMode);
@@ -174,9 +177,7 @@ struct Diagnostics
     bool lightBounces{true};  // The hits' bounce ray, the sky's or the cache's light after it
     bool lightHitLight{true}; // The light a hit's own surface and the game's lights give it
     TerrainView groundReliefView{}; // What the ground relief's ground shows in place of its colour
-    // The sun lights the ground as rough soil (Oren-Nayar) rather than as a smooth matte surface: 0 off, 1 on, 2 on and showing
-    // which surfaces count as ground
-    int roughGroundLight{};
+    bool showRoughLight{}; // With rough surface light on, the sun's light painted by what it lights as soil or as rough
 };
 
 // Effects a cost measurement's step runs without (performance.hpp), while the settings, PhantomFX.ini

@@ -65,8 +65,8 @@ struct Composition
     // The ground's and the buildings' relief shadow the sun alone, so the sun pass takes their shadow (relief_target::drawn); it also
     // carries the sun's direction to them.
     bool reliefShadows{};
-    // Diagnostics: the sun lights rough surfaces as rough (Oren-Nayar), the ground, found by the relief target, as soil, to compare
-    // with the game's Lambert: 0 off, 1 on, 2 on and painting what it found.
+    // Rough surface light (features/rough_light): the sun lights rough surfaces as rough (Oren-Nayar), the ground, found by the relief
+    // target, as soil: 0 off, 1 on, 2 on and painting what it found (Diagnostics::showRoughLight).
     int roughGround{};
 
     bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea || reliefShadows || roughGround; }
@@ -367,7 +367,10 @@ void configure(const Configuration& configuration) noexcept
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
         .sea = configuration.effects.runs(Effect::Sea),
         .reliefShadows = configuration.effects.runs(Effect::TerrainParallax) || configuration.effects.runs(Effect::ModelParallax),
-        .roughGround = configuration.diagnostics.roughGroundLight,
+        // Not a lighting effect of the plan, so held here by the enhancements switch (F1) and the game build, as the plan holds those.
+        .roughGround = !(configuration.settings.roughLight.on && configuration.areEnhancementsOn && configuration.supportedBuild) ? 0
+            : configuration.diagnostics.showRoughLight                                                                          ? 2
+                                                                                                                                : 1,
     };
 
     latch.set(composition);
