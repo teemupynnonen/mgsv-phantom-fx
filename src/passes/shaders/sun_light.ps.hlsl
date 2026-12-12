@@ -44,11 +44,14 @@ cbuffer cSunShadows : register(b6) // The add-on's options
     float g_rayTraced;          // 1: the ray-traced shadow in t6 is the sun's shadow (see SunShadow)
     float g_ownCloudShadow;     // 1: the ray-traced shadow already has the add-on's cloud shadow, so the game's cloud texture is left out
     float g_reliefShadow;       // 1: the ground relief's stones' shadow in t13 takes from the sun where the terrain drew it
-    float g_padding;
+    float g_roughGround;        // 1: the sun lights rough surfaces as rough (RoughDiffuse), the ground as soil with g_reliefShadow;
+                                // 2: and paints what it found
 };
 
 // The sea's sparkles: their brightness, and the metres from the camera where they start and reach full strength.
 static const float SparkleGain = 10, SparkleFrom = 250, SparkleTo = 1200;
+// How far over the ground's mesh, in metres along the view, a surface the game drew still lies on it: a decal without relief, lit as the ground.
+static const float OnGround = 0.05;
 
 SamplerState g_samplerPoint_Wrap : register(s8);
 SamplerState g_samplerPoint_Clamp : register(s9);
@@ -301,6 +304,24 @@ float PathTracedShadow(float3 viewPosition, float rayTraced)
 #endif
 
 
+// Soil, sand, gravel, rock and concrete are rough at a scale finer than their normal maps: facets turned towards the sun light up
+// where the eye looks along it, and their shadows show where it looks against it, which Lambert's cosine leaves out. Yasuhiro
+// Fujii's improved Oren-Nayar ("A tiny improvement of Oren-Nayar reflectance model", 2015) as a factor on the cosine, without its
+// normalisation, so a surface lit or seen straight on keeps the game's brightness. `sigma` 0 is Lambert's.
+float RoughDiffuse(float3 toLight, float3 toEye, float LN, float EN, float sigma)
+{
+    const float s = dot(toLight, toEye) - LN * EN;
+    const float t = s > 0 ? max(max(LN, EN), 1e-4) : 1;
+    return max(1 + sigma * s / t, 0);
+}
+
+// How rough a surface's diffuse light is, from the G-buffer's roughness, the only one there is. The ground is soil whatever its
+// specular says; anything else by its roughness alone, so metal, glass and painted vehicles, smooth, keep Lambert's.
+float RoughSigma(float roughness, bool isGround)
+{
+    return isGround ? 0.3 + 0.3 * saturate(roughness) : 0.6 * smoothstep(0.5, 0.9, roughness);
+}
+
 void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4 samplingPosition : TEXCOORD1,
     out float4 outDiffuse : SV_Target0, out float4 outSpecular : SV_Target1)
 {
@@ -365,16 +386,35 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     shadow = PathTracedShadow(viewPosition, rayTraced);
     specularShadow = shadow;
 #endif
+    bool isGround = false;
+    float3 groundView = 0; // Rough ground light's "Show where" (g_roughGround 2): what the relief target says the pixel is
     [branch] if (g_reliefShadow)
     {
         // The ground relief's stones take the sun alone, so the sky still lights their shadows and the game's own shadow is not
         // shadowed again. Only where the terrain is what the G-buffer holds: the depth it drew its shadow at is this pixel's.
         const float4 relief = g_ReliefShadow.Load(int3(position.xy, 0));
-        if (IsRelief(relief, depth))
+        // One IsRelief: the dev build's runtime compiler overflowed its stack on three inlined copies.
+        const bool isRelief = IsRelief(relief, depth);
+        // Blue the ground, green a decal on it, yellow a wall or a road, red a decal its depth test rejected.
+        if (isRelief) groundView = relief.y < 0 ? float3(0, 1, 0) : relief.w > 0 ? float3(0, 0, 1) : float3(1, 1, 0);
+        else if (relief.y < 0) groundView = float3(1, 0, 0);
+        if (isRelief)
         {
             shadow *= 1 - relief.x;
             specularShadow *= 1 - relief.x;
+            // The terrain's own (w the mesh's depth) and the decals laid on it (y negated); a wall or a road negates w (relief.hlsli).
+            isGround = relief.y < 0 || relief.w > 0;
         }
+        else if (relief.y >= 0 && relief.w > 0 && translucent == 0)
+        {
+            // A decal the game draws itself writes its own depth, a few millimetres over the ground's mesh (w): 85% of them within
+            // 2 cm, measured in Afghanistan (2026-12-12). Lying on the ground, it is lit as the ground; grass, translucent, is not.
+            const float groundZ = m_projectionParam.z / (relief.w - m_projectionParam.w);
+            isGround = abs(groundZ - viewZ) < OnGround;
+            if (isGround) groundView = float3(0, 1, 1);
+        }
+        // A wall or a road with relief is lit by its roughness, as any other surface: yellow only when that leaves it smooth.
+        if (isRelief && !isGround && RoughSigma(roughness, false) > 0) groundView = 0;
     }
 
     // The sun as a disc: the light direction moves towards the reflection by its angular size.
@@ -412,6 +452,14 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     lutValue *= lutValue;
     float specularPower = saturate(LN * 4) * (lutValue.x / lutValue.y * lookupFresnel);
     float3 specular = specularPower * (lightColor.xyz * specularColor) + glints;
+    // Leaves and grass (translucent) wrap their light, and the sea (material 106) is water: both keep the game's.
+    const float sigma = translucent == 0 && abs(materialIndex * 255 - 106) >= 0.5 ? RoughSigma(roughness, isGround) : 0;
+    [branch] if (g_roughGround > 0.5 && sigma > 0)
+    {
+        LNTranslucent *= RoughDiffuse(lightDirection, toEye, LN, toEyeN, sigma);
+        // Magenta any other rough surface, brighter the rougher.
+        if (!isGround) groundView = float3(1, 0, 1) * (sigma / 0.6);
+    }
     float3 diffuse = lightColor.xyz * (LNTranslucent * 1 * 1);
 
 #if SKY_REFLECTION
@@ -434,4 +482,10 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     outDiffuse = float4(shadow * diffuse * 1 + -0.0, 1);
     outSpecular = float4(specularShadow * specular * 1, 1);
 #endif
+    // Painted as bright as the sun's light, in shadow too, so the scene around it keeps its exposure and stays readable.
+    [branch] if (g_roughGround > 1.5 && any(groundView > 0))
+    {
+        outDiffuse = float4(groundView * dot(lightColor.xyz, 1.0 / 3), 1);
+        outSpecular = 0;
+    }
 }

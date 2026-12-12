@@ -174,6 +174,9 @@ struct Diagnostics
     bool lightBounces{true};  // The hits' bounce ray, the sky's or the cache's light after it
     bool lightHitLight{true}; // The light a hit's own surface and the game's lights give it
     TerrainView groundReliefView{}; // What the ground relief's ground shows in place of its colour
+    // The sun lights the ground as rough soil (Oren-Nayar) rather than as a smooth matte surface: 0 off, 1 on, 2 on and showing
+    // which surfaces count as ground
+    int roughGroundLight{};
 };
 
 // Effects a cost measurement's step runs without (performance.hpp), while the settings, PhantomFX.ini
