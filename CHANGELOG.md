@@ -69,6 +69,10 @@
 - **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights, that was
   about 3.3 ms a frame.
 
+- **The ray-traced scene's top level is built for tracing speed.** Every ray of global illumination, shadows and
+  reflections starts its search there, so a better-built top level should speed all of them up for a little more
+  build time each frame. The gain has not been measured in game yet. The image is the same.
+
 ### Fixed
 
 - **Lamps no longer shine through the walls and roofs of buildings.** A lamp outside a cabin no longer lights its floor
