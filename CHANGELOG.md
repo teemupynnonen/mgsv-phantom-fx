@@ -7,6 +7,9 @@
   looking like smooth matte paint; metal, glass, vehicles, grass, leaves and the sea stay as they were. With Parallax
   Occlusion Mapping on, all of the ground and the paths and patches laid on it are lit as soil; without it, some of them
   only by their shine.
+- **Slopes turned away from the sun keep their stones' shadows.** With Parallax Occlusion Mapping on, the ground's
+  stones cast no shadow on a hillside facing away from the sun, so a whole patch of stones looked lit and flat beside the
+  shaded ground around it. Only their tops catch the sun there now.
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief

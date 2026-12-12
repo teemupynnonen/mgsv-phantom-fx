@@ -312,13 +312,17 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
         const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
         const float sunAbove = dot(toSun, normal);
-        if (shadowDeepest > 1e-5f && dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
+        // Also on a slope turned away from the sun: the light still reaches the stones' faces through their normal maps, so the
+        // march, its ray sinking into the relief, leaves the tops lit and shades the rest. Skipped, a whole hillside's stones lit
+        // without a shadow (Afghanistan at 13:00, 2026-12-12).
+        if (shadowDeepest > 1e-5f && dot(SunWorld, SunWorld) > 0.25f)
         {
             const float2 shadowRelief = materialWeight * float2(depth0, depth1) * shadowFade * ShadowGain;
             const float2 sunPerRepeat = float2(dot(gradientU, toSun), dot(gradientV, toSun));
             const float own = GroundDepth(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale);
             shadow = ReliefShadow(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale, sunPerRepeat, own, sunAbove, shadowDeepest);
         }
+
     }
 
     // ---- fetchMaterialOnce, at the marched point ----
