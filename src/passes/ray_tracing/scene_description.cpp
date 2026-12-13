@@ -122,13 +122,16 @@ constexpr float CutOutThreshold = 0.5f;
 //   towards a light. One the main view draws too is dropped (no ray would meet it). A cut-out stand-in
 //   stays in for every ray towards a light (a pylon's lattice casts through one), and other rays pass it:
 //   a tree's canopy card, a flat 22 m sheet the camera never sees, sealed the forest floor from the sky.
+//   The main view's cut-out meshes it stands in for are dropped (a tree fern's fronds), but for one it copies
+//   triangle for triangle: a hut's roof sheets, whose copy lay 0.2 m above the roof the rays then started
+//   on and shaded it all (2026-12-13).
 //   Should the sun-only rule mislead too, the game's per-draw pass masks say which shadow maps each mesh
 //   is drawn into (docs/DEVELOPMENT.md, "Ray-traced shadows").
 // - The object brush's bushes and grass cast no shadow in the game: their meshes are taken as leaves
 //   all the same, for the rays' shadows; the brush's props are solid.
 // - A self-lit mesh is taken for its light, whatever else it is, but for an additive glow card, which is no surface.
 std::optional<MeshRole> roleOf(std::uint8_t alpha, std::uint8_t shadow, bool isCharacter, bool isVegetation, bool areMainViewCutOutsDropped,
-    bool hasSolidStandIn, bool isSelfLit,
+    bool hasSolidStandIn, bool hasCutOutCopy, bool isSelfLit,
     std::optional<MeshRole> materialRole)
 {
     if (isSelfLit && !(alpha & AdditiveAlpha)) return MeshRole::Emissive;
@@ -151,7 +154,7 @@ std::optional<MeshRole> roleOf(std::uint8_t alpha, std::uint8_t shadow, bool isC
     }
 
     if (isSeeThrough) return std::nullopt;
-    if (isCutOut && isMainViewOnly) return hasSolidStandIn ? std::optional(MeshRole::MainViewCutOut) : std::nullopt;
+    if (isCutOut && isMainViewOnly) return (hasSolidStandIn || hasCutOutCopy) ? std::optional(MeshRole::MainViewCutOut) : std::nullopt;
     if (isCutOut) return isVegetation ? MeshRole::Leaf : isStandIn ? MeshRole::CutOutStandIn : MeshRole::CutOut;
     if (isStandIn)
     {
@@ -516,9 +519,19 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
     const auto meshGroups = meshGroupsOf(file, *layout);
     if (!meshGroups) return nullptr;
 
-    // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf).
+    const auto indexCountOf = [&](std::uint32_t mesh) {
+        std::uint64_t faceInfo{};
+        std::uint32_t count{};
+        const bool isRead = file.at(b[Meshes].offset + 48ull * mesh + 24, faceInfo) && faceInfo < b[FaceInfos].count
+            && file.at(b[FaceInfos].offset + 8 * faceInfo + 4, count);
+        return isRead ? count : 0u;
+    };
+
+    // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf). And the
+    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy triangle for triangle.
     const bool isVegetation = source == Source::ObjectBrush;
     bool areMainViewCutOutsDropped{}, hasSolidStandIn{};
+    std::vector<std::uint32_t> cutOutStandInSizes;
     for (std::uint32_t mesh = 0; mesh < b[Meshes].count && !isVegetation; ++mesh)
     {
         std::uint8_t alpha{}, shadow{};
@@ -526,6 +539,8 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
         {
             areMainViewCutOutsDropped |= (shadow & CastsNoShadow) && (alpha & (CutOutAlpha | DecalAlpha));
             hasSolidStandIn |= (shadow & ShadowMapsOnly) && !(shadow & CastsNoShadow) && !(alpha & (CutOutAlpha | DecalAlpha | TranslucentAlpha));
+            if ((shadow & ShadowMapsOnly) && !(shadow & CastsNoShadow) && (alpha & (CutOutAlpha | DecalAlpha)))
+                cutOutStandInSizes.push_back(indexCountOf(mesh));
         }
     }
 
@@ -546,7 +561,10 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
         if (technique == MirrorTechnique) materialRole = MeshRole::Mirror;
         else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
 
-        auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, isSelfLit, materialRole);
+        const auto indexCount = indexCountOf(mesh);
+        const bool hasCutOutCopy = indexCount && std::ranges::find(cutOutStandInSizes, indexCount) != cutOutStandInSizes.end();
+        auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, hasCutOutCopy, isSelfLit,
+            materialRole);
         const bool isDropped = !role;
         if (isDropped)
         {
