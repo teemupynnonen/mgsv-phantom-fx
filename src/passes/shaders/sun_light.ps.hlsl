@@ -384,7 +384,7 @@ float RoughDiffuse(float3 toLight, float3 toEye, float LN, float EN, float r)
 // sixth darker and the game's bloom, made from it, fainter (Afghanistan, 2026-12-13).
 float RoughSigma(float roughness, bool isSoil)
 {
-    return RoughStrength * (isSoil ? 0.5 + 0.5 * saturate(roughness) : smoothstep(0.5, 0.9, roughness));
+    return RoughStrength * (isSoil ? 0.5 + 0.5 * saturate(roughness) : smoothstep(0.3, 0.8, roughness));
 }
 
 void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4 samplingPosition : TEXCOORD1,
@@ -528,11 +528,9 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
         // The facets' angles from the surface without its normal map's finer bumps: at grazing angles they flipped the light from
         // pixel to pixel, lit facets beside dark ones (Afghanistan, 2026-12-12).
         const float3 surfaceNormal = SmoothNormal(int2(position.xy), viewZ, normal);
-        const float rough = RoughDiffuse(lightDirection, toEye, dot(lightDirection, surfaceNormal), dot(toEye, surfaceNormal), sigma);
-        LNTranslucent *= rough;
-        // The sun's shine dims with it, never brightens: kept as it was over the dimmed light, it took a third of a sunlit rock's
-        // light where it had taken a quarter, and rocks facing the sun looked wet (Afghanistan, 2026-12-13).
-        specular *= min(rough, 1);
+        // The diffuse light alone: the sun's shine stays the game's. Dimmed with it, a helipad facing the sun lost its glare and the
+        // bloom with it, a quarter of its light (Mother Base, 2026-12-13).
+        LNTranslucent *= RoughDiffuse(lightDirection, toEye, dot(lightDirection, surfaceNormal), dot(toEye, surfaceNormal), sigma);
         // Magenta any other rough surface, brighter the rougher.
         if (!isGround) groundView = float3(1, 0, 1) * sigma;
     }
