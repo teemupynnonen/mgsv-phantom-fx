@@ -4,9 +4,9 @@
 
 - **Rough surface light** (World, off by default): the sun lights rough surfaces as they really scatter it. The ground,
   rock, concrete, sandbags and cloth glow brighter with the sun behind you and turn flatter facing into it, instead of
-  looking like smooth matte paint; metal, glass, vehicles, grass, leaves and the sea stay as they were. With Parallax
-  Occlusion Mapping on, all of the ground and the paths and patches laid on it are lit as soil; without it, some of them
-  only by their shine.
+  looking like smooth matte paint; metal, glass, vehicles, grass, leaves, puddles and the sea stay as they were. With
+  Parallax Occlusion Mapping on, all of the ground is lit as soil and the paths and patches laid on it by their shine;
+  without it, some of the ground only by its shine.
 - **Slopes turned away from the sun keep their stones' shadows.** With Parallax Occlusion Mapping on, the ground's
   stones cast no shadow on a hillside facing away from the sun, so a whole patch of stones looked lit and flat beside the
   shaded ground around it. Only their tops catch the sun there now.

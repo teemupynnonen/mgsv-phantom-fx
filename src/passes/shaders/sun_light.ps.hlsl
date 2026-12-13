@@ -52,6 +52,8 @@ cbuffer cSunShadows : register(b6) // The add-on's options
 static const float SparkleGain = 10, SparkleFrom = 250, SparkleTo = 1200;
 // How far over the ground's mesh, in metres along the view, a surface the game drew still lies on it: a decal without relief, lit as the ground.
 static const float OnGround = 0.05;
+// How far off, in pixels, the neighbours the rough light's facet angles are averaged over lie (SmoothNormal).
+static const int RoughNormalReach = 2;
 
 SamplerState g_samplerPoint_Wrap : register(s8);
 SamplerState g_samplerPoint_Clamp : register(s9);
@@ -278,6 +280,32 @@ float3 Tangent(float3 center, float3 before, float3 after)
 }
 #endif
 
+// The G-buffer's normal, as the game encodes it.
+float3 DecodeNormal(float3 encoded)
+{
+    float2 normalXY = encoded.xy * 2 - 1;
+    float normalZ = encoded.z * encoded.z * 2 - 1;
+    float oneMinusZz = 1 - normalZ * normalZ;
+    return float3(rsqrt(dot(normalXY, normalXY) * oneMinusZz + 1e-7) * (oneMinusZz * normalXY), normalZ);
+}
+
+// The surface's normal at `pixel` without its normal map's finer bumps: the G-buffer's, averaged over its neighbours
+// RoughNormalReach pixels off, those on the same surface alone, by their depth. The depth's own slope gave the same at a rock up
+// close, and noise further off, where neighbours' depths differ by less than its precision (Afghanistan, 2026-12-12).
+float3 SmoothNormal(int2 pixel, float viewZ, float3 normal)
+{
+    float3 sum = normal;
+    [unroll] for (int y = -1; y <= 1; ++y)
+        [unroll] for (int x = -1; x <= 1; ++x)
+        {
+            if (x == 0 && y == 0) continue;
+            const int3 at = int3(pixel + int2(x, y) * RoughNormalReach, 0);
+            const float tapZ = m_projectionParam.z / (g_DepthTexture.Load(at).x - m_projectionParam.w);
+            if (abs(tapZ - viewZ) < 0.02 * viewZ) sum += DecodeNormal(g_NormalTexture.Load(at).xyz);
+        }
+    return normalize(sum);
+}
+
 #if PATH_TRACED
 // The rays' shadow, which path tracing leaves raw for Ray Reconstruction; inside the game's shadow range
 // the clouds' shadow and the height fade as SunShadow gives them.
@@ -305,21 +333,58 @@ float PathTracedShadow(float3 viewPosition, float rayTraced)
 
 
 // Soil, sand, gravel, rock and concrete are rough at a scale finer than their normal maps: facets turned towards the sun light up
-// where the eye looks along it, and their shadows show where it looks against it, which Lambert's cosine leaves out. Yasuhiro
-// Fujii's improved Oren-Nayar ("A tiny improvement of Oren-Nayar reflectance model", 2015) as a factor on the cosine, without its
-// normalisation, so a surface lit or seen straight on keeps the game's brightness. `sigma` 0 is Lambert's.
-float RoughDiffuse(float3 toLight, float3 toEye, float LN, float EN, float sigma)
+// where the eye looks along it, and their shadows show where it looks against it, which Lambert's cosine leaves out. EON, the
+// energy-preserving Oren-Nayar of OpenPBR (Portsmouth, Kutz and Hill, "EON: A practical energy-preserving rough diffuse BRDF",
+// JCGT 2025, its reference code): Fujii's improved Oren-Nayar for the light's first bounce among the facets, normalised, and the
+// light that bounces on among them put back, so a rough surface keeps its energy. Unnormalised, Fujii's alone lit a rock's grazing
+// facets up to 7 times the game's light (Afghanistan, 2026-12-12).
+static const float Pi = 3.14159265;
+static const float FonConstant1 = 0.5 - 2 / (3 * Pi), FonConstant2 = 2.0 / 3 - 28 / (15 * Pi);
+// The bounces among the facets take the surface's albedo, which the sun pass does not have (the G-buffer's comes later, to the
+// light's resolve): a typical one of the game's ground and rock. They are at most a twentieth of the light.
+static const float RoughAlbedo = 0.35;
+// The least and the most of the game's light a rough surface takes (RoughDiffuse).
+static const float RoughLeast = 0.6, RoughMost = 1.6;
+// The roughest a surface's diffuse light is, of EON's 1 (RoughSigma).
+static const float RoughStrength = 0.5;
+
+// The share of light Fujii's model returns at the cosine `mu`, EON's fit.
+float FonAlbedo(float mu, float r)
 {
-    const float s = dot(toLight, toEye) - LN * EN;
-    const float t = s > 0 ? max(max(LN, EN), 1e-4) : 1;
-    return max(1 + sigma * s / t, 0);
+    const float m = 1 - mu;
+    const float gOverPi = m * (0.0571085289 + m * (0.491881867 + m * (-0.332181442 + m * 0.0714429953)));
+    return (1 + r * gOverPi) / (1 + FonConstant1 * r);
 }
 
-// How rough a surface's diffuse light is, from the G-buffer's roughness, the only one there is. The ground is soil whatever its
-// specular says; anything else by its roughness alone, so metal, glass and painted vehicles, smooth, keep Lambert's.
-float RoughSigma(float roughness, bool isGround)
+// The factor on the game's sun light on a rough surface: EON over Lambert's at the smooth surface's cosines `LN` and `EN`, so
+// every pixel of a face takes the same factor and the normal map's bumps keep the game's contrast. Added rather than multiplied,
+// the facets' part took the same light off bright and dark bumps alike, and the faces looked sharpened (Afghanistan, 2026-12-12).
+// Held between RoughLeast and RoughMost: where the smooth surface grazes the sun and a bump faces it, EON over Lambert's grows
+// without bound, points 24 times as bright. Over EON's light in every direction it leaves in, against Lambert's: a rough surface
+// sends out the game's light in all, only spread differently. `r` 0 is Lambert's.
+float RoughDiffuse(float3 toLight, float3 toEye, float LN, float EN, float r)
 {
-    return isGround ? 0.3 + 0.3 * saturate(roughness) : 0.6 * smoothstep(0.5, 0.9, roughness);
+    const float muI = saturate(LN), muO = saturate(EN);
+    const float s = dot(toLight, toEye) - muI * muO;
+    const float sOverT = s > 0 ? s / max(max(muI, muO), 1e-4) : s;
+    const float af = 1 / (1 + FonConstant1 * r);
+    const float meanFon = af * (1 + FonConstant2 * r);
+    const float multipleOverAlbedo = RoughAlbedo * meanFon / (1 - RoughAlbedo * (1 - meanFon));
+    const float multipleScale = multipleOverAlbedo / max(1e-7, 1 - meanFon);
+    const float multiple = multipleScale * max(1e-7, 1 - FonAlbedo(muO, r)) * max(1e-7, 1 - FonAlbedo(muI, r));
+    // EON's light over every direction it leaves in, over Lambert's: the bounces' term averages multipleOverAlbedo.
+    const float albedoI = FonAlbedo(muI, r);
+    const float spread = albedoI + multipleOverAlbedo * (1 - albedoI);
+    return clamp((af * (1 + r * sOverT) + multiple) / spread, RoughLeast, RoughMost);
+}
+
+// How rough a surface's diffuse light is, EON's 0 to 1, from the G-buffer's roughness, the only one there is. The terrain is soil
+// whatever its specular says; anything else by its roughness alone, so metal, glass and painted vehicles, smooth, keep Lambert's.
+// At most RoughStrength: at EON's full roughness, ground lit from ahead fell below RoughLeast nearly everywhere, the frame a
+// sixth darker and the game's bloom, made from it, fainter (Afghanistan, 2026-12-13).
+float RoughSigma(float roughness, bool isSoil)
+{
+    return RoughStrength * (isSoil ? 0.5 + 0.5 * saturate(roughness) : smoothstep(0.5, 0.9, roughness));
 }
 
 void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4 samplingPosition : TEXCOORD1,
@@ -387,6 +452,9 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     specularShadow = shadow;
 #endif
     bool isGround = false;
+    // The terrain's own surface, rough whatever its specular says; a decal on it, a puddle's water among them, is as rough as its
+    // roughness: lit as soil, a puddle darkened while its rougher rim did not, and stood apart from it (Mother Base, 2026-12-13).
+    bool isSoil = false;
     float3 groundView = 0; // Rough ground light's "Show where" (g_roughGround 2): what the relief target says the pixel is
     [branch] if (g_reliefShadow)
     {
@@ -404,6 +472,7 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
             specularShadow *= 1 - relief.x;
             // The terrain's own (w the mesh's depth) and the decals laid on it (y negated); a wall or a road negates w (relief.hlsli).
             isGround = relief.y < 0 || relief.w > 0;
+            isSoil = relief.y >= 0 && relief.w > 0;
         }
         else if (relief.y >= 0 && relief.w > 0 && translucent == 0)
         {
@@ -453,12 +522,19 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     float specularPower = saturate(LN * 4) * (lutValue.x / lutValue.y * lookupFresnel);
     float3 specular = specularPower * (lightColor.xyz * specularColor) + glints;
     // Leaves and grass (translucent) wrap their light, and the sea (material 106) is water: both keep the game's.
-    const float sigma = translucent == 0 && abs(materialIndex * 255 - 106) >= 0.5 ? RoughSigma(roughness, isGround) : 0;
+    const float sigma = translucent == 0 && abs(materialIndex * 255 - 106) >= 0.5 ? RoughSigma(roughness, isSoil) : 0;
     [branch] if (g_roughGround > 0.5 && sigma > 0)
     {
-        LNTranslucent *= RoughDiffuse(lightDirection, toEye, LN, toEyeN, sigma);
+        // The facets' angles from the surface without its normal map's finer bumps: at grazing angles they flipped the light from
+        // pixel to pixel, lit facets beside dark ones (Afghanistan, 2026-12-12).
+        const float3 surfaceNormal = SmoothNormal(int2(position.xy), viewZ, normal);
+        const float rough = RoughDiffuse(lightDirection, toEye, dot(lightDirection, surfaceNormal), dot(toEye, surfaceNormal), sigma);
+        LNTranslucent *= rough;
+        // The sun's shine dims with it, never brightens: kept as it was over the dimmed light, it took a third of a sunlit rock's
+        // light where it had taken a quarter, and rocks facing the sun looked wet (Afghanistan, 2026-12-13).
+        specular *= min(rough, 1);
         // Magenta any other rough surface, brighter the rougher.
-        if (!isGround) groundView = float3(1, 0, 1) * (sigma / 0.6);
+        if (!isGround) groundView = float3(1, 0, 1) * sigma;
     }
     float3 diffuse = lightColor.xyz * (LNTranslucent * 1 * 1);
 
