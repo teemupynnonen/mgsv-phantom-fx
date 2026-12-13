@@ -354,18 +354,23 @@ void standInBoxRoundsOutwards()
 
 void pylonLattice()
 {
-    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 6}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 9}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
         "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
 }
 
 // A hut's corrugated roof sheets in Africa (model 84a27e67b9d55369, 2026-12-13): the main view alone shows them (alpha 0x80
 // shadow 0x41, 94 triangles each), and their cut-out stand-in (alpha 0xa0 shadow 0x42, 94 triangles) lies 0.2 m above the
 // roof under them. Dropped, the sheets left the rays to start on that roof, and the stand-in shaded 14.8% of the frame.
+// Other huts' sheets are two-sided, their stand-in one side of them (84a2337a5207b6a4: 216 triangles and 108).
 void roofSheetsKeptBesideTheirCopy()
 {
     expect(rigid({{128, 65}, {128, 65}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
         "Main-view cut-out meshes a cut-out stand-in copies triangle for triangle are kept.");
-    expect(rigid({{.alpha = 128, .shadow = 1, .indices = 6}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+    expect(rigid({{.alpha = 128, .shadow = 65, .indices = 6}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Two-sided sheets are kept beside a stand-in of one side.");
+    expect(rigid({{.alpha = 160, .shadow = 1, .indices = 6}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+        "A tree's cut-out leaves stay dropped beside a stand-in of near their size.");
+    expect(rigid({{.alpha = 128, .shadow = 1, .indices = 9}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
         "A tree fern's fronds stay dropped beside a canopy card of other triangles.");
 }
 

@@ -122,8 +122,8 @@ constexpr float CutOutThreshold = 0.5f;
 //   towards a light. One the main view draws too is dropped (no ray would meet it). A cut-out stand-in
 //   stays in for every ray towards a light (a pylon's lattice casts through one), and other rays pass it:
 //   a tree's canopy card, a flat 22 m sheet the camera never sees, sealed the forest floor from the sky.
-//   The main view's cut-out meshes it stands in for are dropped (a tree fern's fronds), but for one it copies
-//   triangle for triangle: a hut's roof sheets, whose copy lay 0.2 m above the roof the rays then started
+//   The main view's cut-out meshes it stands in for are dropped (a tree fern's fronds), but for one it copies,
+//   whole or one side of it: a hut's roof sheets, whose copy lay 0.2 m above the roof the rays then started
 //   on and shaded it all (2026-12-13).
 //   Should the sun-only rule mislead too, the game's per-draw pass masks say which shadow maps each mesh
 //   is drawn into (docs/DEVELOPMENT.md, "Ray-traced shadows").
@@ -528,7 +528,7 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
     };
 
     // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf). And the
-    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy triangle for triangle.
+    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy.
     const bool isVegetation = source == Source::ObjectBrush;
     bool areMainViewCutOutsDropped{}, hasSolidStandIn{};
     std::vector<std::uint32_t> cutOutStandInSizes;
@@ -562,7 +562,10 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
         else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
 
         const auto indexCount = indexCountOf(mesh);
-        const bool hasCutOutCopy = indexCount && std::ranges::find(cutOutStandInSizes, indexCount) != cutOutStandInSizes.end();
+        // A decal sheet copied whole, or one side of it two-sided: a canopy card has a hundredth of its fronds' triangles,
+        // and a tree's cut-out leaves stay with their stand-in as fronds do.
+        const bool hasCutOutCopy = indexCount && !(alpha & CutOutAlpha)
+            && std::ranges::any_of(cutOutStandInSizes, [&](std::uint32_t size) { return size <= indexCount && 2 * size >= indexCount; });
         auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, hasCutOutCopy, isSelfLit,
             materialRole);
         const bool isDropped = !role;
