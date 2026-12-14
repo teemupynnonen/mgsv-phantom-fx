@@ -368,8 +368,8 @@ void roofSheetsKeptBesideTheirCopy()
         "Main-view cut-out meshes a cut-out stand-in copies triangle for triangle are kept.");
     expect(rigid({{.alpha = 128, .shadow = 65, .indices = 6}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
         "Two-sided sheets are kept beside a stand-in of one side.");
-    expect(rigid({{.alpha = 160, .shadow = 1, .indices = 6}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
-        "A tree's cut-out leaves stay dropped beside a stand-in of near their size.");
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 6}, {32, 2}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Cut-out sheets are kept beside their copy as decal ones are (84a13ef212224ab2: 64 triangles and 61).");
     expect(rigid({{.alpha = 128, .shadow = 1, .indices = 9}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
         "A tree fern's fronds stay dropped beside a canopy card of other triangles.");
 }

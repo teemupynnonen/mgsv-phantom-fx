@@ -3277,13 +3277,14 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   Their fronds are cut out and are in the scene only beside a solid stand-in, as since 2026-11-09: alone they
   are dropped, and the card casts for them. In, the fronds cost every global illumination and reflection ray
   4.5 ms of the case's 6.7 ms frame (1280x720, 240 frames), the card 2 ms, for the same shade. Since 2026-12-13 a
-  main-view decal mesh (alpha bit 7 without bit 5) is also kept beside a cut-out stand-in with half to all of its
-  indices, a copy of it whole or of one side of a two-sided sheet: an Africa hut's roof sheets (model
-  `84a27e67b9d55369`, meshes 2 and 3, alpha 0x80 shadow 0x41, 94 triangles each, copied by mesh 7, alpha 0xa0 shadow
-  0x42; `84a2337a5207b6a4`, 216 triangles, copied by 108). Dropped, the sheets left the rays to start on the roof
-  under them, and their copy, 0.2 m above, shaded 14.8% of the frame the game lit (case `rt-shadow-africa`). A
-  canopy card has a hundredth of its fronds' triangles, and a tree's cut-out leaves (alpha 0xa0, 377 triangles beside
-  a 345-triangle stand-in) are no decal: both stay out. A structure whose
+  main-view cut-out mesh is also kept beside a cut-out stand-in with half to all of its indices, a copy of it whole
+  or of one side of a two-sided sheet: an Africa hut's roof sheets (model `84a27e67b9d55369`, meshes 2 and 3, alpha
+  0x80 shadow 0x41, 94 triangles each, copied by mesh 7, alpha 0xa0 shadow 0x42; `84a2337a5207b6a4`, 216 triangles,
+  copied by 108; `84a13ef212224ab2`, alpha 0x20, 64 triangles, copied by 61). Dropped, the sheets left the rays to
+  start on the roof under them, and their copy, 0.2 m above, shaded 14.8% of the frame the game lit (case
+  `rt-shadow-africa`). A canopy card has a hundredth of its fronds' triangles, so the fronds stay out; a small tree's
+  leaves beside a copy of near their size (`84a1611a5be66031`, 377 triangles and 345) come in as the sheets do. A
+  structure whose
   meshes all let a light's rays through is
   `GI_MASK_VIEW_ONLY`, which those rays skip whole, so its fronds may take an opacity micromap. A jungle tree
   with a canopy card is skinned, and so was taken for a character until 2026-11-09, its card dropped with its other

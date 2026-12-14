@@ -562,9 +562,8 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
         else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
 
         const auto indexCount = indexCountOf(mesh);
-        // A decal sheet copied whole, or one side of it two-sided: a canopy card has a hundredth of its fronds' triangles,
-        // and a tree's cut-out leaves stay with their stand-in as fronds do.
-        const bool hasCutOutCopy = indexCount && !(alpha & CutOutAlpha)
+        // Copied whole, or one side of a two-sided sheet: a canopy card has a hundredth of its fronds' triangles.
+        const bool hasCutOutCopy = indexCount
             && std::ranges::any_of(cutOutStandInSizes, [&](std::uint32_t size) { return size <= indexCount && 2 * size >= indexCount; });
         auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, hasCutOutCopy, isSelfLit,
             materialRole);
