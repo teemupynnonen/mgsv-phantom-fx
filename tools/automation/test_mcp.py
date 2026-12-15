@@ -223,6 +223,30 @@ def test_show_moves_only_the_copy():
         server.fx.view, server.running, server.session_target = original
 
 
+def test_pictures_stay_under_the_message_limit():
+    """A busy 4K frame is a PNG of tens of MB; inline it must be a small preview, or the client drops the server."""
+    import base64
+    import io
+    import numpy
+    from PIL import Image
+
+    with tempfile.TemporaryDirectory() as temp:
+        noise = numpy.random.default_rng(1).integers(0, 256, (2160, 3840, 3), dtype=numpy.uint8)
+        frames = [Path(temp) / f"{index}.png" for index in range(6)]
+        for frame in frames:
+            Image.fromarray(noise).save(frame)
+        assert frames[0].stat().st_size * 4 // 3 > 16 * 1024 * 1024, frames[0].stat().st_size
+
+        result = server.ok({"png": str(frames[0])}, images=tuple(frames))
+        pictures = [item for item in result.content if item.type == "image"]
+        assert pictures and all(item.mime_type == "image/jpeg" for item in pictures), result.content
+        assert sum(len(item.data) for item in pictures) <= server.PREVIEW_BUDGET, [len(item.data) for item in pictures]
+        width, height = Image.open(io.BytesIO(base64.b64decode(pictures[0].data))).size
+        assert width * height <= server.PREVIEW_PIXELS + width + height, (width, height)
+        inline = len(pictures) + len(payload(result).get("pictures_not_inline", []))
+        assert inline == len(frames), payload(result)
+
+
 def test_fx_has_what_it_calls():
     for name in ("view", "weather", "time_of_day", "state_field", "running_games"):
         assert callable(getattr(server.fx, name, None)), name
@@ -231,7 +255,7 @@ def test_fx_has_what_it_calls():
 if __name__ == "__main__":
     for check in (test_run_and_refusals, test_setting_reads_the_ini, test_status_says_no_game, test_a_gone_game_is_a_failure_not_a_crash,
                   test_waiting_outlasts_a_game_not_up_yet, test_start_needs_steam, test_stop_refuses_player, test_job_list_is_empty,
-                  test_unknown_games_refuse_a_copy, test_restart_copy_refuses_an_unreadable_game, test_show_moves_only_the_copy, test_fx_has_what_it_calls):
+                  test_unknown_games_refuse_a_copy, test_restart_copy_refuses_an_unreadable_game, test_show_moves_only_the_copy, test_pictures_stay_under_the_message_limit, test_fx_has_what_it_calls):
         check()
         print(f"{check.__name__}: ok")
 

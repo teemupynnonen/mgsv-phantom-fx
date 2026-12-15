@@ -9,6 +9,7 @@ Every failure is `{ok: false, code, message, fix}`.
 The tool surface and its reasons: docs/AUTOMATION.md.
 """
 import atexit
+import io
 import json
 import os
 import re
@@ -26,6 +27,7 @@ import case as report
 import fx
 from mcp.server.mcpserver import Image, MCPServer
 from mcp.types import CallToolResult, TextContent
+from PIL import Image as PILImage
 
 VERSION = "0.1"
 HERE = Path(__file__).resolve().parent
@@ -62,11 +64,38 @@ def note_activity() -> None:
 
 # ---------------------------------------------------------------- results and failures
 
+# A client drops the server when one message passes 16 MiB, and a 4K PNG in base64 can do that alone: pictures go
+# back as small JPEGs, the full-resolution files stay on disk with their paths in the result.
+PREVIEW_PIXELS = 1280 * 720
+PREVIEW_BUDGET = 8 * 1024 * 1024  # Encoded bytes for all of one result's pictures, well under the 16 MiB message
+
+
+def preview(path: Path) -> bytes:
+    """The picture as a JPEG of at most PREVIEW_PIXELS; by area, so a side-by-side keeps its height."""
+    with PILImage.open(path) as picture:
+        picture = picture.convert("RGB")
+        scale = (PREVIEW_PIXELS / (picture.width * picture.height)) ** 0.5
+        if scale < 1:
+            picture = picture.resize((max(1, round(picture.width * scale)), max(1, round(picture.height * scale))), PILImage.Resampling.LANCZOS)
+        out = io.BytesIO()
+        picture.save(out, format="JPEG", quality=85)
+        return out.getvalue()
+
+
 def ok(payload: dict | None = None, text: str | None = None, images: tuple[Path, ...] = ()) -> CallToolResult:
     body = {"ok": True, **(payload or {})}
+    pictures, left = [], PREVIEW_BUDGET
+    for path in images:
+        if not path.exists():
+            continue
+        data = preview(path)
+        if len(data) * 4 // 3 > left:  # base64's growth
+            body["pictures_not_inline"] = body.get("pictures_not_inline", []) + [str(path)]
+            continue
+        left -= len(data) * 4 // 3
+        pictures.append(Image(data=data, format="jpeg").to_image_content())
     content = [TextContent(type="text", text=text or json.dumps(body, indent=2, ensure_ascii=False))]
-    content += [Image(path=str(path)).to_image_content() for path in images if path.exists()]
-    return CallToolResult(content=content, structured_content=body)
+    return CallToolResult(content=content + pictures, structured_content=body)
 
 
 def fail(code: str, message: str, fix: str) -> CallToolResult:
@@ -604,7 +633,8 @@ def capture_path(name: str | None) -> Path:
 def capture(kind: Literal["image", "inspect", "perf"], name: str | None = None, frames: int = 120,
             target: Literal["player", "copy"] | None = None) -> CallToolResult:
     """Captures the frozen frame: image (a picture back), inspect (a per-pixel record) or perf (what frames cost).
-    Paths are under DevKit; the picture is returned as an image, the others as files."""
+    Paths are under DevKit; the picture is returned as a small preview image with the full-resolution PNG's path,
+    the others as files."""
     note_activity()
     with LOCK:
         try:
