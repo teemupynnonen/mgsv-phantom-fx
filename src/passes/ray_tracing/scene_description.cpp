@@ -527,19 +527,32 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
         return isRead ? count : 0u;
     };
 
+    // What a mesh's material decides of its role, whatever its bytes (roleOf): whether it is self-lit, and glass or a mirror.
+    const auto materialOverridesOf = [&](std::uint16_t materialInstance) {
+        const bool isSelfLit = selfLightOf(file, *layout, materialInstance).has_value();
+        std::optional<MeshRole> materialRole;
+        if (techniqueOf(file, *layout, materialInstance) == MirrorTechnique) materialRole = MeshRole::Mirror;
+        else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
+        return std::pair{isSelfLit, materialRole};
+    };
+
     // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf). And the
-    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy.
+    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy: only what roleOf takes as one, which
+    // the rest of the model's meshes leave as it is.
     const bool isVegetation = source == Source::ObjectBrush;
     bool areMainViewCutOutsDropped{}, hasSolidStandIn{};
     std::vector<std::uint32_t> cutOutStandInSizes;
     for (std::uint32_t mesh = 0; mesh < b[Meshes].count && !isVegetation; ++mesh)
     {
         std::uint8_t alpha{}, shadow{};
-        if (file.at(b[Meshes].offset + 48ull * mesh, alpha) && file.at(b[Meshes].offset + 48ull * mesh + 1, shadow))
+        std::uint16_t materialInstance{};
+        if (file.at(b[Meshes].offset + 48ull * mesh, alpha) && file.at(b[Meshes].offset + 48ull * mesh + 1, shadow)
+            && file.at(b[Meshes].offset + 48ull * mesh + 4, materialInstance))
         {
             areMainViewCutOutsDropped |= (shadow & CastsNoShadow) && (alpha & (CutOutAlpha | DecalAlpha));
             hasSolidStandIn |= (shadow & ShadowMapsOnly) && !(shadow & CastsNoShadow) && !(alpha & (CutOutAlpha | DecalAlpha | TranslucentAlpha));
-            if ((shadow & ShadowMapsOnly) && !(shadow & CastsNoShadow) && (alpha & (CutOutAlpha | DecalAlpha)))
+            const auto [isSelfLit, materialRole] = materialOverridesOf(materialInstance);
+            if (roleOf(alpha, shadow, model->bones != 0, isVegetation, false, false, false, isSelfLit, materialRole) == MeshRole::CutOutStandIn)
                 cutOutStandInSizes.push_back(indexCountOf(mesh));
         }
     }
@@ -555,11 +568,8 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
             || !file.at(meshAt + 16, firstFace) || !file.at(meshAt + 24, firstFaceInfo))
             return nullptr;
 
-        const bool isSelfLit = selfLightOf(file, *layout, materialInstance).has_value();
         const auto technique = techniqueOf(file, *layout, materialInstance);
-        std::optional<MeshRole> materialRole;
-        if (technique == MirrorTechnique) materialRole = MeshRole::Mirror;
-        else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
+        const auto [isSelfLit, materialRole] = materialOverridesOf(materialInstance);
 
         const auto indexCount = indexCountOf(mesh);
         // Copied whole, or one side of a two-sided sheet: a canopy card has a hundredth of its fronds' triangles.
