@@ -2414,8 +2414,9 @@ with `fx.py scenarios`.
    first hit to light afresh to `ShadeLightHits` (`g_Light_Hits`, `g_Light_HitPixels`, `GI_COUNTER_SHADED_HITS`, one a
    light pixel at most), an indirect dispatch that lights them in full waves and adds each into its pixel's
    `g_Light_Partial` and `g_Light_Path`; a pixel's later hits (foliage's second ray) are lit in place. Afghanistan's
-   spawn at noon, 1280x720 with Ray Reconstruction, replays of one case (the same view, the same hits and bounces, the
-   light ratio 1.17 both): the rays' phase 2.60 to 2.04 ms, the GPU frame 15.36 to 14.82 ms. Splitting the phase first
+   spawn at noon, 2560x1440 DLAA with Ray Reconstruction, two replays of one case on each build (the same view, the
+   same hits and bounces, the light ratio 1.16 to 1.17): the rays' phase 11.32 to 8.13 ms, the GPU frame 51.6 to
+   48.4 ms. At 1280x720 (DLSS Performance) on an older baseline it was 2.60 to 2.04 ms. Splitting the phase first
    on the same frame: the bounces were 0.70 ms of it and the hits' shadow rays 0.60 ms, and taking more hits from the
    cache (its reach from 4 cells to 1) saved 0.05 ms, as each wave still waited for its slowest hit.
 
