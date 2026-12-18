@@ -45,7 +45,7 @@ constexpr std::uint32_t PatternTurns = 64; // Frames before the soft shadows' sa
 // cSunShadows (b6) of the replacement shaders.
 struct ShaderOptions
 {
-    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, reliefShadow, padding;
+    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, reliefShadow, roughGround;
 };
 static_assert(sizeof(ShaderOptions) % 16 == 0);
 
@@ -65,8 +65,11 @@ struct Composition
     // The ground's and the buildings' relief shadow the sun alone, so the sun pass takes their shadow (relief_target::drawn); it also
     // carries the sun's direction to them.
     bool reliefShadows{};
+    // Rough surface light (features/rough_light): the sun lights rough surfaces as rough (Oren-Nayar), the ground, found by the relief
+    // target, as soil: 0 off, 1 on, 2 on and painting what it found (Diagnostics::showRoughLight).
+    int roughGround{};
 
-    bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea || reliefShadows; }
+    bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea || reliefShadows || roughGround; }
 };
 
 FrameLatch<Composition> latch;
@@ -188,14 +191,17 @@ void reloadShadersIfSaved()
 
 // Writes the replacement shaders' options on `context`; call with resourceMutex held. With the
 // ray-traced shadow, the shadow map's part is always soft.
-void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow)
+void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow,
+    int roughGround)
 {
     constexpr float DegreesToRadians = 3.14159265f / 180;
     const ShaderOptions values{composition.softShadows || rayTraced ? 1.0f : 0.0f, std::tan(composition.sun.diameterDegrees * 0.5f * DegreesToRadians),
         turnPattern.load(std::memory_order_relaxed) ? static_cast<float>(frame.load(std::memory_order_relaxed) % PatternTurns) : 0.0f,
         hasContactShadow ? 1.0f : 0.0f, rayTraced ? 1.0f : 0.0f,
         // The rays trace the add-on's clouds' shadow (clouds::shadowTexture) into theirs: the game's cloud texture would shade twice.
-        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, {}};
+        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f,
+        // Without the relief's target, rough surfaces still are, the ground among them by its roughness alone.
+        static_cast<float>(roughGround)};
     check(write(context, optionsBuffer.Get(), values), "Writing the sun shadow options");
 }
 
@@ -244,9 +250,13 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
         if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
     }
 
+    // Rough surface light in the main view alone: the game's light probes are lit by this pass too, and the replacement drawn for
+    // them changed the ambient light of the whole scene, the ground a fifth brighter and the rest darker (Afghanistan, 2026-12-12).
+    const int roughGround = depth && viewportFillsTarget(context) ? composition.roughGround : 0;
+
     // Beyond the shadow range there is no shadow map to soften; the sea's sparkles reach past it.
     if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isPathTracedPass && !composition.sea
-        && !reliefShadow)
+        && !reliefShadow && !roughGround)
         return false;
 
     const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
@@ -277,7 +287,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
     if (rayTraced && !composition.rayTraced.withGameShadows) isShadowMapped = false;
 
-    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
+    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, roughGround);
     ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView;
     ComPtr<ID3D11Buffer> gameOptions;
     context->PSGetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
@@ -301,7 +311,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
                 game_shadow::draw(device.Get(), context, call, static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
 
             context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
-            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
+            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, roughGround);
         }
     }
 
@@ -362,6 +372,10 @@ void configure(const Configuration& configuration) noexcept
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
         .sea = configuration.effects.runs(Effect::Sea),
         .reliefShadows = configuration.effects.runs(Effect::TerrainParallax) || configuration.effects.runs(Effect::ModelParallax),
+        // Not a lighting effect of the plan, so held here by the enhancements switch (F1) and the game build, as the plan holds those.
+        .roughGround = !(configuration.settings.roughLight.on && configuration.areEnhancementsOn && configuration.supportedBuild) ? 0
+            : configuration.diagnostics.showRoughLight                                                                          ? 2
+                                                                                                                                : 1,
     };
 
     latch.set(composition);

@@ -788,6 +788,10 @@ void drawDiagnostics(const upscaler::Status& state)
             "With ground relief on, what the ground shows: its colour; the heights where the eye meets them, white the tops; or how far "
             "the relief moved the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, "
             "blue more.");
+        changed |= fxui::checkbox("Show where rough light applies", options.showRoughLight,
+            "With rough surface light on (World), paints the sun's light by what it found: blue the ground, green a path or patch laid on "
+            "it with relief, cyan one without; magenta any other rough surface, brighter the rougher; yellow a smooth wall or road with "
+            "relief, red a path or patch it could not place, both lit as before. Unpainted: lit as before.");
     }
     if (changed) core::applyDiagnostics(options);
 
