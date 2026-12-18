@@ -9,6 +9,8 @@
 - **PhantomFX.log says more when the game freezes or crashes.** It now names your GPU, its driver and the upscaler
   configured, logs each step of FSR's start, and records when the graphics driver loses the GPU and why, so a bug
   report's log shows where things stopped.
+- **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
+  missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
 
 ## 2.1.0
 

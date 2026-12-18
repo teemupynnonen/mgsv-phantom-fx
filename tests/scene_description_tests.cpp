@@ -56,6 +56,8 @@ struct TestMesh
     std::uint64_t layerTechnique{};
     bool hasSecondUvs = true;
     bool hasThirdUvs{}, hasFourthUvs{};
+    // How many indices its draw takes: past its own triangle's three, the meshes' after it (not for the last mesh).
+    std::uint32_t indices = 3;
 };
 
 // A test file's vertices' coordinates: the first, (1, 1) as halves, and the bytes a rigid mesh's further ones share with the
@@ -186,7 +188,7 @@ std::vector<std::uint8_t> modelFile(const std::vector<TestMesh>& meshes, bool is
         putAt<std::uint16_t>(textures, 4 * i + 2, i);
         putAt<std::uint16_t>(parameters, 4 * i, i);
         putAt<std::uint16_t>(parameters, 4 * i + 2, i);
-        putAt<std::uint32_t>(faceInfos, 8 * i + 4, 3);
+        putAt<std::uint32_t>(faceInfos, 8 * i + 4, mesh.indices);
         putAt<std::uint64_t>(paths, 8 * i, TexturePath + i);
         putAt<std::uint64_t>(names, 8 * i, mesh.textureParameter);
         putAt<std::uint64_t>(names, 8 * (meshes.size() + 11 + i), mesh.layerTechnique);
@@ -352,7 +354,27 @@ void standInBoxRoundsOutwards()
 
 void pylonLattice()
 {
-    expect(rigid({{32, 1}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn}, "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 9}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+        "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
+}
+
+// A hut's corrugated roof sheets in Africa (model 84a27e67b9d55369, 2026-12-13): the main view alone shows them (alpha 0x80
+// shadow 0x41, 94 triangles each), and their cut-out stand-in (alpha 0xa0 shadow 0x42, 94 triangles) lies 0.2 m above the
+// roof under them. Dropped, the sheets left the rays to start on that roof, and the stand-in shaded 14.8% of the frame.
+// Other huts' sheets are two-sided, their stand-in one side of them (84a2337a5207b6a4: 216 triangles and 108).
+void roofSheetsKeptBesideTheirCopy()
+{
+    expect(rigid({{128, 65}, {128, 65}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Main-view cut-out meshes a cut-out stand-in copies triangle for triangle are kept.");
+    expect(rigid({{.alpha = 128, .shadow = 65, .indices = 6}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Two-sided sheets are kept beside a stand-in of one side.");
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 6}, {32, 2}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Cut-out sheets are kept beside their copy as decal ones are (84a13ef212224ab2: 64 triangles and 61).");
+    expect(rigid({{128, 65}, {224, 2}}) == Roles{Dropped, Dropped}, "A translucent stand-in, which the scene drops, keeps no sheet.");
+    expect(rigid({{128, 65}, {.alpha = 160, .shadow = 66, .isGlass = true}}) == Roles{Dropped, MeshRole::Glass},
+        "Nor does a stand-in its material makes glass.");
+    expect(rigid({{.alpha = 128, .shadow = 1, .indices = 9}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+        "A tree fern's fronds stay dropped beside a canopy card of other triangles.");
 }
 
 // Alpha bit 4 is no glass: it marks a mesh drawn forward, after the G-buffer, most of them fox3DFW_ConstantSRGB (the game's
@@ -730,6 +752,7 @@ int main()
         solidStandInsCastTheSunAlone();
         standInBoxRoundsOutwards();
         pylonLattice();
+        roofSheetsKeptBesideTheirCopy();
         forwardMeshesWithoutGlassMaterial();
         glassIsItsMaterial();
         mirrorsAreGlass();
