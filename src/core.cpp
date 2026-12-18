@@ -69,24 +69,27 @@ std::string gpuLine(const Gpu& gpu)
     const auto& d = gpu.description;
     char name[std::size(DXGI_ADAPTER_DESC{}.Description) * 3]{};
     WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, static_cast<int>(sizeof(name)), nullptr, nullptr);
-    const auto high = static_cast<std::uint32_t>(gpu.driver.HighPart), low = gpu.driver.LowPart;
+    const auto high = static_cast<std::uint32_t>(gpu.driver.HighPart);
+    const auto low = static_cast<std::uint32_t>(gpu.driver.LowPart);
     const auto driver = gpu.driver.QuadPart ? std::format("{}.{}.{}.{}", high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF) : std::string("unknown");
 
     return std::format("GPU: {} (vendor {}, device {}), {} MB video memory, driver {}.", name, hex(d.VendorId), hex(d.DeviceId),
         d.DedicatedVideoMemory >> 20, driver);
 }
 
-// The upscaler this session runs, after the first start's choice for the GPU. Call with settingsMutex held.
+// The upscaler and modes the settings ask for, after the first start's choice for the GPU. What actually starts, and
+// any fallback such as Ray Reconstruction's, is logged when it runs (upscaler.cpp): at attach none of it has yet.
+// Call with settingsMutex held.
 std::string upscalingLine()
 {
     const auto& upscaling = settings.upscaling;
     if (!isSupported) return "Upscaling: off, as this game build is not supported.";
 
-    const auto running = upscaling.mode == upscaler::Mode::Off
+    const auto configured = upscaling.mode == upscaler::Mode::Off
         ? std::string("off")
         : std::format("{} {}{}", upscaler::label(upscaling.upscaler), upscaler::label(upscaling.mode, upscaling.upscaler),
               upscaling.isRayReconstructionAsked() ? " with Ray Reconstruction" : "");
-    return std::format("Upscaling: {}; frame generation {}.", running, upscaler::label(settings.frameGeneration.mode));
+    return std::format("Upscaling (configured): {}; frame generation {}.", configured, upscaler::label(settings.frameGeneration.mode));
 }
 
 void savePendingSettings(std::uint64_t settle)

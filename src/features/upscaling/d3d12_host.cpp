@@ -77,7 +77,6 @@ void Host::evaluate(const std::function<void(Evaluation&)>& record)
     checkStep(context11->Signal(fence11.Get(), drawn), "Signalling the ", " inputs");
     context11->Flush();
 
-    const bool first = evaluations == 0;
     const auto slot = evaluations++ % ListsInFlight;
     waitFor(submitted[slot]);
     check(allocators[slot]->Reset(), "Resetting a command allocator");
@@ -99,8 +98,9 @@ void Host::evaluate(const std::function<void(Evaluation&)>& record)
     checkStep(queue->Wait(fence12.Get(), drawn), "Waiting for the ", " inputs");
     ID3D12CommandList* lists[]{list.Get()};
     // The first work the driver runs for it, where a fault on the shared textures or fence would show.
-    if (first) log(name + ": sending its first frame to Direct3D 12.");
+    if (!submittedFirst) log(name + ": sending its first frame to Direct3D 12.");
     queue->ExecuteCommandLists(1, lists);
+    submittedFirst = true;
     const auto done = ++fenceValue;
     checkStep(queue->Signal(fence12.Get(), done), "Signalling the ", " output");
     submitted[slot] = done;
@@ -116,7 +116,21 @@ void Host::waitForLast()
 
 void Host::waitFor(UINT64 value)
 {
-    if (fence12->GetCompletedValue() >= value) return;
+    // A removed device's fence answers UINT64_MAX as completed and never signals again. Say why once, without throwing:
+    // waitForLast runs during teardown, before the resources it guards are released.
+    const auto completed = fence12->GetCompletedValue();
+    if (completed == UINT64_MAX)
+    {
+        if (!removalLogged)
+        {
+            removalLogged = true;
+            const auto removed = device12->GetDeviceRemovedReason();
+            log(name + ": the GPU device was lost: " + std::string(deviceRemovalReason(removed)) + ", "
+                + hex(static_cast<std::uint32_t>(removed)) + ".");
+        }
+        return;
+    }
+    if (completed >= value) return;
 
     check(fence12->SetEventOnCompletion(value, event.get()), "Waiting for Direct3D 12");
     if (WaitForSingleObject(event.get(), FenceTimeout) != WAIT_OBJECT_0)
@@ -124,7 +138,9 @@ void Host::waitFor(UINT64 value)
         // A lost device never signals; its reason says whether the driver or the GPU gave up.
         const auto removed = device12->GetDeviceRemovedReason();
         throw std::runtime_error("Direct3D 12 did not finish " + name + " within 10 seconds"
-            + (FAILED(removed) ? ": the GPU device was lost (" + hex(static_cast<std::uint32_t>(removed)) + ")." : "."));
+            + (FAILED(removed) ? ": the GPU device was lost: " + std::string(deviceRemovalReason(removed)) + " ("
+                    + hex(static_cast<std::uint32_t>(removed)) + ")."
+                               : "."));
     }
 }
 

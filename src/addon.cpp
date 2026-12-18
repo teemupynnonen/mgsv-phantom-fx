@@ -619,19 +619,6 @@ void onDestroyCommandList(command_list* list)
     relief_target::forget(list->get_native());
 }
 
-std::string_view removalReason(HRESULT reason)
-{
-    switch (reason)
-    {
-    case DXGI_ERROR_DEVICE_HUNG: return "the GPU stopped responding (DXGI_ERROR_DEVICE_HUNG)";
-    case DXGI_ERROR_DEVICE_REMOVED: return "the GPU was removed or its driver updated (DXGI_ERROR_DEVICE_REMOVED)";
-    case DXGI_ERROR_DEVICE_RESET: return "a bad command reset the GPU (DXGI_ERROR_DEVICE_RESET)";
-    case DXGI_ERROR_DRIVER_INTERNAL_ERROR: return "the driver failed (DXGI_ERROR_DRIVER_INTERNAL_ERROR)";
-    case DXGI_ERROR_INVALID_CALL: return "the application made an invalid call (DXGI_ERROR_INVALID_CALL)";
-    default: return "an unknown reason";
-    }
-}
-
 // A lost device freezes the game's window, often white, with nothing failing in the add-on: the log's lines
 // before this one say what ran last.
 void checkDeviceLost(command_queue* queue)
@@ -642,7 +629,7 @@ void checkDeviceLost(command_queue* queue)
     if (SUCCEEDED(reason)) return;
 
     deviceLost = true;
-    log("The GPU device was lost: " + std::string(removalReason(reason)) + ", " + hex(static_cast<std::uint32_t>(reason)) + ".");
+    log("The GPU device was lost: " + std::string(deviceRemovalReason(reason)) + ", " + hex(static_cast<std::uint32_t>(reason)) + ".");
 }
 
 // With frame generation the game's swap chain is the presenter's stand-in, whose Present follows.
