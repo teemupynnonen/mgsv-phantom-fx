@@ -6,6 +6,8 @@
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
   sinks into the floor rather than standing out of it, so the carpets laid on them are no longer pierced by the stones.
+- **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
+  missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
 
 ## 2.1.0
 
