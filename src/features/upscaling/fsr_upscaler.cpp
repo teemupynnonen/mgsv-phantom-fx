@@ -80,6 +80,9 @@ bool ensureContext(State& s, const ContextKey& key)
     version.version = FFX_UPSCALER_VERSION;
     create.header.pNext = &backend.header;
     backend.header.pNext = &version.header;
+    // FSR compiles and allocates on the driver here; a crash inside leaves this as the log's last line.
+    log("Creating the FSR context: " + std::to_string(key.renderWidth) + "x" + std::to_string(key.renderHeight) + " -> "
+        + std::to_string(key.outputWidth) + "x" + std::to_string(key.outputHeight) + ".");
     fidelityfx::check(s.api->createContext(&s.context, &create.header, nullptr), "Creating the FSR context");
     s.key = key;
 
@@ -98,7 +101,9 @@ void start(ID3D11Device* device, const std::filesystem::path& directory)
 {
     if (state) return;
 
-    state = std::make_unique<State>(fidelityfx::load(directory), device);
+    log("FSR start-up: loading amd_fidelityfx_loader_dx12.dll.");
+    const auto& api = fidelityfx::load(directory);
+    state = std::make_unique<State>(api, device);
     log("FSR started on Direct3D 12.");
 }
 

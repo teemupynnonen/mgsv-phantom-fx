@@ -82,6 +82,7 @@ using namespace reshade::api;
 
 HMODULE self{};
 command_list* immediateList{};
+bool deviceLost{}; // Logged once: a lost device stays lost
 bool overlayOpen{};
 // ReShade's runtime, which draws its effects and overlay on the back buffer in the colour space it is told.
 effect_runtime* effects{};
@@ -199,6 +200,7 @@ void onInitCommandQueue(command_queue* queue)
         return;
 
     immediateList = queue->get_immediate_command_list();
+    deviceLost = false;
     auto* wrapper = wrapperOf(queue, context);
     auto* device = reinterpret_cast<ID3D11Device*>(queue->get_device()->get_native());
 #if PHANTOM_DEV_SHADERS
@@ -617,11 +619,25 @@ void onDestroyCommandList(command_list* list)
     relief_target::forget(list->get_native());
 }
 
+// A lost device freezes the game's window, often white, with nothing failing in the add-on: the log's lines
+// before this one say what ran last.
+void checkDeviceLost(command_queue* queue)
+{
+    if (deviceLost) return;
+
+    const auto reason = reinterpret_cast<ID3D11Device*>(queue->get_device()->get_native())->GetDeviceRemovedReason();
+    if (SUCCEEDED(reason)) return;
+
+    deviceLost = true;
+    log("The GPU device was lost: " + std::string(deviceRemovalReason(reason)) + ", " + hex(static_cast<std::uint32_t>(reason)) + ".");
+}
+
 // With frame generation the game's swap chain is the presenter's stand-in, whose Present follows.
 void onPresent(command_queue* queue, swapchain*, const rect*, const rect*, uint32_t, const rect*)
 {
     if (queue->get_immediate_command_list() != immediateList) return;
 
+    checkDeviceLost(queue);
     const bool generating = presenter::active();
     upscaler::setFrameGeneration(generating);
     motion_blur::setFrameGeneration(presenter::presentedPerFrame() > 1);
