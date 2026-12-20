@@ -9,7 +9,7 @@
 #define float16_t float
 #define float16_t2 float2
 #define float16_t3 float3
-#include "gi_shadow.hlsli"
+#include "gi_shadow_ffx.hlsli"
 
 // Per pixel, set before the pass.
 static float s_DepthSigma;
@@ -37,7 +37,7 @@ float2 FFX_DNSR_Shadows_ReadInput(int2 pixel)
 // value there already), the third the shadow, with some of the contrast the blur took restored, as
 // the denoiser's sample does.
 [numthreads(8, 8, 1)]
-void FilterShadows(uint2 gid : SV_GroupID, uint2 gtid : SV_GroupThreadID, uint2 did : SV_DispatchThreadID)
+void FilterShadowsFFX(uint2 gid : SV_GroupID, uint2 gtid : SV_GroupThreadID, uint2 did : SV_DispatchThreadID)
 {
     s_DepthSigma = 1.0f + 0.05f * toLinearDepth(FFX_DNSR_Shadows_ReadDepth(did), g_Frame.nearFar.xy);
 

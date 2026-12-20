@@ -50,7 +50,7 @@ FetchContent_Declare(minhook
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 FetchContent_MakeAvailable(minhook)
 
-# NVIDIA Real-Time Denoisers v4.18.0 for the global illumination (gi_denoiser.cpp): a static library
+# NVIDIA Real-Time Denoisers v4.18.0 for the global illumination and the sun's shadows (gi_denoiser.cpp, shadow_denoiser.cpp): a static library
 # with its compute shaders embedded as DXIL, which its build compiles with the Windows SDK's DXC
 # through NVIDIA's ShaderMake (both it and MathLib are fetched by NRD's own build).
 FetchContent_Declare(nrd
@@ -230,7 +230,8 @@ list(SORT DXC_SDK_DIRS COMPARE NATURAL ORDER DESCENDING)
 find_program(DXC_EXECUTABLE dxc HINTS "$ENV{WindowsSdkVerBinPath}x64" ${DXC_SDK_DIRS} REQUIRED)
 set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
-set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
+set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
+    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_shadow_ffx.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
     "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_filter.h"
     "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_tileclassification.h"
     "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_util.h" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli")
@@ -259,8 +260,9 @@ file(MAKE_DIRECTORY "${GI_SHADER_DIR}")
 add_gi_kernels(passes/ray_tracing/shaders/gi_scene.hlsl ClearNewGeometries DebugScene TerrainGrid TerrainPatches Skin BakeMicromaps)
 add_gi_kernels(features/global_illumination/shaders/gi_light.hlsl ClearCounters GenerateDispatch PrepareGuides TraceLight LearnAlbedo PurgeTiles PopulateMultibounceCells PopulateCells
     UpdateTiles UpdateMultibounceCells ResolveLight UpdateFoliageMemory CompositeLight)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows ClassifyShadowTiles DebugShadows ProbeShadows)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadows)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows UnpackShadow DebugShadows ProbeShadows)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_ffx.hlsl TraceSunShadowsFFX ClassifyShadowTilesFFX DebugShadowsFFX ProbeShadowsFFX)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadowsFFX)
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
 add_gi_kernels(features/path_tracing/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
 add_gi_kernels(features/path_tracing/shaders/direct_light.hlsl TraceLampLight)
@@ -334,7 +336,7 @@ add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/fea
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
     src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
     src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/path_tracing/path_tracing.cpp src/features/path_tracing/forward_surfaces.cpp src/features/path_tracing/glass.cpp src/features/path_tracing/water.cpp src/features/path_tracing/path_tracing_rays.cpp src/features/path_tracing/sky_capture.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
-    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp
+    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
 add_dependencies(phantom_fx gi_kernels)
 
