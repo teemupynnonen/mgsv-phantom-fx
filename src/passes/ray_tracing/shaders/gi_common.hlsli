@@ -1271,9 +1271,14 @@ PixelSurface PixelSurfaceAt(uint2 pixel, float3 position, float3 gbufferNormal)
     float lengthSquared = dot(normal, normal);
     if (!(lengthSquared > 0.0f)) return surface;
 
+    // The triangle the hit names must hold the hit: on Intel Arc under Proton some hits name another triangle of their
+    // geometry (a rock's, the terrain patches' up to 60 m away), and its rays shaded the rock and the road (2026-12-21).
+    float3 onTriangle = TrianglePoint(t, hit.barycentrics);
+    if (distance(onTriangle, g_Frame.eye.xyz + direction * hit.distance) > tolerance) return surface;
+
     normal *= rsqrt(lengthSquared);
     surface.normal = dot(normal, direction) > 0.0f ? -normal : normal;
-    surface.position = TrianglePoint(t, hit.barycentrics);
+    surface.position = onTriangle;
     surface.isExact = true;
     surface.hit = hit;
 
