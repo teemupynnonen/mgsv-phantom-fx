@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Low-poly rocks and normal-mapped slopes no longer shadow themselves with ray-traced shadows.** A surface the
+  game lights from the sun is no longer blocked by its own triangle when the triangle's face turns away from the sun.
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief

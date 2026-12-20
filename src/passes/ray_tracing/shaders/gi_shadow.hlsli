@@ -168,6 +168,13 @@ void ShadowRayStart(PixelSurface surface, float3 toLight, out float3 origin, out
     PixelRayStart(surface, facing, origin, tolerance);
 }
 
+// A lit surface whose triangle turns from the sun: the game's shadow map leaves it lit, while its own mesh would
+// stop a ray leaving into the sun (low-poly rock under a normal map).
+bool SkipsSunShadow(PixelSurface surface, float3 shadingNormal, float3 toSun)
+{
+    return surface.isExact && dot(surface.normal, toSun) < 0.0f && dot(shadingNormal, toSun) > 0.0f;
+}
+
 // A hit as the probe lists it (GIShadowProbe::lightNearest); zeros for none.
 uint4 ProbeHit(SceneHit hit)
 {
