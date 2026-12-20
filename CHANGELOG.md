@@ -2,8 +2,9 @@
 
 ## Unreleased
 
-- **Low-poly rocks and normal-mapped slopes no longer shadow themselves with ray-traced shadows.** A surface the
-  game lights from the sun is no longer blocked by its own triangle when the triangle's face turns away from the sun.
+- **Ray-traced shadows no longer draw stray dark triangles on Intel Arc.** Some ray hits there named the wrong
+  triangle, so a rock face or a patch of road took its shadow from somewhere else; those pixels now trace their
+  shadow from the surface the game drew.
 - **Ray-traced sun shadows now use NVIDIA's NRD shadow denoiser.** The sun's shadow rays go through NRD's SIGMA
   denoiser, the same library the bounced light uses, instead of AMD's FidelityFX denoiser, so one denoiser library
   handles both the bounced light and the sun's shadows.

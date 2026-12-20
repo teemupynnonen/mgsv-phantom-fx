@@ -90,15 +90,14 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
         float3 toSun = SunSample(random.rand2());
         float3 origin, facing;
         float tolerance;
-        PixelSurface surface = PixelSurfaceAt(did, position, normal);
-        ShadowRayStart(surface, toSun, origin, facing, tolerance);
+        ShadowRayStart(PixelSurfaceAt(did, position, normal), toSun, origin, facing, tolerance);
         float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
         // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
         // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
         // coarse levels of detail, where a pylon's thin bars fell under the threshold.
-        float blocker = FLT_MAX, transmittance = 1.0f;
-        bool blocked = !SkipsSunShadow(surface, normal, toSun) && SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z,
-            PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun), random, blocker, transmittance);
+        float blocker, transmittance;
+        bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun),
+            random, blocker, transmittance);
         // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
         transmittance *= CloudShadowAt(position);
         // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
@@ -166,14 +165,6 @@ DebugRay TraceDebugRay(uint2 pixel, float3 position, float3 normal, float depth)
     r.beyond = BeyondShadowMap(position, depth);
     float rayLength = g_Frame.shadowParams.z;
     r.nearEnd = NearEnd(r.normal, r.tolerance, r.direction, rayLength);
-    if (SkipsSunShadow(r.surface, normal, r.direction))
-    {
-        r.nearHit = (SceneHit)0;
-        r.farHit = (SceneHit)0;
-        r.anyHit = (SceneHit)0;
-        r.copies = 0;
-        return r;
-    }
     r.nearHit = TraceFromSurface(r.origin, r.normal, r.tolerance, r.direction, r.nearEnd, GI_MASK_SCENE, true, PixelCone(position, 0.0f), ShadowRayTowards(RayTowardsSun), r.copies);
 
     // Beyond the shadow map the shadow rays take cut-out geometry without the game's alpha as blocking
