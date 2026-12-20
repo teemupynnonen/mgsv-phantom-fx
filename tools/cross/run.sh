@@ -47,15 +47,27 @@ setup)
             exit 1
         fi
         tmp="$(mktemp -d)"
-        WINEPREFIX="$tmp/w" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" timeout 90 wine cmd /c exit >/dev/null 2>&1 || true
+        trap 'rm -rf "$tmp"' EXIT
+        if ! WINEPREFIX="$tmp/w" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" timeout 90 wine cmd /c exit >/dev/null 2>&1; then
+            echo "setup: host wine did not finish creating the Wine prefix" >&2
+            exit 1
+        fi
+        # Wine returns before its first-run prefix finishes initializing.
+        for _ in {1..60}; do
+            [ -f "$tmp/w/system.reg" ] && [ -d "$tmp/w/drive_c/windows/system32" ] && break
+            sleep 1
+        done
         if [ ! -f "$tmp/w/system.reg" ] || [ ! -d "$tmp/w/drive_c/windows/system32" ]; then
-            rm -rf "$tmp"
             echo "setup: host wine did not create a usable Wine prefix" >&2
             exit 1
         fi
-        podman run --rm --security-opt label=disable -v "$tmp/w:/from:ro" -v phantomfx-cross-sdk:/sdk "$image" \
-            bash -lc 'rm -rf /sdk/wine && cp -a /from /sdk/wine'
+        if ! podman run --rm --security-opt label=disable -v "$tmp/w:/from:ro" -v phantomfx-cross-sdk:/sdk "$image" \
+            bash -lc 'rm -rf /sdk/wine && cp -a /from /sdk/wine'; then
+            echo "setup: failed to copy the Wine prefix into the SDK volume" >&2
+            exit 1
+        fi
         rm -rf "$tmp"
+        trap - EXIT
     fi
     "$0" shell bash -l /src/tools/cross/setup.sh "$@"
     ;;
