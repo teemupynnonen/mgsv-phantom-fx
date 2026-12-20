@@ -25,10 +25,10 @@ shaders need no source tree at run time). `build` writes `PhantomFX.addon64`, `D
 DLSS/Streamline/FidelityFX DLLs and `PhantomFX/D3D12/D3D12Core.dll` into `/build/dev`. Stage them on the host with:
 
 ```
-podman run --rm -v phantomfx-cross-build:/build -v "$PWD:/out" localhost/phantomfx-cross:latest \
-    cp -r /build/dev/PhantomFX.addon64 /build/dev/DevKit.addon64 /build/dev/nvngx_dlss.dll /build/dev/nvngx_dlssd.dll \
+podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v "$PWD:/out" localhost/phantomfx-cross:latest \
+    bash -lc 'cp -r /build/dev/PhantomFX.addon64 /build/dev/DevKit.addon64 /build/dev/nvngx_dlss.dll /build/dev/nvngx_dlssd.dll \
        /build/dev/nvngx_dlssg.dll /build/dev/sl.common.dll /build/dev/sl.dlss_g.dll /build/dev/sl.interposer.dll \
-       /build/dev/sl.pcl.dll /build/dev/sl.reflex.dll /build/dev/amd_fidelityfx_*.dll /build/dev/PhantomFX /out/
+       /build/dev/sl.pcl.dll /build/dev/sl.reflex.dll /build/dev/amd_fidelityfx_*.dll /build/dev/PhantomFX /out/'
 ```
 
 `run.sh` takes the repo root from its own location.

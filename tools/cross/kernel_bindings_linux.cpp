@@ -79,6 +79,7 @@ void write(const std::filesystem::path& path, const std::string& text)
 {
     std::ofstream file(path, std::ios::binary);
     file << text;
+    file.close();
     if (!file) throw std::runtime_error("Could not write " + path.string() + ".");
 }
 }

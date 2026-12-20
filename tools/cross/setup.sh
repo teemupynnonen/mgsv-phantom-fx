@@ -6,6 +6,10 @@ set -euo pipefail
 export WINEDEBUG=-all
 dxc_url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
 
+if [ ! -f /sdk/wine/system.reg ] || [ ! -d /sdk/wine/drive_c/windows/system32 ]; then
+    echo "setup: no /sdk/wine prefix; prepare one (tools/cross/run.sh setup seeds it from host wine when present)" >&2
+    exit 1
+fi
 mkdir -p /sdk/dxc/bin /sdk/bin
 
 if [ ! -f /sdk/xwin/crt/include/stdio.h ] || [ ! -f /sdk/xwin/sdk/include/10.0.26100/um/Windows.h ]; then
@@ -55,10 +59,6 @@ if [ ! -x /sdk/bin/ShaderMake ] || [ ! -f /sdk/shadermake/ShaderMake/ShaderBlob.
     rm -rf "$tmp"
 fi
 
-if [ -d /sdk/wine/drive_c/windows/system32 ]; then
-    cp /sdk/win/D3DCOMPILER_47.dll /sdk/wine/drive_c/windows/system32/d3dcompiler_47.dll
-else
-    echo "setup: no /sdk/wine prefix; prepare one (tools/cross/run.sh setup seeds it from host wine when present)" >&2
-fi
+cp /sdk/win/D3DCOMPILER_47.dll /sdk/wine/drive_c/windows/system32/d3dcompiler_47.dll
 
 echo "setup: ready"

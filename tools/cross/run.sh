@@ -40,16 +40,22 @@ setup)
     shift
     # Wine's first-run prefix setup hangs inside rootless podman on this host: seed /sdk/wine from the host's
     # preinstalled Wine when present (same 11.x prefix format), then fill /sdk with the toolchain files.
-    if ! podman run --rm --security-opt label=disable -v phantomfx-cross-sdk:/sdk "$image" test -f /sdk/wine/system.reg; then
-        if command -v wine >/dev/null 2>&1; then
-            tmp="$(mktemp -d)"
-            WINEPREFIX="$tmp/w" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" timeout 90 wine cmd /c exit >/dev/null 2>&1 || true
-            if [ -f "$tmp/w/system.reg" ]; then
-                podman run --rm --security-opt label=disable -v "$tmp/w:/from:ro" -v phantomfx-cross-sdk:/sdk "$image" \
-                    bash -lc 'rm -rf /sdk/wine && cp -a /from /sdk/wine'
-            fi
-            rm -rf "$tmp"
+    if ! podman run --rm --security-opt label=disable -v phantomfx-cross-sdk:/sdk "$image" \
+        test -f /sdk/wine/system.reg -a -d /sdk/wine/drive_c/windows/system32; then
+        if ! command -v wine >/dev/null 2>&1; then
+            echo "setup: /sdk/wine is missing and host wine is not installed; install wine (11.x)" >&2
+            exit 1
         fi
+        tmp="$(mktemp -d)"
+        WINEPREFIX="$tmp/w" WINEDEBUG=-all WINEDLLOVERRIDES="mscoree,mshtml=" timeout 90 wine cmd /c exit >/dev/null 2>&1 || true
+        if [ ! -f "$tmp/w/system.reg" ] || [ ! -d "$tmp/w/drive_c/windows/system32" ]; then
+            rm -rf "$tmp"
+            echo "setup: host wine did not create a usable Wine prefix" >&2
+            exit 1
+        fi
+        podman run --rm --security-opt label=disable -v "$tmp/w:/from:ro" -v phantomfx-cross-sdk:/sdk "$image" \
+            bash -lc 'rm -rf /sdk/wine && cp -a /from /sdk/wine'
+        rm -rf "$tmp"
     fi
     "$0" shell bash -l /src/tools/cross/setup.sh "$@"
     ;;
