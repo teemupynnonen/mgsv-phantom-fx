@@ -1,0 +1,12 @@
+#!/usr/bin/env bash
+# The Windows SDK's fxc.exe, run under Wine with its native D3DCOMPILER_47.dll from /sdk/win. Unix absolute paths
+# become Z:\ paths for the Windows program.
+set -euo pipefail
+export WINEPREFIX=/sdk/wine WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp/xdg WINEDLLOVERRIDES="d3dcompiler_47=n;mscoree,mshtml="
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+args=()
+for a in "$@"; do
+    if [[ "$a" == /*/* ]]; then a="Z:${a//\//\\}"; fi
+    args+=("$a")
+done
+exec wine /sdk/win/fxc.exe "${args[@]}"

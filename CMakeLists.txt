@@ -63,7 +63,25 @@ set(NRD_EMBEDS_DXBC_SHADERS OFF)
 set(NRD_EMBEDS_SPIRV_SHADERS OFF)
 set(NRD_NORMAL_ENCODING 2) # R10G10B10A2_UNORM, as gi_light.hlsl packs it
 set(NRD_ROUGHNESS_ENCODING 1) # Linear
+if(CMAKE_CROSSCOMPILING)
+    # The Linux cross-build (tools/cross) prebuilds ShaderMake for the host; NRD would otherwise build it with the
+    # cross toolchain (a Windows .exe it cannot run at build time).
+    set(PHANTOM_SHADERMAKE "/sdk/bin/ShaderMake" CACHE FILEPATH "Host ShaderMake for the cross-build")
+    if(NOT EXISTS "${PHANTOM_SHADERMAKE}")
+        message(FATAL_ERROR "Host ShaderMake not found at ${PHANTOM_SHADERMAKE}; run tools/cross/run.sh setup.")
+    endif()
+    # ShaderBlob.h/.cpp come from the same ShaderMake sources; NRD's reflection (ShaderBlob.cpp) is a target object.
+    set(PHANTOM_SHADERMAKE_DIR "/sdk/shadermake" CACHE PATH "ShaderMake sources for the cross-build")
+    add_library(ShaderMakeBlob STATIC "${PHANTOM_SHADERMAKE_DIR}/ShaderMake/ShaderBlob.cpp")
+    target_include_directories(ShaderMakeBlob PUBLIC "${PHANTOM_SHADERMAKE_DIR}")
+    add_custom_target(ShaderMake)
+    set(SHADERMAKE_PATH "${PHANTOM_SHADERMAKE}" CACHE FILEPATH "" FORCE)
+endif()
 FetchContent_MakeAvailable(nrd)
+if(CMAKE_CROSSCOMPILING AND EXISTS "${nrd_SOURCE_DIR}/Resources/Version.h")
+    # NRD.rc includes "version.h": case-insensitive on Windows, not for llvm-rc on Linux.
+    file(CREATE_LINK "Version.h" "${nrd_SOURCE_DIR}/Resources/version.h" SYMBOLIC)
+endif()
 
 # Downloads `source|path|sha256` entries from raw.githubusercontent.com into `directory`.
 function(download_pinned directory)
@@ -266,16 +284,34 @@ if(PHANTOM_FX_DEV_TOOLS)
     file(CONFIGURE OUTPUT "${GI_SHADER_DIR}/gi_hot_kernels.h" CONTENT "${hot_kernels}" @ONLY)
 endif()
 
-add_executable(kernel_bindings tools/kernel_bindings/main.cpp tools/kernel_bindings/kernel_table.cpp)
-target_compile_features(kernel_bindings PRIVATE cxx_std_20)
-target_compile_definitions(kernel_bindings PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(kernel_bindings PRIVATE /W4 /WX /permissive- /utf-8)
-get_filename_component(DXC_FOLDER "${DXC_EXECUTABLE}" DIRECTORY)
 set(GI_GENERATED_HEADERS "${GI_SHADER_DIR}/gi_bindings.h" "${GI_SHADER_DIR}/gi_kernel_list.h" "${GI_SHADER_DIR}/gi_kernel_bytecode.h")
-add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
-    COMMAND kernel_bindings "${DXC_FOLDER}/dxcompiler.dll" "${GI_SHADER_DIR}" ${GI_KERNELS}
-    DEPENDS kernel_bindings ${GI_SHADER_HEADERS}
-    COMMENT "The kernels' slots and list")
+if(CMAKE_CROSSCOMPILING)
+    # A Linux cross-build (tools/cross): kernel_bindings runs on the host against the Linux DXC's libdxcompiler,
+    # with tools/cross/kernel_bindings_linux.cpp standing in for its Windows reflection loader.
+    set(KERNEL_BINDINGS_HOST "${CMAKE_BINARY_DIR}/kernel_bindings_host")
+    add_custom_command(OUTPUT "${KERNEL_BINDINGS_HOST}"
+        COMMAND "${PHANTOM_HOST_CXX}" -std=c++20 -O2 -I "${CMAKE_SOURCE_DIR}/tools/kernel_bindings" -I "${CMAKE_SOURCE_DIR}/tools/cross/shim"
+                -I "${PHANTOM_DXC_INCLUDE}" "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.cpp"
+                "${CMAKE_SOURCE_DIR}/tools/cross/kernel_bindings_linux.cpp"
+                -L "${PHANTOM_DXC_LIB}" -ldxcompiler "-Wl,-rpath,${PHANTOM_DXC_LIB}" -ldl -o "${KERNEL_BINDINGS_HOST}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.cpp" "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.hpp"
+                "${CMAKE_SOURCE_DIR}/tools/cross/kernel_bindings_linux.cpp" "${CMAKE_SOURCE_DIR}/tools/cross/shim/d3dcommon.h"
+        COMMENT "Building the host kernel_bindings")
+    add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
+        COMMAND "${KERNEL_BINDINGS_HOST}" "${GI_SHADER_DIR}" ${GI_KERNELS}
+        DEPENDS "${KERNEL_BINDINGS_HOST}" ${GI_SHADER_HEADERS}
+        COMMENT "The kernels' slots and list")
+else()
+    add_executable(kernel_bindings tools/kernel_bindings/main.cpp tools/kernel_bindings/kernel_table.cpp)
+    target_compile_features(kernel_bindings PRIVATE cxx_std_20)
+    target_compile_definitions(kernel_bindings PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(kernel_bindings PRIVATE /W4 /WX /permissive- /utf-8)
+    get_filename_component(DXC_FOLDER "${DXC_EXECUTABLE}" DIRECTORY)
+    add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
+        COMMAND kernel_bindings "${DXC_FOLDER}/dxcompiler.dll" "${GI_SHADER_DIR}" ${GI_KERNELS}
+        DEPENDS kernel_bindings ${GI_SHADER_HEADERS}
+        COMMENT "The kernels' slots and list")
+endif()
 add_custom_target(gi_kernels DEPENDS ${GI_SHADER_HEADERS} ${GI_GENERATED_HEADERS})
 
 # Each feature's settings and their description (src/features/).
@@ -466,7 +502,10 @@ endif()
 get_property(PHANTOM_SHADER_HEADERS GLOBAL PROPERTY PHANTOM_SHADER_HEADERS)
 add_custom_target(phantom_shaders DEPENDS ${PHANTOM_SHADER_HEADERS})
 add_dependencies(phantom_fx phantom_shaders)
-phantom_forbid_runtime_compile(phantom_fx)
+if(NOT CMAKE_CROSSCOMPILING)
+    # The Linux cross-build (tools/cross) has no PowerShell for this check.
+    phantom_forbid_runtime_compile(phantom_fx)
+endif()
 # NGX loads the model DLLs, and the add-on Streamline and the FSR runtime, from the add-on's directory.
 add_custom_command(TARGET phantom_fx POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different

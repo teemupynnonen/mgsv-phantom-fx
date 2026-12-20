@@ -82,7 +82,7 @@ using Shared = OpenedTexture;
 // Model 6.9 lets the kernels' RayQuery (6.5) meet opacity micromaps through a pipeline flag.
 constexpr UINT AgilitySdkVersion = 620;
 constexpr GUID AgilityConfiguration{0x7cda6aca, 0xa03e, 0x49c8, {0x94, 0x58, 0x03, 0x34, 0xd2, 0x0e, 0x07, 0xce}}; // CLSID_D3D12SDKConfiguration
-constexpr auto RayQueryAllowsMicromaps = static_cast<D3D12_PIPELINE_STATE_FLAGS>(0x80); // ..._RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
+constexpr UINT RayQueryAllowsMicromaps = 0x80; // D3D12_PIPELINE_STATE_FLAGS' ..._RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
 
 // A device of the Agility SDK runtime on Direct3D 11's GPU, for a GPU that can use micromaps; null, with the reason logged,
 // otherwise, and the rays stay with the system's runtime.
@@ -325,7 +325,7 @@ void createPipelines(State& s)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline{};
         pipeline.pRootSignature = s.rootSignature.Get();
         pipeline.CS = {Bytecode[kernel].data(), Bytecode[kernel].size()};
-        if (s.hasMicromapSupport) pipeline.Flags = RayQueryAllowsMicromaps;
+        if (s.hasMicromapSupport) pipeline.Flags = static_cast<D3D12_PIPELINE_STATE_FLAGS>(RayQueryAllowsMicromaps);
         check(s.device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&s.pipelines[kernel])), "Creating a kernel");
     }
 
@@ -977,7 +977,7 @@ Result render(Frame& frame)
             D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline{};
             pipeline.pRootSignature = s.rootSignature.Get();
             pipeline.CS = {fresh.code.data(), fresh.code.size()};
-            if (s.hasMicromapSupport) pipeline.Flags = RayQueryAllowsMicromaps;
+            if (s.hasMicromapSupport) pipeline.Flags = static_cast<D3D12_PIPELINE_STATE_FLAGS>(RayQueryAllowsMicromaps);
             ComPtr<ID3D12PipelineState> made;
             if (FAILED(s.device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&made))))
             {

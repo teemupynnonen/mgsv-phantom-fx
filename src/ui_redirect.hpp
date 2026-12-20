@@ -15,6 +15,11 @@
 // output size".
 namespace phantom_fx::ui_redirect
 {
+// The class's raw-array bounds; named here so a constructor can use them for local arrays too (std::size on a member is
+// rejected by clang in an initializer context).
+inline constexpr std::size_t RenderTargetCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
+inline constexpr std::size_t ViewportAndScissorCount = D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE;
+
 struct DrawCall
 {
     unsigned count{}, instances{}, first{}, firstInstance{};
@@ -68,10 +73,10 @@ private:
     static constexpr std::size_t MaxInputs = 2;
 
     ID3D11DeviceContext* context{};
-    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targets[D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT];
+    Microsoft::WRL::ComPtr<ID3D11RenderTargetView> targets[RenderTargetCount];
     Microsoft::WRL::ComPtr<ID3D11DepthStencilView> depth;
-    D3D11_VIEWPORT viewports[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
-    D3D11_RECT rects[D3D11_VIEWPORT_AND_SCISSORRECT_OBJECT_COUNT_PER_PIPELINE]{};
+    D3D11_VIEWPORT viewports[ViewportAndScissorCount]{};
+    D3D11_RECT rects[ViewportAndScissorCount]{};
     UINT viewportCount{}, rectCount{};
     Microsoft::WRL::ComPtr<ID3D11Buffer> system;
     UINT inputSlots[MaxInputs]{};

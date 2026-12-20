@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# clang-cl with the clang-only warnings the add-on's MSVC /W4 /WX build never sees turned back off, placed before a
+# command's "--" so they act as options and win over the targets' /W4.
+extra=()
+compile=0
+for a in "$@"; do
+    if [[ "$a" == "-c" || "$a" == "/c" ]]; then compile=1; fi
+done
+if [ "$compile" = 1 ]; then
+    extra=(-msse4.1 -Wno-missing-field-initializers -Wno-missing-designated-field-initializers -Wno-unneeded-internal-declaration -Wno-sign-compare -Wno-unused-const-variable -Wno-unused-variable -Wno-reorder-ctor -Wno-microsoft-exception-spec -Wno-microsoft-cast)
+fi
+args=()
+inserted=0
+for a in "$@"; do
+    if [ "$inserted" = 0 ] && [ "$a" = "--" ]; then
+        args+=("${extra[@]}")
+        inserted=1
+    fi
+    args+=("$a")
+done
+if [ "$inserted" = 0 ]; then args+=("${extra[@]}"); fi
+exec /usr/bin/clang-cl "${args[@]}"
