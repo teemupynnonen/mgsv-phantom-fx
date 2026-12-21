@@ -22,8 +22,8 @@ void describe(Hdr& hdr, SettingVisitor& visit)
     visit.toggle(hdr.hot,
         {.iniKey = "hdr_hot",
             .label = "Switch without a restart",
-            .tip = "Turns HDR output on and off while the game runs. Read at start: the scene keeps its light in 16-bit float in SDR too, which "
-                   "costs about 0.3 ms at 4K and removes the banding in smooth fog."});
+            .tip = "Turns HDR output on and off while the game runs. Read at start. Turning it off can save some performance, but smooth fog "
+                   "can band when upscaling in SDR."});
     visit.slider(hdr.peakNits,
         {.iniKey = "hdr_peak_nits",
             .label = "Peak brightness",

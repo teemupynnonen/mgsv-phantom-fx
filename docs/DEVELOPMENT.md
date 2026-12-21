@@ -1322,9 +1322,10 @@ dark areas, worst at night in fog (issue #28). Found 2026-10-28 in the shaders' 
   1/128, so they keep their brightness. It runs before HDR's patch, which finds its TppTonemap the
   same way; both orders give the same code. The add-on's own sky draw has no dither either.
 - **SDR.** Without the dither SDR's 8-bit scene banded a little in smooth fog (2026-10-28: steps of 1
-  and 2 levels at DLSS Quality); with it, DLSS's image was softer. It comes out in SDR too. Since
-  2026-10-30 SDR keeps the scene in 16-bit float, as HDR does, and dithers once at the output (issue
-  #54, see "HDR").
+  and 2 levels at DLSS Quality); with it, DLSS's image was softer. It comes out only while the scene
+  is float (HDR output, or SDR with `hdr_hot=1`), where the float scene dithers once at the output
+  (since 2026-10-30, issue #54, see "HDR"). Without the float scene, SDR keeps the game's own 8-bit
+  scene and its dither.
 - **Left as they are.** The G-buffer's alpha test with the ordered alpha stipples cut-out edges (hair,
   manes) before DLSS too; taking it out would make those edges hard. The shadow filters'
   `MicroDither` and the sun pass's 2x2 tap offset move a comparison by an eighth of a texel.
@@ -2454,7 +2455,8 @@ With `hdr=1` in `PhantomFX.ini` (a restart applies it) the game outputs HDR10 (`
 With `hdr_hot=1` too the float scene starts whether HDR is on or not, so HDR turns on and off from
 the next frame; the display is asked again at each switch, so HDR turned on in Windows since the game
 started is followed. Without `hdr_hot` the float scene starts only with HDR on, and SDR is the game's
-own 8-bit scene: it costs nothing, but HDR takes a restart.
+own 8-bit scene: it costs nothing, but HDR takes a restart and the float scene's SDR fog-banding fix
+is off too (#242).
 The game tonemaps early, in the deferred resolve (`TppTonemap`, `cPSMaterial` c0 = a, b, c, usually
 4.87, 0.6, 0.453: x up to b, then b + c - 1 / (a (x - b + c)), which an 8-bit target clamps at 1,
 reached at x = 4) and inline in 23 forward shaders (sky, clouds, oceans, wormholes, sand wind), and
