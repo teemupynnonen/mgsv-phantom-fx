@@ -82,6 +82,25 @@ void aMissingFileIsAFirstLaunch(const fs::path& root)
     expect(loadSettings(root / L"missing.ini") == firstLaunchSettings(), "Without a file, the first launch's settings.");
 }
 
+void oldPartialFileKeepsOldDefaults(const fs::path& root)
+{
+    const auto path = settingsPath(root);
+    {
+        std::ofstream file(path);
+        file << "soft_shadows=1\n";
+    }
+    const Settings settings = loadSettings(path);
+    expect(!settings.clouds.on && settings.clouds.quality == CloudQuality::High && !settings.relief.on,
+        "An old file without the Clouds and POM keys keeps them as they were.");
+    expect(settings.softShadows.on, "The keys it has are read.");
+
+    {
+        std::ofstream file(path);
+        file << "clouds=1\n";
+    }
+    expect(loadSettings(path).clouds.quality == CloudQuality::High, "An old file with Clouds on but no quality keeps High.");
+}
+
 void firstLaunchDefaults()
 {
     const Settings settings = firstLaunchSettings();
@@ -134,6 +153,7 @@ int main()
         everySettingSurvivesASaveAndLoad(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);
+        oldPartialFileKeepsOldDefaults(root);
         firstLaunchDefaults();
         invalidSettingsAreNotSaved(root);
         fs::remove_all(root);
