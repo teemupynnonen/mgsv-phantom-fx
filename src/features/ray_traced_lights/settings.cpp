@@ -24,7 +24,7 @@ void describe(RayTracedLights& lights, SettingVisitor& visit)
                    "Lights without specular get the game's own. With bounce light on, their light bounces too. Needs a GPU that traces "
                    "rays (DXR 1.1).",
             .summary = "Lamps and flashlights cast real shadows and stop at walls.",
-            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness",
+            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness shadow rays ray count rays",
             .effect = Effect::RayTracedLights,
             .replacedBy = Effect::PathTracing,
             .needsSupportedBuild = true});

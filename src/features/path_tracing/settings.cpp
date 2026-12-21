@@ -26,7 +26,7 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
                    "sun's and the lights' rays are its own: it replaces the ray-traced sun and lamp shadows while on. Needs bounce light on "
                    "and DLSS Ray Reconstruction running.",
             .summary = "Traced reflections, sunlight and lamplight.",
-            .keywords = "PT path tracing reflections ray reconstruction lamps lights sun",
+            .keywords = "PT path tracing reflections ray reconstruction lamps lights sun rays reflection rays lamp rays shadow rays",
             .effect = Effect::PathTracing,
             .needs = Effect::GlobalIllumination,
             .needsRayReconstruction = true,

@@ -23,7 +23,7 @@ void describe(RayTracedShadows& shadows, SettingVisitor& visit)
                    "shadows and contact shadows while on; Ray traced: Ultra traces its own. Needs a GPU that traces rays (DXR 1.1). Off keeps the "
                    "game's shadow map.",
             .summary = "Accurate sun shadows, as far as you can see.",
-            .keywords = "RT DXR ray-traced shadows sun size vanilla",
+            .keywords = "RT DXR ray-traced shadows sun size vanilla shadow rays sun shadow rays ray count",
             .effect = Effect::RayTracedShadows,
             .replacedBy = Effect::PathTracing,
             .needsSupportedBuild = true});

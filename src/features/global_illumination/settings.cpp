@@ -22,7 +22,7 @@ void describe(GlobalIllumination& light, SettingVisitor& visit)
                    "and the sky only lights what it can reach. It replaces the game's baked probe light and SSAO, and GTVBAO while "
                    "on. Needs a GPU that traces rays (DXR 1.1). Off keeps the game's indirect light.",
             .summary = "Sun and sky light bounce around the whole scene.",
-            .keywords = "RT DXR GI global illumination strength ray quality sun size",
+            .keywords = "RT DXR GI global illumination strength ray quality sun size ray count rays",
             .effect = Effect::GlobalIllumination,
             .needsSupportedBuild = true});
     visit.choice(light.raysPerLightPixel,
