@@ -239,7 +239,6 @@ Settings firstLaunchSettings()
     applyLightingStep(settings, LightingStep::ScreenSpace);
     settings.frameRate.unlocked = true;
     settings.volumetricFog.on = true;
-    settings.physicalSky.on = true;
 
     return settings;
 }

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief

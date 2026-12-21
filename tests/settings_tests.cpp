@@ -82,6 +82,14 @@ void aMissingFileIsAFirstLaunch(const fs::path& root)
     expect(loadSettings(root / L"missing.ini") == firstLaunchSettings(), "Without a file, the first launch's settings.");
 }
 
+void firstLaunchDefaults()
+{
+    const Settings settings = firstLaunchSettings();
+    expect(settings.clouds.on && settings.clouds.quality == CloudQuality::Medium, "Clouds start on at Medium quality.");
+    expect(settings.relief.on, "POM starts on.");
+    expect(!settings.physicalSky.on, "Physical sky starts off.");
+}
+
 void invalidSettingsAreNotSaved(const fs::path& root)
 {
     class Outside final : public SettingVisitor
@@ -126,6 +134,7 @@ int main()
         everySettingSurvivesASaveAndLoad(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);
+        firstLaunchDefaults();
         invalidSettingsAreNotSaved(root);
         fs::remove_all(root);
         std::cout << "Settings tests passed.\n";
