@@ -5,6 +5,7 @@ namespace phantom_fx
 namespace
 {
 constexpr PathTracing Defaults{};
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
 }
 
 void describe(PathTracing& pathTracing, SettingVisitor& visit)
@@ -30,6 +31,18 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
             .needs = Effect::GlobalIllumination,
             .needsRayReconstruction = true,
             .needsSupportedBuild = true});
+    visit.choice(pathTracing.reflectionRays,
+        {.iniKey = "path_traced_reflection_rays",
+            .label = "Reflection rays",
+            .choices = Counts,
+            .tip = "Reflection rays a render pixel, averaged. More rays leave less noise in reflections, especially on glossy and rough "
+                   "surfaces; the cost grows with them."});
+    visit.choice(pathTracing.lampRays,
+        {.iniKey = "path_traced_lamp_rays",
+            .label = "Lamp rays",
+            .choices = Counts,
+            .tip = "Lights a pixel picks and traces a shadow ray to, in proportion to how much light each gives it. More rays leave less "
+                   "noise where several lights overlap; the cost grows with them."});
     visit.slider(pathTracing.reflections,
         {.iniKey = "path_traced_reflections",
             .label = "Reflections",

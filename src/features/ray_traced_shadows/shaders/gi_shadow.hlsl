@@ -1,6 +1,6 @@
-// The sun's ray-traced shadows (docs/DEVELOPMENT.md, "Ray-traced shadows"): a shadow ray from each
-// pixel towards a point on the sun's disc, then the temporal pass of AMD's FidelityFX Shadow
-// Denoiser (gi_shadow.hlsli); gi_shadow_filter.hlsl has its spatial passes.
+// The sun's ray-traced shadows (docs/DEVELOPMENT.md, "Ray-traced shadows"): g_Frame.rayCounts.x (one by
+// default) shadow rays from each pixel towards a point on the sun's disc, averaged, then the temporal
+// pass of AMD's FidelityFX Shadow Denoiser (gi_shadow.hlsli); gi_shadow_filter.hlsl has its spatial passes.
 //
 // Cut-out geometry with the game's alpha (GI_GEOMETRY_ALPHA_TEXTURE) casts its own shadow, holes and
 // all. The game's shadow map keeps the shadows of cut-out geometry without it where it reaches: the
@@ -39,7 +39,7 @@ float BeyondShadowMap(float3 position, float depth)
 
 groupshared uint g_TileMask;
 
-// One 8x4 tile a group: a ray a pixel, into the tile's mask. The sky and pixels past the edge count
+// One 8x4 tile a group: the pixel's rays, into the tile's mask. The sky and pixels past the edge count
 // as lit, so they do not keep the denoiser from skipping a lit tile.
 [numthreads(8, 4, 1)]
 void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID, uint index : SV_GroupIndex)
@@ -70,25 +70,34 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID, uint
         {
             float3 position = DepthPosition(did, depth);
             Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
-            float3 toSun = SunSample(random.rand2());
-            float3 origin, facing;
-            float tolerance;
-            ShadowRayStart(PixelSurfaceAt(did, position, normal), toSun, origin, facing, tolerance);
+            uint rays = clamp(g_Frame.rayCounts.x, 1u, 4u);
+            PixelSurface surface = PixelSurfaceAt(did, position, normal);
+            float2 cone = PixelCone(position, 0.0f);
             float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
-            // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
-            // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
-            // coarse levels of detail, where a pylon's thin bars fell under the threshold.
-            float blocker, transmittance;
-            bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun),
-                random, blocker, transmittance);
-            // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
-            transmittance *= CloudShadowAt(position);
+            float cloud = CloudShadowAt(position);
+            float visible = 0.0f;
+            for (uint ray = 0; ray < rays; ++ray)
+            {
+                float3 toSun = SunSample(random.rand2());
+                float3 origin, facing;
+                float tolerance;
+                ShadowRayStart(surface, toSun, origin, facing, tolerance);
+                // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
+                // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
+                // coarse levels of detail, where a pylon's thin bars fell under the threshold.
+                float blocker, transmittance;
+                bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, cone, true, blocking,
+                    ShadowRayTowards(RayTowardsSun), random, blocker, transmittance);
+                // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
+                transmittance *= cloud;
+                visible += blocked ? 0.0f : transmittance;
+            }
+            light = visible / float(rays);
             // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
-            light = blocked ? 0.0f : transmittance;
-            lit = !blocked && random.rand() < transmittance;
+            lit = random.rand() < light;
         }
 
-        // DLSS Ray Reconstruction denoises the image: the sun pass reads the ray as it is, with what hair and glass let
+        // DLSS Ray Reconstruction denoises the image: the sun pass reads the rays as they are, with what hair and glass let
         // through as it is too. Drawn as a coin toss, a pane's dirt boiled under it, half its pixels flipping each frame.
         if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = light;
     }

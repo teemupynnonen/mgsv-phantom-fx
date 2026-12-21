@@ -2,10 +2,10 @@
 // render pixel's light from the frame's point and spot lights, the flashlights among them, in place of the
 // game's light shaders. Each light's light as those shaders work it out (its falloff, a spot's cone and
 // mask, the game's volume for it, its diffuse and specular scales, the foliage's light through its leaves,
-// its specular table). A pixel picks lights in proportion to their light there without shadows (weighted
-// reservoir sampling over those that can reach it, white noise) and traces a shadow ray to a point on each picked light:
-// an unbiased estimate of all their shadowed light, which Ray Reconstruction denoises. The light goes out
-// times the exposure, for the game's light targets.
+// its specular table). A pixel picks g_Frame.rayCounts.z lights in proportion to their light there without
+// shadows (weighted reservoir sampling over those that can reach it, white noise) and traces a shadow ray to
+// a point on each picked light: an unbiased estimate of all their shadowed light, which Ray Reconstruction
+// denoises. The light goes out times the exposure, for the game's light targets.
 #include "gi_shadow.hlsli"
 
 Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
@@ -16,8 +16,8 @@ Texture2D<float4> g_SpecularTable : register(t25);         // The game's g_lut2,
 RWTexture2D<float4> g_LampDiffuse : register(u95);         // The lights' diffuse light, times the exposure
 RWTexture2D<float4> g_LampSpecular : register(u96);        // Their specular light
 
-// Lights a pixel picks, each with a shadow ray.
-static const uint PickedLights = 2;
+// Lights a pixel picks, each with a shadow ray: g_Frame.rayCounts.z, at most MaxPickedLights.
+static const uint MaxPickedLights = 4;
 // g_lut2 has 16 rows of roughness in each of its 16 slices of anisotropy.
 static const float TableRows = 16.0f, TableSlices = 16.0f;
 
@@ -126,11 +126,12 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     uint pixels = g_Frame.dimensions.x * g_Frame.dimensions.y;
     Random random = MakeRandom(did.x + did.y * g_Frame.dimensions.x + 2u * pixels, g_Frame.dimensions.z);
 
-    // PickedLights reservoirs at once, each light's weight its light's luminance.
+    // Reservoirs at once, each light's weight its light's luminance: g_Frame.rayCounts.z of them.
+    uint pickedCount = clamp(g_Frame.rayCounts.z, 1u, MaxPickedLights);
     float total = 0.0f;
-    uint picked[PickedLights];
-    float pickedWeight[PickedLights];
-    [unroll] for (uint k = 0; k < PickedLights; ++k)
+    uint picked[MaxPickedLights];
+    float pickedWeight[MaxPickedLights];
+    [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
     {
         picked[k] = 0u;
         pickedWeight[k] = 0.0f;
@@ -144,8 +145,8 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
 
         float weight = luminance(diffuse + specular);
         total += weight;
-        [unroll] for (uint k = 0; k < PickedLights; ++k)
-            if (random.rand() * total < weight)
+        [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
+            if (k < pickedCount && random.rand() * total < weight)
             {
                 picked[k] = i;
                 pickedWeight[k] = weight;
@@ -157,9 +158,9 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     {
         PixelSurface shadowSurface = PixelSurfaceAt(did, surface.world, DecodeNormal(g_Normal.Load(int3(did, 0))));
         float2 cone = PixelCone(surface.world, 0.0f);
-        [unroll] for (uint k = 0; k < PickedLights; ++k)
+        [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
         {
-            if (pickedWeight[k] <= 0.0f) continue;
+            if (k >= pickedCount || pickedWeight[k] <= 0.0f) continue;
 
             GILocalLight light = g_Frame.localLights[picked[k]];
             float3 diffuse, specular, toLight;
@@ -180,7 +181,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
                 isBlocked = SurfaceRayBlocked(origin, facing, tolerance, direction, rayLength, cone, true, 0.0f, ShadowRayTowards(RayTowardsLamp), random,
                     blocker, transmittance, light.position.xyz);
 
-            float scale = (isBlocked ? 0.0f : transmittance) * total / (pickedWeight[k] * PickedLights);
+            float scale = (isBlocked ? 0.0f : transmittance) * total / (pickedWeight[k] * pickedCount);
             diffuseLight += diffuse * scale;
             specularLight += specular * scale;
         }

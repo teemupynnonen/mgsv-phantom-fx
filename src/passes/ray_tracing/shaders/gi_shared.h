@@ -212,6 +212,10 @@ struct GIFrameConstants
     // The sun's ray-traced shadows (gi_shadow.hlsl).
     float4 shadowRange;  // The game's shadow map range (cPSLight): x: centre depth (c8.x); y: start distance (c8.y); z: fade rate (c6.x); w: 1 once known
     float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start
+    // Scalability: rays a pixel from the menu's ray-quality choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
+    // y: path tracing's reflection rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: lights path tracing's lamps pick
+    // (TraceLampLight, 1 to 4); w: unused.
+    uint4 rayCounts;
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
     uint4 lightDiagnostics;  // x: sun stand-ins against lamp rays, 0 passed from a lamp within one (StandInHolds), 1 passed, 2 blocking (StopsShadowRay); z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun

@@ -150,6 +150,9 @@ struct Frame
     std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     LightDebugView lightDebugView{}; // Diagnostics, with textures.lightDebug
     std::uint32_t lightRays{2}; // The light's rays a light pixel, 1 to 4 (TraceLight)
+    std::uint32_t sunRays{1}; // The sun's shadow rays a pixel, 1 to 4 (TraceSunShadows)
+    std::uint32_t reflectionRays{1}; // Path tracing's reflection rays a pixel, 1 to 4 (TraceReflections, TraceSurfaceReflections)
+    std::uint32_t lampRays{2}; // Lights path tracing's lamps pick a pixel, 1 to 4 (TraceLampLight)
     bool usesShortLightRays{true}; // They look LightRayReach metres, not without end
     // The chosen lights, at most GI_MAX_LOCAL_LIGHTS, and the shadow rays a pixel they take.
     std::vector<LocalLight> localLights;

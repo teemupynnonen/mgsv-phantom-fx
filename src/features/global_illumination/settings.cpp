@@ -5,7 +5,7 @@ namespace phantom_fx
 namespace
 {
 constexpr GlobalIllumination Defaults{};
-constexpr SettingChoice Qualities[]{{1, "Low 1"}, {2, "Medium 2"}, {4, "High 4"}};
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
 }
 
 void describe(GlobalIllumination& light, SettingVisitor& visit)
@@ -27,10 +27,10 @@ void describe(GlobalIllumination& light, SettingVisitor& visit)
             .needsSupportedBuild = true});
     visit.choice(light.raysPerLightPixel,
         {.iniKey = "global_illumination_rays",
-            .label = "Ray quality",
-            .choices = Qualities,
+            .label = "Ray count",
+            .choices = Counts,
             .tip = "Rays for every 2 x 2 pixels a frame, twice on grass and leaves. More rays leave less of the noise that crawls over shaded "
-                   "surfaces (High has half of Low's); the rays' cost grows with them."});
+                   "surfaces; the rays' cost grows with them."});
     visit.slider(light.strength,
         {.iniKey = "global_illumination_strength",
             .label = "Strength",

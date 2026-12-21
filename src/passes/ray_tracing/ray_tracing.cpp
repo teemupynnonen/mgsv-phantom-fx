@@ -67,8 +67,11 @@ struct Options
     bool withShadowMap{};
     bool usesMicromaps{}; // Read when the renderer starts: it needs another Direct3D 12 runtime
     int lightRays{4};   // The point and spot lights' shadow rays a pixel
+    int sunRays{1};     // The sun's shadow rays a pixel: 1, 2 or 4
     float sunSize{0.53f}; // The sun's angular diameter for the shadows and the light's hits, in degrees
     int lightPixelRays{2}; // The light's rays a light pixel (a 2 x 2 of render pixels): 1, 2 or 4
+    int reflectionRays{1}; // Path tracing's reflection rays a render pixel: 1, 2 or 4
+    int lampRays{2}; // Lights path tracing's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
     bool usesShortLightRays{true}; // The light's rays look LightRayReach metres (gi_renderer.cpp), not without end
     float lightCacheReach{4}; // Diagnostics: from how far a light ray's first hit takes its light from the cache, in cells (0: never)
     float hashMaxSamples{16};  // Diagnostics: the cache's samples a cell averages over
@@ -856,6 +859,9 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.standInLamps = options.standInLamps;
     frame.lightDebugView = options.lightDebugView;
     frame.lightRays = static_cast<std::uint32_t>(std::clamp(options.lightPixelRays, 1, 4));
+    frame.sunRays = static_cast<std::uint32_t>(std::clamp(options.sunRays, 1, 4));
+    frame.reflectionRays = static_cast<std::uint32_t>(std::clamp(options.reflectionRays, 1, 4));
+    frame.lampRays = static_cast<std::uint32_t>(std::clamp(options.lampRays, 1, 4));
     frame.usesShortLightRays = options.usesShortLightRays;
     frame.lightCacheReach = options.lightCacheReach;
     frame.hashMaxSamples = options.hashMaxSamples;
@@ -975,8 +981,11 @@ void configure(const Configuration& configuration) noexcept
         .withShadowMap = settings.rayTracedShadows.withGameShadows,
         .usesMicromaps = settings.globalIllumination.usesOpacityMicromaps,
         .lightRays = settings.rayTracedLights.shadowRaysPerPixel,
+        .sunRays = settings.rayTracedShadows.raysPerPixel,
         .sunSize = settings.sun.diameterDegrees,
         .lightPixelRays = settings.globalIllumination.raysPerLightPixel,
+        .reflectionRays = settings.pathTracing.reflectionRays,
+        .lampRays = settings.pathTracing.lampRays,
         .usesShortLightRays = settings.globalIllumination.usesShortRays,
         .lightCacheReach = diagnostics.lightCacheReach,
         .hashMaxSamples = diagnostics.hashMaxSamples,
