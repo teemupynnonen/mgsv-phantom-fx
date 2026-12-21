@@ -61,12 +61,17 @@ constexpr float AddedSpecular = 1.0f;
 // captures had at most 66 (2026-10-24).
 constexpr float BeamEdge = 1000.0f;
 
+// light_volume.vs.hlsl reads all four registers: a read past a constant buffer's end is 0 on Windows, but under
+// DXVK it reads whatever follows, so a missing one moved the lamps' volumes every frame there.
 struct PassConstants
 {
     float viewToUv[4];
     std::uint32_t shadow[4];
     std::uint32_t volume[4];
+    float jitter[4]; // xy: the upscaler's jitter in NDC, which the game's volumes lack (game_light_volumes.hpp)
 };
+
+static_assert(sizeof(PassConstants) == 4 * 16, "light_volume.vs.hlsl's LightPass is four registers");
 
 struct BoundsConstants
 {
@@ -475,7 +480,8 @@ void drawAgain(const Light& light)
     const auto& viewport = drawn.viewport;
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
-        {0, share ? 1u : 0u, 0, 0}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0}};
+        {0, share ? 1u : 0u, 0, 0}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
+        {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
     check(write(immediate, passBuffer.Get(), pass), "Writing the lights' constants");
@@ -537,8 +543,11 @@ void measureVolumes()
             || frameBoundsLights.size() >= GI_MAX_LOCAL_LIGHTS)
             continue;
 
+        // The volume's vertices are the game's, without the jitter its m_projectionView has.
+        auto scene = light.drawn.scene;
+        camera::applyJitter(scene, {-scene.cameraCenterOffset[0], -scene.cameraCenterOffset[1]});
         camera::Matrix projectionView{};
-        for (std::size_t i = 0; i < projectionView.size(); ++i) projectionView[i] = light.drawn.scene.projectionView[i / 4][i % 4];
+        for (std::size_t i = 0; i < projectionView.size(); ++i) projectionView[i] = scene.projectionView[i / 4][i % 4];
         const auto clipToWorld = camera::inverse(projectionView);
         BoundsConstants constants{{}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, volume.count},
             {static_cast<std::uint32_t>(frameBoundsLights.size()), 0, 0, 0}};

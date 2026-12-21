@@ -3719,7 +3719,11 @@ With DLSS Ray Reconstruction denoising, the rays go out without the filter (see 
   camera of the add-on's: a light's draws bind the main camera's, which is why the jitter reaches them; a
   pass whose `c28` is zero gets no shift, so the shader is a no-op there rather than a wrong shift â€” the
   game without the upscaler, or a view the add-on did not jitter, such as the intro mirror's smaller one
-  when the frames it starts on are not the main camera's.
+  when the frames it starts on are not the main camera's. The redraw's jitter went missing from its constants on
+  2026-11-27 (#145): the volume shader read it past the buffer's end, 0 on Windows, leftover memory under DXVK, where
+  the lamps' volumes moved every frame and a floodlight's light came and went (Africa at night, 2026-12-21: 2.8% of
+  the pixels changed by over 30% between frozen frames, 0.07% with it back). `PassConstants` is checked against the
+  shader's four registers.
 - **Drawn with.** Each kind of light (point or spot, mask or not, `SSLighting2` or `NA`) is drawn again
   with the game's own shader for it with specular and without a shadow map, which reads `c8.x` and the
   specular tables at `t8` and `t9`; a light whose own shader has no specular gets a scale of 1, as the
