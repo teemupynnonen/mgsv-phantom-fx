@@ -489,9 +489,11 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
 
 // The camera for NRD: column-vector matrices stored by columns, the projections without the upscaler's
 // jitter and the jitter apart, the engine's x mirror moved from the projection into the view
-// (gi_denoiser::Camera). NRD requires the projections without the jitter: with it in, the denoiser
+// (nrd_common::Camera). NRD requires the projections without the jitter: with it in, the denoiser
 // followed each frame's jittered samples, and grass and fine detail shimmered (2026-10-25).
-gi_denoiser::Camera denoiserCamera(const Frame& frame)
+// `lightGrid` is the light's half render size: a light pixel's sample is one of its 2 x 2's render
+// pixels (PickOf in gi_light.hlsl), so the jitter is half a render pixel; the shadows are render pixels.
+gi_denoiser::Camera denoiserCamera(const Frame& frame, bool lightGrid)
 {
     const auto columns = [](const camera::Matrix& rows, bool mirrorColumn0, bool mirrorRow0) {
         std::array<float, 16> stored{};
@@ -505,10 +507,10 @@ gi_denoiser::Camera denoiserCamera(const Frame& frame)
         return stored;
     };
 
-    // A light pixel's sample is one of its 2 x 2's render pixels (PickOf in gi_light.hlsl): at its centre on
-    // average, moved the jitter back (x right, y down).
+    // Moved the jitter back (x right, y down), in the denoiser's pixels.
     const float width = static_cast<float>(frame.width), height = static_cast<float>(frame.height);
-    const auto sampleOffset = [&](float x, float y) { return std::array<float, 2>{-x * width / 4, y * height / 4}; };
+    const float scale = lightGrid ? 4.0f : 2.0f;
+    const auto sampleOffset = [&](float x, float y) { return std::array<float, 2>{-x * width / scale, y * height / scale}; };
 
     const auto current = unjitteredCamera(frame.projection, frame.view, frame.jitter[0], frame.jitter[1]);
     const auto previous = unjitteredCamera(frame.previousProjection, frame.previousView, frame.jitter[2], frame.jitter[3]);
@@ -1190,7 +1192,7 @@ Result render(Frame& frame)
         if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
-        if (traces.tracesSun) s.shadows->fill(constants);
+        if (traces.tracesSun) s.shadows->fill(constants, frame.ffxShadowDenoiser);
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};
         const auto probePixel = frame.probePixel.value_or(std::array{frame.width / 2, frame.height / 2});
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
@@ -1250,7 +1252,7 @@ Result render(Frame& frame)
         if (lightDebug) descriptors.outputTexture(binding::LightDebug, lightDebug, DXGI_FORMAT_R8G8B8A8_UNORM);
         if (traces.tracesReflections || traces.tracesLampLight) path_tracing_rays::describe(descriptors, traced);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
-        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow);
+        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
         trace::TraceBindings bindings{constants, descriptors, tracesTextures};
         for (auto* each : trace::inOrder())
             if (each->runsIn(traces)) each->bind(traceFrame, bindings);
@@ -1329,18 +1331,26 @@ Result render(Frame& frame)
         const bool isAlongsideLight = traces.tracesLight && traces.isForReconstruction && !frame.showScene && !frame.debugShadows;
         const auto alongsideLight = [&] {
             if (traces.tracesLampLight) path_tracing_rays::dispatchLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder);
+            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.ffxShadowDenoiser);
         };
         if (!isAlongsideLight)
         {
             if (traces.tracesLampLight) path_tracing_rays::recordLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->record(recorder, traces.isForReconstruction);
+            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.ffxShadowDenoiser);
         }
         if (frame.debugShadows)
         {
             recorder.mark("debug view and probe");
-            recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
-            recorder.dispatch(Kernel::ProbeShadows, 1, 1);
+            if (frame.ffxShadowDenoiser)
+            {
+                recorder.dispatch(Kernel::DebugShadowsFFX, groups(frame.width, 8), groups(frame.height, 8));
+                recorder.dispatch(Kernel::ProbeShadowsFFX, 1, 1);
+            }
+            else
+            {
+                recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
+                recorder.dispatch(Kernel::ProbeShadows, 1, 1);
+            }
             recorder.barrier();
             recorder.transition(s.probe.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             list.CopyBufferRegion(s.probeReadback[slot].Get(), 0, s.probe.Get(), 0, sizeof(GIShadowProbe));
@@ -1354,7 +1364,7 @@ Result render(Frame& frame)
             recorder.dispatch(Kernel::DebugScene, groups(frame.width, 8), groups(frame.height, 8));
         }
         else if (traces.tracesLight)
-            s.light->record(recorder, parity, denoiserCamera(frame), slot, lightDebug && frame.lightDebugView == LightDebugView::Validation,
+            s.light->record(recorder, parity, denoiserCamera(frame, true), slot, lightDebug && frame.lightDebugView == LightDebugView::Validation,
                 isAlongsideLight ? std::function<void()>{alongsideLight} : std::function<void()>{});
 
         if (traces.tracesReflections) path_tracing_rays::recordReflections(recorder, frame.width, frame.height);

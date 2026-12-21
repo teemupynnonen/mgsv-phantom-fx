@@ -4,8 +4,6 @@
 #include "passes/ray_tracing/gi_scene.hpp"
 #include "passes/ray_tracing/shaders/gi_shared.h"
 
-#include <NRD.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -18,6 +16,8 @@ namespace
 {
 using gi_d3d12::check;
 using gi_d3d12::ComPtr;
+using nrd_common::checkNrd;
+using nrd_common::createPool;
 
 constexpr nrd::Identifier Diffuse = 0;
 // The most dispatches a frame records (RELAX's diffuse SH denoiser records about a dozen).
@@ -28,77 +28,6 @@ constexpr float AccumulationSeconds = 0.5f, FastAccumulationSeconds = 0.1f;
 constexpr std::uint32_t HistoryFixFrames = 3;
 // Pixels nearer than this are denoised; the sky's view depth lies beyond (gi_light.hlsl).
 constexpr float DenoisingRange = GI_LIGHT_DENOISING_RANGE;
-
-void checkNrd(nrd::Result result, const char* what)
-{
-    if (result != nrd::Result::SUCCESS)
-        throw std::runtime_error(what + std::string(" failed (NRD ") + std::to_string(static_cast<std::uint32_t>(result)) + ").");
-}
-
-DXGI_FORMAT dxgiOf(nrd::Format format)
-{
-    switch (format)
-    {
-    case nrd::Format::R8_UNORM: return DXGI_FORMAT_R8_UNORM;
-    case nrd::Format::R8_SNORM: return DXGI_FORMAT_R8_SNORM;
-    case nrd::Format::R8_UINT: return DXGI_FORMAT_R8_UINT;
-    case nrd::Format::R8_SINT: return DXGI_FORMAT_R8_SINT;
-    case nrd::Format::RG8_UNORM: return DXGI_FORMAT_R8G8_UNORM;
-    case nrd::Format::RG8_SNORM: return DXGI_FORMAT_R8G8_SNORM;
-    case nrd::Format::RG8_UINT: return DXGI_FORMAT_R8G8_UINT;
-    case nrd::Format::RG8_SINT: return DXGI_FORMAT_R8G8_SINT;
-    case nrd::Format::RGBA8_UNORM: return DXGI_FORMAT_R8G8B8A8_UNORM;
-    case nrd::Format::RGBA8_SNORM: return DXGI_FORMAT_R8G8B8A8_SNORM;
-    case nrd::Format::RGBA8_UINT: return DXGI_FORMAT_R8G8B8A8_UINT;
-    case nrd::Format::RGBA8_SINT: return DXGI_FORMAT_R8G8B8A8_SINT;
-    case nrd::Format::RGBA8_SRGB: return DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    case nrd::Format::R16_UNORM: return DXGI_FORMAT_R16_UNORM;
-    case nrd::Format::R16_SNORM: return DXGI_FORMAT_R16_SNORM;
-    case nrd::Format::R16_UINT: return DXGI_FORMAT_R16_UINT;
-    case nrd::Format::R16_SINT: return DXGI_FORMAT_R16_SINT;
-    case nrd::Format::R16_SFLOAT: return DXGI_FORMAT_R16_FLOAT;
-    case nrd::Format::RG16_UNORM: return DXGI_FORMAT_R16G16_UNORM;
-    case nrd::Format::RG16_SNORM: return DXGI_FORMAT_R16G16_SNORM;
-    case nrd::Format::RG16_UINT: return DXGI_FORMAT_R16G16_UINT;
-    case nrd::Format::RG16_SINT: return DXGI_FORMAT_R16G16_SINT;
-    case nrd::Format::RG16_SFLOAT: return DXGI_FORMAT_R16G16_FLOAT;
-    case nrd::Format::RGBA16_UNORM: return DXGI_FORMAT_R16G16B16A16_UNORM;
-    case nrd::Format::RGBA16_SNORM: return DXGI_FORMAT_R16G16B16A16_SNORM;
-    case nrd::Format::RGBA16_UINT: return DXGI_FORMAT_R16G16B16A16_UINT;
-    case nrd::Format::RGBA16_SINT: return DXGI_FORMAT_R16G16B16A16_SINT;
-    case nrd::Format::RGBA16_SFLOAT: return DXGI_FORMAT_R16G16B16A16_FLOAT;
-    case nrd::Format::R32_UINT: return DXGI_FORMAT_R32_UINT;
-    case nrd::Format::R32_SINT: return DXGI_FORMAT_R32_SINT;
-    case nrd::Format::R32_SFLOAT: return DXGI_FORMAT_R32_FLOAT;
-    case nrd::Format::RG32_UINT: return DXGI_FORMAT_R32G32_UINT;
-    case nrd::Format::RG32_SINT: return DXGI_FORMAT_R32G32_SINT;
-    case nrd::Format::RG32_SFLOAT: return DXGI_FORMAT_R32G32_FLOAT;
-    case nrd::Format::RGB32_UINT: return DXGI_FORMAT_R32G32B32_UINT;
-    case nrd::Format::RGB32_SINT: return DXGI_FORMAT_R32G32B32_SINT;
-    case nrd::Format::RGB32_SFLOAT: return DXGI_FORMAT_R32G32B32_FLOAT;
-    case nrd::Format::RGBA32_UINT: return DXGI_FORMAT_R32G32B32A32_UINT;
-    case nrd::Format::RGBA32_SINT: return DXGI_FORMAT_R32G32B32A32_SINT;
-    case nrd::Format::RGBA32_SFLOAT: return DXGI_FORMAT_R32G32B32A32_FLOAT;
-    case nrd::Format::R10_G10_B10_A2_UNORM: return DXGI_FORMAT_R10G10B10A2_UNORM;
-    case nrd::Format::R10_G10_B10_A2_UINT: return DXGI_FORMAT_R10G10B10A2_UINT;
-    case nrd::Format::R11_G11_B10_UFLOAT: return DXGI_FORMAT_R11G11B10_FLOAT;
-    case nrd::Format::R9_G9_B9_E5_UFLOAT: return DXGI_FORMAT_R9G9B9E5_SHAREDEXP;
-    default: throw std::runtime_error("NRD asked for a texture format the denoiser does not know.");
-    }
-}
-
-std::vector<ComPtr<ID3D12Resource>> createPool(ID3D12Device* device, const nrd::TextureDesc* descs, std::uint32_t count, UINT width, UINT height)
-{
-    std::vector<ComPtr<ID3D12Resource>> pool;
-    for (std::uint32_t i = 0; i < count; ++i)
-    {
-        const UINT factor = descs[i].downsampleFactor;
-        pool.push_back(gi_d3d12::createTexture(device, (width + factor - 1) / factor, (height + factor - 1) / factor, dxgiOf(descs[i].format), 1,
-            D3D12_RESOURCE_STATE_UNORDERED_ACCESS, "Creating the denoiser's textures"));
-    }
-
-    return pool;
-}
 }
 
 Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height) : device(device), width(width), height(height)

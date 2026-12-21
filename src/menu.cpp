@@ -774,6 +774,9 @@ void drawDiagnostics(const upscaler::Status& state)
             "Ray-traced shadows of the sun and lamps: every surface in the scene blocks light, from both sides, as before. By default they take "
             "what the game's shadow maps hold: an opaque surface casts only from its back as the light sees it, and meshes the game shows in the "
             "main view only cast nothing, so windows let light through as the game's do.");
+        changed |= fxui::checkbox("FFX shadow denoiser (old)", options.ffxShadowDenoiser,
+            "With ray-traced shadows on: denoise the sun's shadow rays with AMD's FidelityFX Shadow Denoiser instead of NVIDIA's NRD SIGMA denoiser, "
+            "to compare the two live.");
         constexpr Choice<int> standIns[]{{0, "From lamps inside it"}, {1, "Always (old)"}, {2, "Never"}};
         changed |= fxui::combo("Lamps pass building shells", options.standInLamps, standIns,
             "Ray-traced lamp shadows: a building's simplified shell, which the game casts the sun's shadows with, against the lamps' "
