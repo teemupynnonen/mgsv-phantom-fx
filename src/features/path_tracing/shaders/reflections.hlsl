@@ -294,7 +294,8 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
     bool isRough = normalRoughness.w >= RoughSurface;
     float fresnel = GameFresnel(normalRoughness.w, saturate(dot(normal, toEye)));
     float3 reflectedLight = 0.0f;
-    float4 reflectionMap = 0.0f;
+    float3 reflectionMapRadiance = 0.0f;
+    float reflectionMapAlpha = 0.0f;
     float travel = 0.0f;
     uint blended = 0;
     float hitDistance = SkyHitDistance;
@@ -321,15 +322,25 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
         bool isGameBlended = rayHitDistance < SkyHitDistance && specularAlbedo.a > 0.0f;
         if (isGameBlended)
         {
-            travel += ScreenTravel(world, origin + rayHitDistance * direction);
-            ++blended;
-            reflectionMap += float4(min(exposed, BrightestHit) * fresnel, GameReflectionFade(world, normal, direction, normalRoughness.w, fresnel));
+            // A hit behind the eye fades to nothing in ReflectionBlend; reject it per ray so it cannot
+            // suppress the other rays' travel.
+            float rayTravel = ScreenTravel(world, origin + rayHitDistance * direction);
+            if (rayTravel < BehindTheEye)
+            {
+                float fade = GameReflectionFade(world, normal, direction, normalRoughness.w, fresnel);
+                reflectionMapRadiance += min(exposed, BrightestHit) * fresnel * fade;
+                reflectionMapAlpha += fade;
+                travel += rayTravel;
+                ++blended;
+            }
         }
     }
 
     float count = float(rays);
     g_Reflection[did] = float4(reflectedLight / count * specularAlbedo.rgb, blended > 0 ? travel / float(blended) : BehindTheEye);
-    g_ReflectionMap[did] = reflectionMap / count;
+    // ReflectionBlend multiplies map RGB by map alpha: store the fade-weighted mean radiance and the
+    // mean fade, so the product is the mean contribution over rays.
+    g_ReflectionMap[did] = reflectionMapAlpha > 0.0f ? float4(reflectionMapRadiance / reflectionMapAlpha, reflectionMapAlpha / count) : 0.0f;
     g_ReflectionDistance[did] = hitDistance;
 }
 
