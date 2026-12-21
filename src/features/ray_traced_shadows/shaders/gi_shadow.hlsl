@@ -1,7 +1,7 @@
-// The sun's ray-traced shadows (docs/DEVELOPMENT.md, "Ray-traced shadows"): a shadow ray from each
-// pixel towards a point on the sun's disc, then NVIDIA's NRD SIGMA shadow denoiser (shadow_denoiser.hpp;
-// gi_shadow.hlsli). The trace writes the denoiser's penumbra input and guides, and UnpackShadow turns
-// its packed output into what the sun pass reads.
+// The sun's ray-traced shadows (docs/DEVELOPMENT.md, "Ray-traced shadows"): g_Frame.rayCounts.x (one by
+// default) shadow rays from each pixel towards a point on the sun's disc, then NVIDIA's NRD SIGMA
+// shadow denoiser (shadow_denoiser.hpp; gi_shadow.hlsli). The trace writes the denoiser's penumbra
+// input and guides, and UnpackShadow turns its packed output into what the sun pass reads.
 //
 // Cut-out geometry with the game's alpha (GI_GEOMETRY_ALPHA_TEXTURE) casts its own shadow, holes and
 // all. The game's shadow map keeps the shadows of cut-out geometry without it where it reaches: the
@@ -26,10 +26,10 @@ float BeyondShadowMap(float3 position, float depth)
     return fade * fade;
 }
 
-// A ray a pixel: the denoiser's penumbra input (NRD's IN_PENUMBRA: the occluder's distance times the
-// sun's angular radius, >= NRD_FP16_MAX where the ray reached the sun, 0 on a backfaced surface) and its
-// guides (view depth, normal and 2.5D motion). For DLSS Ray Reconstruction the ray's shadow goes straight
-// to the output.
+// g_Frame.rayCounts.x rays a pixel (one by default): the denoiser's penumbra input (NRD's IN_PENUMBRA:
+// the occluder's distance times the sun's angular radius, >= NRD_FP16_MAX where the rays reached the
+// sun, 0 on a backfaced surface) and its guides (view depth, normal and 2.5D motion). For DLSS Ray
+// Reconstruction the rays' shadow goes straight to the output.
 [numthreads(8, 4, 1)]
 void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
 {
@@ -87,29 +87,42 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
     {
         float3 position = DepthPosition(did, depth);
         Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
-        float3 toSun = SunSample(random.rand2());
-        float3 origin, facing;
-        float tolerance;
-        ShadowRayStart(PixelSurfaceAt(did, position, normal), toSun, origin, facing, tolerance);
+        uint rays = clamp(g_Frame.rayCounts.x, 1u, 4u);
+        PixelSurface surface = PixelSurfaceAt(did, position, normal);
+        float2 cone = PixelCone(position, 0.0f);
         float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
-        // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
-        // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
-        // coarse levels of detail, where a pylon's thin bars fell under the threshold.
-        float blocker, transmittance;
-        bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun),
-            random, blocker, transmittance);
-        // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
-        transmittance *= CloudShadowAt(position);
+        float cloud = CloudShadowAt(position);
+        float visible = 0.0f;
+        float nearestBlocker = NRD_FP16_MAX;
+        bool anyBlocked = false;
+        for (uint ray = 0; ray < rays; ++ray)
+        {
+            float3 toSun = SunSample(random.rand2());
+            float3 origin, facing;
+            float tolerance;
+            ShadowRayStart(surface, toSun, origin, facing, tolerance);
+            // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
+            // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
+            // coarse levels of detail, where a pylon's thin bars fell under the threshold.
+            float blocker, transmittance;
+            bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, cone, true, blocking,
+                ShadowRayTowards(RayTowardsSun), random, blocker, transmittance);
+            // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
+            transmittance *= cloud;
+            visible += blocked ? 0.0f : transmittance;
+            nearestBlocker = min(nearestBlocker, blocker);
+            anyBlocked = anyBlocked || blocked;
+        }
         // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
-        light = blocked ? 0.0f : transmittance;
-        bool lit = !blocked && random.rand() < transmittance;
+        light = visible / float(rays);
+        bool lit = random.rand() < light;
         // A hit's distance to its first occluder gives the penumbra; a miss is lit, the sentinel
         // NRD takes for no occluder. Clouds with no geometric blocker use their layer's height.
         float occluderDistance = NRD_FP16_MAX;
         if (!lit)
         {
-            occluderDistance = blocker;
-            if (!blocked && !(blocker < NRD_FP16_MAX))
+            occluderDistance = nearestBlocker;
+            if (!anyBlocked && !(occluderDistance < NRD_FP16_MAX))
             {
                 const float toLayer = g_Frame.sunDirection.y > 0.05f && g_Frame.cloudShadow.z > 0.0f
                     ? max(g_Frame.cloudShadow.w - position.y, 0.0f) / g_Frame.sunDirection.y

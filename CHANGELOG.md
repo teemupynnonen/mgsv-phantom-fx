@@ -21,6 +21,10 @@
   report's log shows where things stopped.
 - **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
   missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
+- **Ray counts are now named for what they count and come first.** **Bounce light** shows **Ray count**, **Lamp
+  shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
+  **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
+  GPUs.
 
 ## 2.1.0
 

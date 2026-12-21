@@ -2109,10 +2109,10 @@ otherwise DLSS runs, and the upscaler's status line says why.
   Ray Reconstruction asks for samples apart at every render pixel, without other denoisers. While it
   denoised the frame before (the upscaler counts its frames, `ray_tracing::reconstructed`), the kick
   leaves the light and the shadows to it: the global illumination takes a sample a render pixel, one ray
-  (two on foliage) whatever the ray quality, its grid the render size, without NRD (not even made) or
+  (two on foliage) whatever the **Ray count** setting, its grid the render size, without NRD (not even made) or
   `PrepareGuides`, and `CompositeLight` passes each render pixel's own rays' light on (`PerRenderPixel` in
-  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's ray as it found the sun (`TraceSunShadows` writes the
-  output, AMD's denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
+  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` writes the
+  output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
   share (`TraceLocalLightShadows` writes the output, the filter is left out), their starts white noise in
   place of the interleaved gradient noise, which is a pattern across the screen. A frame it left to DLSS, or
   none, turns the denoisers back on for the next. The global illumination's light is made again when its
@@ -2140,9 +2140,9 @@ shaders, with the ray-traced shadows and lights where they are on. Where Ray Rec
 cannot start, path tracing waits and the effects it replaces stay off; what it would take (the sun's rays,
 the game's lights) is left alone until it runs.
 
-- **Reflections** (`TraceReflections`, `src/features/path_tracing/shaders/reflections.hlsl`): a ray a render pixel
-  along a reflection the surface's roughness spreads (GGX's visible normals, Heitz 2018, roughness squared,
-  from Ray Reconstruction's normal guide), whose alpha test reads cut-outs at the ray's cone, spread by the roughness
+- **Reflections** (`TraceReflections`, `src/features/path_tracing/shaders/reflections.hlsl`): `g_Frame.rayCounts.y`
+  rays a render pixel (**Reflection rays**, 1, 2 or 4, one by default) along a reflection the surface's roughness spreads (GGX's visible normals, Heitz 2018, roughness squared,
+  from Ray Reconstruction's normal guide), averaged, whose alpha test reads cut-outs at the ray's cone, spread by the roughness
   as its hits' textures are (`PixelCone`). On a surface of roughness 0.5 and up (`RoughSurface`), most of what
   the game draws, a reflection is a faint blur: the ray looks as far as the global illumination's diffuse rays
   (`LightRayReach`, 100 m with **Short rays**) and takes the sky past it, and its hit takes the light cache's light for
@@ -2352,7 +2352,7 @@ the game's lights) is left alone until it runs.
   ray-traced lights draw them), times the exposure as theirs (`falloff x c4 x m_exposure.z`), with their
   specular as the sun's: the game's tables, towards the light as a disc of its size (`c4.w`). Until the first sun
   pass has given those tables, the game's shaders draw the lights, as a session can start where no sun shines. A
-  pixel picks two lights in proportion to their light there without shadows (weighted
+  pixel picks `g_Frame.rayCounts.z` lights (**Lamp rays**, 1, 2 or 4, two by default) in proportion to their light there without shadows (weighted
   reservoir sampling over the lights that can reach it, see "Light bins", white noise) and traces a shadow ray to a point on each
   one's disc, as the ray-traced lights' rays leave (hair's share, the faces that cast); every light is
   shadowed in full, as the ray-traced lights shadow them. At the draw point (`path_tracing::addLampLight`,
@@ -2850,7 +2850,7 @@ Capsaicin's denoiser); a review that day found its lag and blotches built in:
 
 Now, each frame:
 
-- **Rays** (`TraceLight`). 1, 2 or 4 (the global illumination's ray quality; Medium, 2, by default) from
+- **Rays** (`TraceLight`). 1, 2 or 4 (the global illumination's **Ray count**; 2 by default) from
   each pixel of a grid half the render size each way, cosine-weighted from the depth buffer's surface,
   past copies of it. A ray that gets away takes the sky's light (`SkyRadiance`). A light pixel samples one
   render pixel of its 2 x 2, by depth (`DepthPickOf`): the nearest on one checkerboard colour, the
@@ -3433,9 +3433,12 @@ light passes run only with `runsLight`. Lamp contact shadows stay as they are: l
 traced here (see "Ray-traced lights"). With DLSS Ray Reconstruction denoising, the rays go out without the
 denoiser (see "Ray Reconstruction").
 
-- **Rays** (`TraceSunShadows` in `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). One ray a pixel at the render
-  size, from the depth's world position towards a point on the sun's disc (uniform over the disc of
-  the sun size's angular radius, a new point each frame), up to 5 km. The sun's direction is the sun
+- **Rays** (`TraceSunShadows` in `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x`
+  rays a pixel (**Sun shadow rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
+  position towards a point on the sun's disc (uniform over the disc of the sun size's angular radius, a new point
+  each frame), up to 5 km, their visibility averaged. Ray Reconstruction gets that average light directly; SIGMA's
+  penumbra input takes the nearest blocker (or the cloud layer), and a coin toss against the average light past
+  hair, glass and clouds. The sun's direction is the sun
   pass's (`cPSLight` `c0`), noted the frame before, as the scene is traced before that frame's sun
   pass is recorded. While path tracing, no ray where the G-buffer's normal faces away from the sun (its cosine under
   -0.05) on a pixel without translucency, which the sun pass leaves without sun whatever its shadow: it takes a blocked
@@ -3625,10 +3628,10 @@ denoiser (see "Ray Reconstruction").
   heap, a texture per pool entry, each texture's state tracked between its dispatches. Its guides and
   input are written by `TraceSunShadows` (`gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
   `SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x)`, the blocker's distance times
-  the sun's angular radius, `NRD_FP16_MAX` where the ray reached the sun, and 0 on a surface NRD takes as
+  the sun's angular radius, `NRD_FP16_MAX` where the pixel is lit, and 0 on a surface NRD takes as
   backfaced (the path-traced opaque pixels whose normal faces away); a shadow cast only by the clouds
-  uses the cloud layer's height as its occluder distance. Past hair, glass and clouds, the ray's chance of
-  light is still a coin toss. `IN_VIEWZ` is the linear view depth (the sky's beyond
+  uses the cloud layer's height as its occluder distance. Past hair, glass and clouds, the pixel is lit
+  with the chance the rays' average light gets through. `IN_VIEWZ` is the linear view depth (the sky's beyond
   `GI_SHADOW_DENOISING_RANGE`), `IN_NORMAL_ROUGHNESS` is
   `NRD_FrontEnd_PackNormalAndRoughness(normal, 1, 0)` (R10G10B10A2) and `IN_MV` is 2.5D motion: the
   camera's (`CameraMotionOf`), or the game's moving-mesh velocity where it drew one (see "Velocity"),
@@ -3779,7 +3782,7 @@ With DLSS Ray Reconstruction denoising, the rays go out without the filter (see 
   pixel for all the lights together, the share of their light that reaches it: the ratio estimator of
   Heitz, Hill and McGuire ("Combining Analytic Direct Illumination and Stochastic Shadows", I3D 2018).
   Each light's diffuse light there without shadows (`LocalLightAt`, the game's own formula, with the
-  G-buffer's normal) weighs it; **Ray quality** rays a pixel (1, 2, 4 or 8) go to the lights in
+  G-buffer's normal) weighs it; **Shadow rays** rays a pixel (1, 2, 4 or 8; four by default) go to the lights in
   proportion (systematic sampling), each to a point on a disc of the light's radius facing the pixel,
   leaving the surface as the sun's do (see "Ray-traced shadows", where a ray leaves; cut-out geometry by
   its alpha, cut-out geometry without its texture letting light through) and ending short of the light

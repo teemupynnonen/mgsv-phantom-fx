@@ -1,5 +1,6 @@
 // Path-traced reflections (docs/DEVELOPMENT.md, "Path tracing"): with DLSS Ray Reconstruction denoising,
-// a ray from every render pixel along a reflection its surface's roughness spreads (GGX's visible normals).
+// g_Frame.rayCounts.y rays from every render pixel (one by default) along a reflection its surface's roughness
+// spreads (GGX's visible normals), averaged.
 // On a rough surface the reflection is a faint blur: its ray's hit takes its light from the light cache (CachedLight),
 // one ray a pixel. On a glossy one its hit has its material (HitMaterialOf): the sun, a light and a self-lit mesh
 // afresh, then a choice by their shares between its specular lobe, whose ray goes on the same way where it is glossy
@@ -283,36 +284,68 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
     float3 world = DepthPosition(did, depth);
     float3 toEye = normalize(g_Frame.eye.xyz - world);
 
-    // Apart from the global illumination's rays from the same pixel (TraceLight seeds by the pixel alone).
-    Random random = MakeRandom(did.x + did.y * g_BufferDimensions.x + g_BufferDimensions.x * g_BufferDimensions.y, g_FrameIndex);
-    float cosineToEye;
+    uint rays = clamp(g_Frame.rayCounts.y, 1u, 4u);
+    uint pixels = g_BufferDimensions.x * g_BufferDimensions.y;
     PixelSurface surface = PixelSurfaceAt(did, world, normal);
-    float3 direction = MirrorAboveSurface(SpecularDirection(normal, toEye, alpha, random.rand2(), cosineToEye), surface.normal);
     float3 origin;
     float tolerance;
     PixelRayStart(surface, surface.normal, origin, tolerance);
-    float hitDistance;
+    float2 cone = PixelCone(world, g_Frame.rayCone.x + alpha);
     bool isRough = normalRoughness.w >= RoughSurface;
-    float3 light = ReflectedLight(origin, surface.normal, tolerance, direction, PixelCone(world, g_Frame.rayCone.x + alpha), isRough, random, hitDistance);
-    // Sunk under the terrain, a ray heading down meets the game's ground just below, which the scene lacks, not the sky
-    // (TraceLight). Read only when the first ray met nothing: read for every ray heading down, it cost 0.05 ms at 4K on a sloped roof.
-    float sunkDepth = hitDistance == SkyHitDistance && direction.y < 0.0f ? SunkUnderTerrain(surface) : 0.0f;
-    if (sunkDepth > 0.0f)
+    float fresnel = GameFresnel(normalRoughness.w, saturate(dot(normal, toEye)));
+    float3 reflectedLight = 0.0f;
+    float3 reflectionMapRadiance = 0.0f;
+    float reflectionMapAlpha = 0.0f;
+    float travel = 0.0f;
+    uint blended = 0;
+    float hitDistance = SkyHitDistance;
+    for (uint ray = 0; ray < rays; ++ray)
     {
-        light = 0.0f;
-        hitDistance = sunkDepth;
+        // Apart from the global illumination's rays from the same pixel (TraceLight seeds by the pixel alone).
+        Random random = MakeRandom(did.x + did.y * g_BufferDimensions.x + (1u + 4u * ray) * pixels, g_FrameIndex);
+        float cosineToEye;
+        float3 direction = MirrorAboveSurface(SpecularDirection(normal, toEye, alpha, random.rand2(), cosineToEye), surface.normal);
+        float rayHitDistance;
+        float3 light = ReflectedLight(origin, surface.normal, tolerance, direction, cone, isRough, random, rayHitDistance);
+        // Sunk under the terrain, a ray heading down meets the game's ground just below, which the scene lacks, not the sky
+        // (TraceLight). Read only when the ray met nothing: read for every ray heading down, it cost 0.05 ms at 4K on a sloped roof.
+        float sunkDepth = rayHitDistance == SkyHitDistance && direction.y < 0.0f ? SunkUnderTerrain(surface) : 0.0f;
+        if (sunkDepth > 0.0f)
+        {
+            light = 0.0f;
+            rayHitDistance = sunkDepth;
+        }
+
+        if (ray == 0) hitDistance = rayHitDistance;
+        float3 exposed = RemoveNaNs(light) * g_Frame.nearFar.w;
+        reflectedLight += exposed;
+        bool isGameBlended = rayHitDistance < SkyHitDistance && specularAlbedo.a > 0.0f;
+        if (isGameBlended)
+        {
+            // A hit behind the eye fades to nothing in ReflectionBlend; reject it per ray so it cannot
+            // suppress the other rays' travel.
+            float rayTravel = ScreenTravel(world, origin + rayHitDistance * direction);
+            if (rayTravel < BehindTheEye)
+            {
+                float fade = GameReflectionFade(world, normal, direction, normalRoughness.w, fresnel);
+                reflectionMapRadiance += min(exposed, BrightestHit) * fresnel * fade;
+                reflectionMapAlpha += fade;
+                travel += rayTravel;
+                ++blended;
+            }
+        }
     }
 
-    float3 exposed = RemoveNaNs(light) * g_Frame.nearFar.w;
-    bool isGameBlended = hitDistance < SkyHitDistance && specularAlbedo.a > 0.0f;
-    float fresnel = GameFresnel(normalRoughness.w, saturate(dot(normal, toEye)));
-    g_Reflection[did] = float4(exposed * specularAlbedo.rgb, isGameBlended ? ScreenTravel(world, origin + hitDistance * direction) : BehindTheEye);
-    g_ReflectionMap[did] = isGameBlended ? float4(min(exposed, BrightestHit) * fresnel, GameReflectionFade(world, normal, direction, normalRoughness.w, fresnel)) : 0.0f;
+    float count = float(rays);
+    g_Reflection[did] = float4(reflectedLight / count * specularAlbedo.rgb, blended > 0 ? travel / float(blended) : BehindTheEye);
+    // ReflectionBlend multiplies map RGB by map alpha: store the fade-weighted mean radiance and the
+    // mean fade, so the product is the mean contribution over rays.
+    g_ReflectionMap[did] = reflectionMapAlpha > 0.0f ? float4(reflectionMapRadiance / reflectionMapAlpha, reflectionMapAlpha / count) : 0.0f;
     g_ReflectionDistance[did] = hitDistance;
 }
 
 // What glass, mirrors and water reflect, from the surfaces the game drew in front of the rest (forward_surfaces.hpp): as a mirror does, spread
-// by the material's roughness, a ray a pixel. Nothing to the game's blend or to the resolve: their weights are the game's
+// by the material's roughness, g_Frame.rayCounts.y rays a pixel. Nothing to the game's blend or to the resolve: their weights are the game's
 // own, in the surface's draw, and this frame's scene is built.
 [numthreads(8, 8, 1)]
 void TraceSurfaceReflections(uint2 did : SV_DispatchThreadID)
@@ -331,17 +364,29 @@ void TraceSurfaceReflections(uint2 did : SV_DispatchThreadID)
     float3 world = DepthPosition(did, depth);
     float3 toEye = normalize(g_Frame.eye.xyz - world);
 
-    // Apart from the rays from the surface behind it (TraceReflections).
-    Random random = MakeRandom(did.x + did.y * g_BufferDimensions.x + 2 * g_BufferDimensions.x * g_BufferDimensions.y, g_FrameIndex);
-    float cosineToEye;
-    float3 direction = SpecularDirection(normal, toEye, alpha, random.rand2(), cosineToEye);
+    uint rays = clamp(g_Frame.rayCounts.y, 1u, 4u);
+    uint pixels = g_BufferDimensions.x * g_BufferDimensions.y;
     float3 origin = OffsetFromScreenSurface(world, normal);
-    float hitDistance;
+    float tolerance = CopyTolerance(world);
+    float2 cone = PixelCone(world, g_Frame.rayCone.x + alpha);
     bool isRough = normalRoughness.w >= RoughSurface;
-    float3 light = ReflectedLight(origin, normal, CopyTolerance(world), direction, PixelCone(world, g_Frame.rayCone.x + alpha), isRough, random, hitDistance);
     // Water reflects as water does: its reflectance at the eye's angle. Glass's is in its weights, from the game's own shader.
-    if (isWater) light *= WaterReflectance(saturate(dot(normal, toEye)), normalRoughness.w);
-    g_SurfaceReflection[did] = float4(min(RemoveNaNs(light) * g_Frame.nearFar.w, BrightestHit), hitDistance);
+    float waterReflectance = isWater ? WaterReflectance(saturate(dot(normal, toEye)), normalRoughness.w) : 1.0f;
+    float3 reflectedLight = 0.0f;
+    float hitDistance = SkyHitDistance;
+    for (uint ray = 0; ray < rays; ++ray)
+    {
+        // Apart from the rays from the surface behind it (TraceReflections).
+        Random random = MakeRandom(did.x + did.y * g_BufferDimensions.x + (2u + 4u * ray) * pixels, g_FrameIndex);
+        float cosineToEye;
+        float3 direction = SpecularDirection(normal, toEye, alpha, random.rand2(), cosineToEye);
+        float rayHitDistance;
+        float3 light = ReflectedLight(origin, normal, tolerance, direction, cone, isRough, random, rayHitDistance);
+        if (ray == 0) hitDistance = rayHitDistance;
+        if (isWater) light *= waterReflectance;
+        reflectedLight += min(RemoveNaNs(light) * g_Frame.nearFar.w, BrightestHit);
+    }
+    g_SurfaceReflection[did] = float4(reflectedLight / float(rays), hitDistance);
 
     // The surface's own sun shadow, for the composite to dim what it covers (surface_shaders.hpp, Composite): a ray from
     // the surface towards a point on the sun's disc, one sample, seeded by the pixel alone. Water takes no sun shadow
@@ -353,6 +398,5 @@ void TraceSurfaceReflections(uint2 did : SV_DispatchThreadID)
         return;
     }
     Random sunRandom = MakeRandom(did.x + did.y * g_BufferDimensions.x, 0u);
-    g_ForwardShadow[did] = VisibilityFromSurface(origin, normal, CopyTolerance(world), SunSample(sunRandom.rand2()), 1e4f,
-        ShadowRayTowards(RayTowardsSun));
+    g_ForwardShadow[did] = VisibilityFromSurface(origin, normal, tolerance, SunSample(sunRandom.rand2()), 1e4f, ShadowRayTowards(RayTowardsSun));
 }

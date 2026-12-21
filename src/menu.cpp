@@ -102,7 +102,7 @@ ItemStatus statusOf(const Hdr&)
     return {.automatic = hdr::peakNitsFor(0)};
 }
 
-// The settings that show in other features' items (SliderInfo::shownIn).
+// The settings that show in other features' items (SliderInfo::shownIn, ChoiceInfo::shownIn).
 class SharedControls final : public SettingVisitor
 {
 public:
@@ -111,7 +111,13 @@ public:
         if (!info.shownIn.empty()) sliders.push_back({&value, info});
     }
 
+    void choice(int& value, const ChoiceInfo& info) override
+    {
+        if (!info.shownIn.empty()) choices.push_back({&value, info});
+    }
+
     std::vector<std::pair<float*, SliderInfo>> sliders;
+    std::vector<std::pair<int*, ChoiceInfo>> choices;
 };
 
 // What each toggle and choice is by default, with a lighting step applied: what its reset gives back.
@@ -199,7 +205,10 @@ public:
 
     void choice(int& value, const ChoiceInfo& info) override
     {
-        if (info.visible && !info.isItemValue && value != standards.of(info.iniKey).value_or(value)) mark(itemOf(info.isRaySetting));
+        if (!info.visible || info.isItemValue || value == standards.of(info.iniKey).value_or(value)) return;
+
+        if (info.shownIn.empty()) mark(itemOf(info.isRaySetting));
+        else std::ranges::copy(info.shownIn, std::back_inserter(effects));
     }
 
     void slider(float& value, const SliderInfo& info) override
@@ -325,7 +334,7 @@ public:
 
     void choice(int& value, const ChoiceInfo& info) override
     {
-        if (info.isRaySetting) return;
+        if (info.isRaySetting || !info.shownIn.empty()) return;
 
         if (info.isItemValue)
         {
@@ -357,9 +366,23 @@ private:
             .keywords = info.keywords, .isChanged = changed.has(info.menuId, info.effect), .toggle = on, .state = state, .message = status.message});
         itemId = info.menuId;
         effect = info.effect;
+
+        // Ray counts shown in another feature's item come first, before its own settings.
+        for (auto& [value, choice] : shared.choices)
+        {
+            const bool isShownHere = choice.visible && effect && std::ranges::find(choice.shownIn, *effect) != choice.shownIn.end();
+            if (!isShownHere) continue;
+
+            if (isResetting())
+                if (const auto standard = frame.standards.of(choice.iniKey)) *value = *standard;
+            if (!isOpen() || std::ranges::find(sharedChoicesShown, value) != sharedChoicesShown.end()) continue;
+
+            choiceInItem(*value, choice, status.unsupported, frame.standards, false, true);
+            sharedChoicesShown.push_back(value);
+        }
     }
 
-    // Other features' settings shown in this item come last, each once a page: in the first of its
+    // Other features' sliders shown in this item come last, each once a page: in the first of its
     // items that is open. Then the reset of them all.
     void endItem()
     {
@@ -418,6 +441,7 @@ private:
     std::string_view itemId;
     std::optional<Effect> effect;
     std::vector<const float*> sharedShown;
+    std::vector<const int*> sharedChoicesShown;
 };
 
 // The section's features, in the menu's order: those `shows` takes, by default all.

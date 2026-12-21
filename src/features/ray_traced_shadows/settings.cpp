@@ -2,6 +2,13 @@
 
 namespace phantom_fx
 {
+namespace
+{
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
+// Path tracing traces the sun's shadow rays too.
+constexpr Effect ShadowsShownIn[]{Effect::RayTracedShadows, Effect::PathTracing};
+}
+
 void describe(RayTracedShadows& shadows, SettingVisitor& visit)
 {
     visit.feature(shadows.on,
@@ -16,10 +23,17 @@ void describe(RayTracedShadows& shadows, SettingVisitor& visit)
                    "shadows and contact shadows while on; Ray traced: Ultra traces its own. Needs a GPU that traces rays (DXR 1.1). Off keeps the "
                    "game's shadow map.",
             .summary = "Accurate sun shadows, as far as you can see.",
-            .keywords = "RT DXR ray-traced shadows sun size vanilla",
+            .keywords = "RT DXR ray-traced shadows sun size vanilla shadow rays sun shadow rays ray count",
             .effect = Effect::RayTracedShadows,
             .replacedBy = Effect::PathTracing,
             .needsSupportedBuild = true});
+    visit.choice(shadows.raysPerPixel,
+        {.iniKey = "sun_shadow_rays",
+            .label = "Sun shadow rays",
+            .choices = Counts,
+            .tip = "Shadow rays a pixel towards the sun's disc: more rays average out the penumbra's noise with Ray Reconstruction, for a "
+                   "higher cost.",
+            .shownIn = ShadowsShownIn});
     visit.toggle(shadows.withGameShadows,
         {.iniKey = "vanilla_shadows_with_ray_tracing",
             .label = "Show the game's shadows too, near you",
