@@ -3461,7 +3461,11 @@ denoiser (see "Ray Reconstruction").
   the ray stopped on its leaves and those pixels left from the depth's point, inside the coarser rock
   behind for some, so the hidden bush's leaves showed as shadows on what lay
   behind (the shadow probe, 2026-10-24: the camera's ray met leaves 0.1 to 1.4 m away, the game's
-  surface 2.4 to 5.9 m). Found, the ray leaves its exact
+  surface 2.4 to 5.9 m). A hit whose triangle, as the scene's table has it, does not hold the hit (farther from it than
+  1 cm plus 0.1% of its distance, well past float error) is taken as not found: on Intel Arc under Proton some hits
+  name another triangle of their geometry (a terrain patch's hit named the triangle 480 before its own, 60 m away),
+  and the rays left from under a cliff in triangles of shadow on the road. A dark triangle on a rock went with the
+  same check, most likely the same fault (debug cases, 2026-12-21). Found, the ray leaves its exact
   point on the triangle, a shadow ray from the side facing the light (an opaque surface whose own face turns
   away from it keeps the eye's side, so its triangle stops the ray instead of the ray passing the backs of
   the wall and lighting its bumps), lifted off it along the normal by 16 float
