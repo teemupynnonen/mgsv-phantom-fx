@@ -1,25 +1,14 @@
 // The sun's ray-traced shadows (docs/DEVELOPMENT.md, "Ray-traced shadows"): a shadow ray from each
-// pixel towards a point on the sun's disc, then the temporal pass of AMD's FidelityFX Shadow
-// Denoiser (gi_shadow.hlsli); gi_shadow_filter.hlsl has its spatial passes.
+// pixel towards a point on the sun's disc, then NVIDIA's NRD SIGMA shadow denoiser (shadow_denoiser.hpp;
+// gi_shadow.hlsli). The trace writes the denoiser's penumbra input and guides, and UnpackShadow turns
+// its packed output into what the sun pass reads.
 //
 // Cut-out geometry with the game's alpha (GI_GEOMETRY_ALPHA_TEXTURE) casts its own shadow, holes and
 // all. The game's shadow map keeps the shadows of cut-out geometry without it where it reaches: the
 // rays let the sun through it there, and the sun pass takes the darker of the two shadows. Beyond the
 // shadow map, where the game has no shadow, the rays take it as letting half the sun through.
-//
-// Where it deviates from the denoiser's sample, and why:
-// - The trace writes the denoiser's 8x4 tile masks itself, through groupshared memory, which works
-//   at any wave size.
-// - Motion comes from the camera, and from the game's velocity where a moving mesh drew
-//   (gi_shadow.hlsli, ReadVelocity).
-// - The temporal pass's neighbourhood and history count only pixels on the pixel's own surface
-//   (ClassifyShadowTiles).
-#include "gi_shadow.hlsli"
-// The denoiser as AMD wrote it; its bitfield helpers shift an untyped literal.
-#pragma dxc diagnostic push
-#pragma dxc diagnostic ignored "-Wambig-lit-shift"
-#include "ffx_denoiser_shadows/ffx_denoiser_shadows_tileclassification.h"
-#pragma dxc diagnostic pop
+#include "gi_shadow_sigma.hlsli"
+#include "NRD.hlsli"
 
 // How far a point lies beyond the game's shadow map: 0 inside it, 1 past its fade, as
 // SunLight_DL_CS_ES fades its shadow to lit (passes/shaders/sun_light.ps.hlsl). In view space the
@@ -37,250 +26,115 @@ float BeyondShadowMap(float3 position, float depth)
     return fade * fade;
 }
 
-groupshared uint g_TileMask;
-
-// One 8x4 tile a group: a ray a pixel, into the tile's mask. The sky and pixels past the edge count
-// as lit, so they do not keep the denoiser from skipping a lit tile.
+// A ray a pixel: the denoiser's penumbra input (NRD's IN_PENUMBRA: the occluder's distance times the
+// sun's angular radius, >= NRD_FP16_MAX where the ray reached the sun, 0 on a backfaced surface) and its
+// guides (view depth, normal and 2.5D motion). For DLSS Ray Reconstruction the ray's shadow goes straight
+// to the output.
 [numthreads(8, 4, 1)]
-void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID, uint index : SV_GroupIndex)
+void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
 {
-    if (index == 0) g_TileMask = 0;
-    GroupMemoryBarrierWithGroupSync();
-
     uint2 did = gid * uint2(8, 4) + gtid;
-    bool lit = true;
+    if (any(did >= g_Frame.dimensions.xy)) return;
+
+    float depth = g_Depth.Load(int3(did, 0));
+    float4 packedNormal = g_Normal.Load(int3(did, 0));
+    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f)
+    {
+        g_Shadow_Penumbra[did] = NRD_FP16_MAX;
+        g_Shadow_ViewZ[did] = GI_SHADOW_SKY_VIEW_Z;
+        g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(float3(0.0f, 0.0f, 1.0f), 1.0f, 0.0f);
+        g_Shadow_Motion[did] = 0.0f;
+        if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = 1.0f;
+        return;
+    }
+
+    float3 normal = DecodeNormal(packedNormal);
+    float viewZ = toLinearDepth(depth, g_Frame.nearFar.xy);
+    float2 motion;
+    float previousViewZ;
+    CameraMotionOf(did, depth, motion, previousViewZ);
+    float2 moved;
+    bool movingMesh = ObjectMotion(int2(did), moved);
+    if (movingMesh) motion = JitterUv(g_Frame.jitter.xy) - moved / g_Frame.dimensions.xy;
+    float depthChange = previousViewZ - viewZ;
+    if (movingMesh)
+    {
+        float2 lastUv = (did + 0.5f) / g_Frame.dimensions.xy + motion;
+        if (all(lastUv > 0.0f) && all(lastUv < 1.0f))
+        {
+            float lastViewZ = g_Shadow_LastViewZ[min(uint2(lastUv * g_Frame.dimensions.xy), g_Frame.dimensions.xy - 1)];
+            if (abs(lastViewZ - viewZ) < 0.1f * viewZ) depthChange = lastViewZ - viewZ;
+        }
+    }
+    g_Shadow_ViewZ[did] = viewZ;
+    g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(normal, 1.0f, 0.0f);
+    g_Shadow_Motion[did] = float4(motion, depthChange, 0.0f);
+
+    // The sun pass gives no sun at all to a pixel whose G-buffer normal faces away from the sun unless it is
+    // translucent: its ray would change nothing there, so it takes the shadow a blocked ray gives, for the denoiser
+    // too. Only pixels the pack knows to be opaque (alpha 1), and with a margin for the normals' 10 bits and the sun
+    // pass's direction, which is the last frame's. Only while path tracing: the sun passes without it that have the
+    // sky reflection (SKY_REFLECTION 1) light it by this same shadow, so a skipped pixel would lose its reflection.
+    bool facesAway = g_Frame.reconstruction.y != 0u && packedNormal.w > 5.0f / 6.0f && dot(normal, g_Frame.sunDirection.xyz) < -0.05f;
     float light = 1.0f;
-    if (all(did < g_Frame.dimensions.xy))
+    if (facesAway)
     {
-        float depth = g_Depth.Load(int3(did, 0));
-        float4 packedNormal = g_Normal.Load(int3(did, 0));
-        float3 normal = DecodeNormal(packedNormal);
-        // The sun pass gives no sun at all to a pixel whose G-buffer normal faces away from the sun unless it is
-        // translucent: its ray would change nothing there, so it takes the shadow a blocked ray gives, for the denoiser
-        // too. Only pixels the pack knows to be opaque (alpha 1), and with a margin for the normals' 10 bits and the sun
-        // pass's direction, which is the last frame's. Only while path tracing: the sun passes without it that have the
-        // sky reflection (SKY_REFLECTION 1) light it by this same shadow, so a skipped pixel would lose its reflection.
-        bool facesAway = g_Frame.reconstruction.y != 0u && packedNormal.w > 5.0f / 6.0f && dot(normal, g_Frame.sunDirection.xyz) < -0.05f;
-        if (depth > 0.0f && facesAway)
+        // Backfaced, which NRD takes as 0 (IsBackfaced): no penumbra.
+        light = 0.0f;
+        g_Shadow_Penumbra[did] = 0.0f;
+    }
+    else
+    {
+        float3 position = DepthPosition(did, depth);
+        Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
+        float3 toSun = SunSample(random.rand2());
+        float3 origin, facing;
+        float tolerance;
+        ShadowRayStart(PixelSurfaceAt(did, position, normal), toSun, origin, facing, tolerance);
+        float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
+        // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
+        // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
+        // coarse levels of detail, where a pylon's thin bars fell under the threshold.
+        float blocker, transmittance;
+        bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun),
+            random, blocker, transmittance);
+        // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
+        transmittance *= CloudShadowAt(position);
+        // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
+        light = blocked ? 0.0f : transmittance;
+        bool lit = !blocked && random.rand() < transmittance;
+        // A hit's distance to its first occluder gives the penumbra; a miss is lit, the sentinel
+        // NRD takes for no occluder. Clouds with no geometric blocker use their layer's height.
+        float occluderDistance = NRD_FP16_MAX;
+        if (!lit)
         {
-            lit = false;
-            light = 0.0f;
+            occluderDistance = blocker;
+            if (!blocked && !(blocker < NRD_FP16_MAX))
+            {
+                const float toLayer = g_Frame.sunDirection.y > 0.05f && g_Frame.cloudShadow.z > 0.0f
+                    ? max(g_Frame.cloudShadow.w - position.y, 0.0f) / g_Frame.sunDirection.y
+                    : 0.0f;
+                occluderDistance = min(toLayer, NRD_FP16_MAX * 0.5f);
+            }
+            // Keep a shadowed pixel out of NRD's backfaced sentinel (0) when the blocker touches it.
+            occluderDistance = max(occluderDistance, 1e-3f);
         }
-        else if (depth > 0.0f)
-        {
-            float3 position = DepthPosition(did, depth);
-            Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
-            float3 toSun = SunSample(random.rand2());
-            float3 origin, facing;
-            float tolerance;
-            ShadowRayStart(PixelSurfaceAt(did, position, normal), toSun, origin, facing, tolerance);
-            float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
-            // Rays to the sun run parallel: each keeps its pixel's footprint. The sun's size comes from
-            // spreading the rays over its disc; a cone widened by it as well took cut-out alpha from
-            // coarse levels of detail, where a pylon's thin bars fell under the threshold.
-            float blocker, transmittance;
-            bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, PixelCone(position, 0.0f), true, blocking, ShadowRayTowards(RayTowardsSun),
-                random, blocker, transmittance);
-            // The clouds above shade the sun as well, softly: what they let through is a chance of light, as hair and glass are.
-            transmittance *= CloudShadowAt(position);
-            // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
-            light = blocked ? 0.0f : transmittance;
-            lit = !blocked && random.rand() < transmittance;
-        }
-
-        // DLSS Ray Reconstruction denoises the image: the sun pass reads the ray as it is, with what hair and glass let
-        // through as it is too. Drawn as a coin toss, a pane's dirt boiled under it, half its pixels flipping each frame.
-        if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = light;
+        g_Shadow_Penumbra[did] = SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x);
     }
 
-    if (lit) InterlockedOr(g_TileMask, FFX_DNSR_Shadows_GetBitMaskFromPixelPosition(did));
-    GroupMemoryBarrierWithGroupSync();
-    if (index == 0) g_Shadow_Masks[FFX_DNSR_Shadows_LinearTileIndex(gid, g_Frame.dimensions.x)] = g_TileMask;
+    // DLSS Ray Reconstruction denoises the image: the sun pass reads the ray as it is, with what hair and glass let
+    // through as it is too. Drawn as a coin toss, a pane's dirt boiled under it, half its pixels flipping each frame.
+    if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = light;
 }
 
-// ---- The denoiser's temporal pass ----
-// AMD's FFX_DNSR_Shadows_TileClassification with two changes, both for what lies across an edge:
-// - The local neighbourhood that bounds a pixel's history counts only the rays of pixels on its own
-//   surface. AMD's counts every pixel within 8, whatever lies there: a sunlit character's rays lifted the
-//   history of the shaded wall behind him, and its variance let the filters blur his light onto it, a lit
-//   band along his outline 8 render pixels wide at any render scale (Mother Base, 2026-10-29).
-// - The history comes from the last frame's pixels on the pixel's own surface (ReprojectFromSurface).
-
-static const int NeighbourhoodRadius = KERNEL_RADIUS;
-static const int NeighbourhoodSize = 8 + 2 * NeighbourhoodRadius; // The tile and the kernel's reach around it
-
-groupshared float4 g_Neighbours[NeighbourhoodSize][NeighbourhoodSize]; // World position, and 1 where the ray reached the sun, 0 where not, -1 for none
-groupshared float3 g_NeighbourNormals[NeighbourhoodSize][NeighbourhoodSize];
-
-void LoadNeighbourhood(uint index, uint2 gid)
+// NRD's SIGMA shadow output is packed for precision (SIGMA_BackEnd_UnpackShadow squares it); the sun
+// pass reads the shadow itself.
+[numthreads(8, 8, 1)]
+void UnpackShadow(uint2 did : SV_DispatchThreadID)
 {
-    for (uint i = index; i < NeighbourhoodSize * NeighbourhoodSize; i += 64)
-    {
-        uint2 at = uint2(i % NeighbourhoodSize, i / NeighbourhoodSize);
-        int2 pixel = int2(gid * 8 + at) - NeighbourhoodRadius;
-        float4 neighbour = float4(0.0f, 0.0f, 0.0f, -1.0f);
-        float3 normal = 0.0f;
-        if (FFX_DNSR_Shadows_IsShadowReciever(uint2(pixel)))
-        {
-            uint tile = FFX_DNSR_Shadows_LinearTileIndex(FFX_DNSR_Shadows_GetTileIndexFromPixelPosition(pixel), g_Frame.dimensions.x);
-            bool lit = (g_Shadow_Masks[tile] & FFX_DNSR_Shadows_GetBitMaskFromPixelPosition(pixel)) != 0;
-            neighbour = float4(DepthPosition(pixel, g_Depth.Load(int3(pixel, 0))), lit ? 1.0f : 0.0f);
-            normal = DecodeNormal(g_Normal.Load(int3(pixel, 0)));
-        }
+    if (any(did >= g_Frame.dimensions.xy)) return;
 
-        g_Neighbours[at.y][at.x] = neighbour;
-        g_NeighbourNormals[at.y][at.x] = normal;
-    }
-
-    GroupMemoryBarrierWithGroupSync();
-}
-
-// AMD's 17x17 Gaussian over the rays, among the neighbours on the pixel's surface: each within 5% of the
-// pixel's distance from the other's plane. Every pixel holds 0 or 1, so the mean is the second moment too.
-// Also how many rays the mean is worth, the Gaussian's weights taken into account.
-float SurfaceNeighbourhood(uint2 gtid, out float effectiveSamples)
-{
-    int2 centre = int2(gtid) + NeighbourhoodRadius;
-    float3 position = g_Neighbours[centre.y][centre.x].xyz;
-    float3 normal = g_NeighbourNormals[centre.y][centre.x];
-    float tolerance = 0.05f * distance(position, g_Frame.eye.xyz);
-
-    float lit = 0.0f, total = 0.0f, squares = 0.0f;
-    for (int y = -NeighbourhoodRadius; y <= NeighbourhoodRadius; ++y)
-    {
-        for (int x = -NeighbourhoodRadius; x <= NeighbourhoodRadius; ++x)
-        {
-            float4 neighbour = g_Neighbours[centre.y + y][centre.x + x];
-            float3 apart = neighbour.xyz - position;
-            bool sameSurface = neighbour.w >= 0.0f && abs(dot(normal, apart)) <= tolerance
-                && abs(dot(g_NeighbourNormals[centre.y + y][centre.x + x], apart)) <= tolerance;
-            if (!sameSurface) continue;
-
-            float weight = FFX_DNSR_Shadows_KernelWeight(abs(x)) * FFX_DNSR_Shadows_KernelWeight(abs(y));
-            lit += weight * neighbour.w;
-            total += weight;
-            squares += weight * weight;
-        }
-    }
-
-    effectiveSamples = squares > 0.0f ? total * total / squares : 1.0f;
-    return total > 0.0f ? lit / total : 0.0f;
-}
-
-// The history and moments from the last frame's 2x2 pixels around where this one was, bilinear among
-// those that pass AMD's depth test (FFX_DNSR_Shadows_IsDisoccluded) each; false when none does. AMD's
-// tests the one pixel the point falls in, which with the upscaler's jitter often lay across an edge:
-// along every edge the history started over each frame and the raw rays flickered (2026-10-29, gone
-// with Jitter off).
-bool ReprojectFromSurface(uint2 did, float depth, float2 historyUv, out float history, out float3 moments)
-{
-    history = 0.0f;
-    moments = 0.0f;
-    float2 uv = (did + 0.5f) * FFX_DNSR_Shadows_GetInvBufferDimensions();
-    float2 ndc = (2.0f * uv - 1.0f) * float2(1.0f, -1.0f);
-    float4 clip = mul(FFX_DNSR_Shadows_GetReprojectionMatrix(), float4(ndc, depth, 1.0f));
-    float linearDepth = FFX_DNSR_Shadows_GetLinearDepth(did, clip.z / clip.w);
-    float3 position = DepthPosition(did, depth);
-    float alignment = pow(1.0f - dot(normalize(g_Frame.eye.xyz - position), FFX_DNSR_Shadows_ReadNormals(did)), 8);
-    float tolerance = lerp(1e-2f, 1e-1f, alignment);
-
-    float2 at = historyUv * ShadowSize() - 0.5f;
-    int2 corner = int2(floor(at));
-    float2 fraction = at - corner;
-    float total = 0.0f;
-    for (int i = 0; i < 4; ++i)
-    {
-        int2 offset = int2(i & 1, i >> 1);
-        int2 tap = corner + offset;
-        if (any(tap < 0) || any(tap >= ShadowSize())) continue;
-
-        float previousDepth = FFX_DNSR_Shadows_GetLinearDepth(tap, g_Shadow_Depths[1][tap]);
-        if (abs(previousDepth - linearDepth) / linearDepth >= tolerance) continue;
-
-        float2 axes = lerp(1.0f - fraction, fraction, float2(offset));
-        float weight = axes.x * axes.y;
-        history += weight * g_Shadow_History[tap].x;
-        moments += weight * g_Shadow_Moments[1][tap];
-        total += weight;
-    }
-
-    if (total < 0.01f)
-    {
-        moments = 0.0f;
-        return false;
-    }
-
-    history /= total;
-    moments /= total;
-    return true;
-}
-
-// An 8x8 tile a group. It also keeps this frame's depth for the next.
-[numthreads(64, 1, 1)]
-void ClassifyShadowTiles(uint index : SV_GroupIndex, uint2 gid : SV_GroupID)
-{
-    uint2 gtid = FFX_DNSR_Shadows_RemapLane8x8(index); // A 2x2 region a quad, for QuadReadAcross
-    uint2 did = gid * 8 + gtid;
-    if (all(did < g_Frame.dimensions.xy)) g_Shadow_Depths[0][did] = g_Depth.Load(int3(did, 0));
-
-    bool isShadowReceiver = FFX_DNSR_Shadows_IsShadowReciever(did);
-    if (FFX_DNSR_Shadows_ThreadGroupAllTrue(!isShadowReceiver))
-    {
-        FFX_DNSR_Shadows_ClearTargets(did, gtid, gid, 0.0f, isShadowReceiver, false);
-        return;
-    }
-
-    // Tiles whose rays all reached the sun, or none, around as far as the filters reach, need no denoising.
-    bool allInLight, allInShadow;
-    FFX_DNSR_Shadows_SearchSpatialRegion(gid, allInLight, allInShadow);
-    if (FFX_DNSR_Shadows_ThreadGroupAllTrue(allInLight || allInShadow))
-    {
-        FFX_DNSR_Shadows_ClearTargets(did, gtid, gid, allInLight ? 1.0f : 0.0f, isShadowReceiver, allInLight);
-        return;
-    }
-
-    FFX_DNSR_Shadows_WriteTileMetaData(gid, gtid, false, false);
-
-    float depth = FFX_DNSR_Shadows_ReadDepth(did);
-    float2 velocity = FFX_DNSR_Shadows_GetClosestVelocity(did, depth); // While every lane runs
-    LoadNeighbourhood(index, gid);
-    float effectiveSamples;
-    float mean = SurfaceNeighbourhood(gtid, effectiveSamples);
-    if (!isShadowReceiver)
-    {
-        FFX_DNSR_Shadows_WriteReprojectionResults(did, 0.0f);
-        FFX_DNSR_Shadows_WriteMoments(did, 0.0f);
-        return;
-    }
-
-    uint tile = FFX_DNSR_Shadows_LinearTileIndex(FFX_DNSR_Shadows_GetTileIndexFromPixelPosition(did), g_Frame.dimensions.x);
-    float current = (g_Shadow_Masks[tile] & FFX_DNSR_Shadows_GetBitMaskFromPixelPosition(did)) ? 1.0f : 0.0f;
-
-    // This pixel's moments over time, unless what it showed last frame lay elsewhere.
-    float2 historyUv = (did + 0.5f) * FFX_DNSR_Shadows_GetInvBufferDimensions() - velocity;
-    float surfaceHistory;
-    float3 previousMoments;
-    bool hasHistory = ReprojectFromSurface(did, depth, historyUv, surfaceHistory, previousMoments);
-    float samples = previousMoments.z + 1.0f;
-    float newMean = previousMoments.x + (current - previousMoments.x) / samples;
-    float newSquares = previousMoments.y + (current - previousMoments.x) * (current - newMean);
-    float variance = samples > 1.0f ? newSquares / (samples - 1.0f) : 1.0f;
-    float3 moments = float3(newMean, newSquares, samples);
-
-    // The history, clamped to the neighbourhood; the further off, the fewer of its samples count. The
-    // neighbourhood's spread has the most its mean can be off by chance added (p (1 - p) / n at its
-    // worst): the few rays of a thin edge's surface often agree, and a spread of 0 threw its history away.
-    float spatialVariance = max(mean - mean * mean, 0.0f) + 0.25f / effectiveSamples;
-    float deviation = sqrt(spatialVariance);
-    float previous = FFX_DNSR_Shadows_IsFirstFrame() ? current : hasHistory ? surfaceHistory : FFX_DNSR_Shadows_ReadHistory(historyUv);
-    float clamped = clamp(previous, mean - 0.5f * deviation, mean + 0.5f * deviation);
-    float discontinuity = (previous - mean) / max(0.5f * deviation, 0.001f);
-    moments.z *= exp(-discontinuity * discontinuity / 20.0f);
-    if (moments.z < 16.0f) variance = max(variance, spatialVariance) * max(16.0f - moments.z, 1.0f);
-
-    float historyWeight = sqrt(max(8.0f - moments.z, 0.0f) / 8.0f);
-    FFX_DNSR_Shadows_WriteReprojectionResults(did, float2(lerp(clamped, current, lerp(0.05f, 1.0f, historyWeight)), variance));
-    FFX_DNSR_Shadows_WriteMoments(did, moments);
+    g_Shadow_Output[did] = SIGMA_BackEnd_UnpackShadow(g_Shadow_Denoised[did]);
 }
 
 // ---- Diagnostics: the shadow debug view and probe ----
@@ -468,8 +322,7 @@ void ProbeShadows(uint index : SV_GroupIndex)
                 }
             }
 
-            uint tile = FFX_DNSR_Shadows_LinearTileIndex(FFX_DNSR_Shadows_GetTileIndexFromPixelPosition(centre), g_Frame.dimensions.x);
-            bool rayLit = (g_Shadow_Masks[tile] & FFX_DNSR_Shadows_GetBitMaskFromPixelPosition(centre)) != 0;
+            bool rayLit = g_Shadow_Penumbra[centre] >= NRD_FP16_MAX;
             probe.shadow = float4(g_Shadow_Output[centre], rayLit ? 1.0f : 0.0f, 0.0f, 0.0f);
             // The camera's ray through the centre pixel, as the scene view traces it.
             float3 farPoint = DepthPosition(centre, 1e-6f);
