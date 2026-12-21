@@ -31,6 +31,7 @@ bool installed{};
 std::mutex requestMutex;
 Size requestedRender, requestedDisplay;
 std::atomic<std::uint64_t> currentSize{}; // width | height << 32
+std::atomic<std::uint64_t> chosenSize{};  // width | height << 32
 // Render thread only: what the engine chose itself, and what the step last wrote.
 std::uint32_t engineWanted[2]{}, written[2]{};
 
@@ -55,6 +56,7 @@ void rendererStep(std::uint8_t* renderer)
     {
         engineWanted[0] = wanted[0];
         engineWanted[1] = wanted[1];
+        chosenSize = pack({engineWanted[0], engineWanted[1]});
     }
 
     // A request planned for another display size waits for the add-on's next plan. With FollowDisplay
@@ -114,5 +116,10 @@ void request(Size render, Size display) noexcept
 Size current() noexcept
 {
     return unpack(currentSize.load());
+}
+
+Size chosen() noexcept
+{
+    return unpack(chosenSize.load());
 }
 }

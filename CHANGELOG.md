@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Upscaling in borderless at a lower resolution now targets the chosen resolution.** When the game's window was larger than
+  the resolution set in its settings, the upscaler and the UI took the window's size as their output; they now follow the
+  chosen resolution, as DLAA and the game itself do, and the game stretches the frame to the window.
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the

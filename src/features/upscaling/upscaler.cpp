@@ -73,7 +73,8 @@ struct ObjectVelocity
 // wherever there is no HUD, which is how frame generation tells the HUD apart.
 struct Hudless
 {
-    unsigned width{}, height{};
+    unsigned width{}, height{}; // The upscaler's output size
+    unsigned targetWidth{}, targetHeight{}; // The back buffer's
     ComPtr<ID3D11Texture2D> source, target;
     ComPtr<ID3D11ShaderResourceView> sourceView; // As GammaControl reads the scene target: sRGB, or float
     ComPtr<ID3D11RenderTargetView> targetView;   // As GammaControl writes the back buffer: sRGB, or R10G10B10A2 with HDR
@@ -239,6 +240,10 @@ Target dofGuideTarget; // Ray Reconstruction's depth of field guide
 ComPtr<ID3D11Resource> depthResource, sceneResource;
 ComPtr<ID3D11ShaderResourceView> depthView, sceneView;
 Ngx ngx;
+// The swap chain's size, which is also the renderer's display size.
+UINT displaySize[2]{};
+// The size the upscaler outputs and the UI draws at: the engine's chosen resolution, below the swap
+// chain in borderless at a lower resolution.
 UINT outputSize[2]{};
 std::optional<RenderSizePlan> plan;
 // The UI target holds this frame's image: the grading, the 2D pass and GammaControl can draw on it.
@@ -407,7 +412,7 @@ void drawHudless(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call
     context->OMGetRenderTargets(1, backBuffer.GetAddressOf(), depth.GetAddressOf());
     const auto output = textureDesc(backBuffer.Get());
     const auto format = hdr::active() ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
-    if (output.Width != target->width || output.Height != target->height || output.Format != format) return;
+    if (output.Width != target->targetWidth || output.Height != target->targetHeight || output.Format != format) return;
 
     ComPtr<ID3D11ShaderResourceView> scene;
     context->PSGetShaderResources(0, 1, scene.GetAddressOf());
@@ -466,14 +471,19 @@ void ensureTarget(Target& target, UINT width, UINT height, DXGI_FORMAT format, c
 // draw it. Holders of the previous one keep it until they are done.
 void ensureHudless()
 {
-    if (!frameGeneration || !device || !outputSize[0] || !outputSize[1]) return;
+    if (!frameGeneration || !device || !outputSize[0] || !outputSize[1] || !displaySize[0] || !displaySize[1]) return;
 
     std::lock_guard lock(hudlessMutex);
-    if (hudlessFailed || (hudless && hudless->width == outputSize[0] && hudless->height == outputSize[1])) return;
+    if (hudlessFailed
+        || (hudless && hudless->width == outputSize[0] && hudless->height == outputSize[1] && hudless->targetWidth == displaySize[0]
+            && hudless->targetHeight == displaySize[1]))
+        return;
 
     auto created = std::make_shared<Hudless>();
     created->width = outputSize[0];
     created->height = outputSize[1];
+    created->targetWidth = displaySize[0];
+    created->targetHeight = displaySize[1];
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = created->width;
     desc.Height = created->height;
@@ -490,6 +500,8 @@ void ensureHudless()
     // The target holds the back buffer's bits; Streamline reads it as R8G8B8A8_UNORM, as the real swap
     // chain holds them, or R10G10B10A2_UNORM with HDR (frame_generation.cpp).
     D3D11_TEXTURE2D_DESC target = desc;
+    target.Width = created->targetWidth;
+    target.Height = created->targetHeight;
     target.Format = hdrOn ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_TYPELESS;
     target.BindFlags = D3D11_BIND_RENDER_TARGET;
     target.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
@@ -507,7 +519,11 @@ void ensureHudless()
     }
 
     hudless = std::move(created);
-    log("Created the hudless texture at " + std::to_string(outputSize[0]) + "x" + std::to_string(outputSize[1]) + " for frame generation.");
+    log("Created the hudless texture at " + std::to_string(outputSize[0]) + "x" + std::to_string(outputSize[1])
+        + (created->width == created->targetWidth && created->height == created->targetHeight
+                ? ""
+                : " into " + std::to_string(created->targetWidth) + "x" + std::to_string(created->targetHeight))
+        + " for frame generation.");
 }
 
 // The colour DLSS receives has the game's white at 1, tone-mapped or, in the float scene, linear light, so the
@@ -1552,15 +1568,31 @@ void watchUiFill()
         + " frames in a row; until the window size changes, the game draws its UI at its render size, as in exclusive fullscreen.");
 }
 
+// The game's own resolution when it has chosen one; the swap chain's before that. In borderless at a
+// lower resolution than the desktop the engine's scene is smaller than the back buffer, and the
+// upscaler and the UI follow the game's resolution, as the game itself stretches the frame.
+void updateOutputReference()
+{
+    const auto reference = outputReferenceSize(render_scale::chosen(), {displaySize[0], displaySize[1]});
+    if (reference.width == outputSize[0] && reference.height == outputSize[1]) return;
+
+    uiFillWatch.reset();
+    outputSize[0] = reference.width;
+    outputSize[1] = reference.height;
+    ui_redirect::setOutputSize(outputSize[0], outputSize[1]);
+}
+
 // Chooses the render size for the selected mode and asks the engine for it; Off and DLAA leave the
 // engine its own. On the immediate context's thread, once per frame.
 void updatePlan()
 {
+    updateOutputReference();
     const auto setup = currentConfiguration();
     const auto& wanted = setup.upscaling;
     // Ray Reconstruction asks for many more jitter positions than DLSS: at least 32.
     const int leastPhases = wanted.upscaler == Upscaler::Dlss && wanted.rayReconstruction && !reconstructionFailure ? 32 : 0;
-    if (!setup.supportedBuild || failed || !upscales(wanted.mode) || !render_scale::hooked() || !outputSize[0] || !outputSize[1])
+    if (!setup.supportedBuild || failed || !upscales(wanted.mode) || !render_scale::hooked() || !outputSize[0] || !outputSize[1] || !displaySize[0]
+        || !displaySize[1])
     {
         plan.reset();
         jitterPhases = std::max(camera::jitterPhases(1.0f), leastPhases);
@@ -1588,7 +1620,7 @@ void updatePlan()
     const float scale = static_cast<float>(plan->render.width) / static_cast<float>(plan->output.width);
     jitterPhases = std::max(camera::jitterPhases(scale), leastPhases);
     targetMipBias = mipBias(scale);
-    render_scale::request(plan->render, plan->output);
+    render_scale::request(plan->render, {displaySize[0], displaySize[1]});
 }
 
 // Fox Engine's material samplers repeat their textures; the screen-space passes sample with point or
@@ -1724,14 +1756,10 @@ void detach() noexcept
 
 void setOutputSize(unsigned width, unsigned height) noexcept
 {
-    {
-        std::lock_guard lock(executionMutex);
-        if (width != outputSize[0] || height != outputSize[1]) uiFillWatch.reset();
-        outputSize[0] = width;
-        outputSize[1] = height;
-    }
-
-    ui_redirect::setOutputSize(width, height);
+    std::lock_guard lock(executionMutex);
+    displaySize[0] = width;
+    displaySize[1] = height;
+    updateOutputReference();
 }
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
