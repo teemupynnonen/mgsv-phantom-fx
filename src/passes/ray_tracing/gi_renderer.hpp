@@ -146,6 +146,7 @@ struct Frame
     bool debugShadows{};
     bool shadowStarts{};     // The debug view: where the shadow rays leave each pixel (ShadowStartColor)
     bool twoSidedShadows{};  // Diagnostics: rays towards lights blocked by every surface from both sides, as until 2026-10-26
+    bool ffxShadowDenoiser{}; // Diagnostics: the old AMD FidelityFX shadow denoiser in place of NRD SIGMA
     bool mainViewCastsSun{}; // Diagnostics: main-view-only meshes with a sun stand-in block the sun (GI_GEOMETRY_STOOD_IN)
     std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     LightDebugView lightDebugView{}; // Diagnostics, with textures.lightDebug

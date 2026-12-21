@@ -119,6 +119,9 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 // The light's denoiser (gi_denoiser.cpp) takes pixels nearer than its range; the sky's view depth lies beyond.
 #define GI_LIGHT_DENOISING_RANGE 1e5f
 #define GI_LIGHT_SKY_VIEW_Z 1e6f
+// The sun shadow denoiser (shadow_denoiser.cpp) takes pixels nearer than its range; the sky's view depth lies beyond.
+#define GI_SHADOW_DENOISING_RANGE 1e5f
+#define GI_SHADOW_SKY_VIEW_Z 1e6f
 // The denoiser's material for the game's foliage (the other pixels' is 0), which it takes as strands
 // (gi_denoiser.cpp).
 #define GI_LIGHT_FOLIAGE_MATERIAL 1.0f
@@ -211,8 +214,8 @@ struct GIFrameConstants
     float4 hashSamples;       // x: most samples; y: chance a multibounce ray is not traced; z: most multibounce samples; w: tile cell ratio
     // The sun's ray-traced shadows (gi_shadow.hlsl).
     float4 shadowRange;  // The game's shadow map range (cPSLight): x: centre depth (c8.x); y: start distance (c8.y); z: fade rate (c6.x); w: 1 once known
-    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start
-    // Scalability: rays a pixel from the menu's ray-quality choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
+    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start of the FidelityFX denoiser
+    // Scalability: rays a pixel from the menu's ray-count choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
     // y: path tracing's reflection rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: lights path tracing's lamps pick
     // (TraceLampLight, 1 to 4); w: unused.
     uint4 rayCounts;
