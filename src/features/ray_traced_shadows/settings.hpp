@@ -7,6 +7,7 @@ namespace phantom_fx
 struct RayTracedShadows
 {
     bool on{};
+    int raysPerPixel{1};
     bool withGameShadows{};
 
     bool operator==(const RayTracedShadows&) const = default;

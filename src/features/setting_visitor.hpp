@@ -86,6 +86,7 @@ struct ChoiceInfo
     bool enabled{true};
     bool isRaySetting{}; // As a toggle's
     bool isItemValue{};  // The value on its item's line, for a feature without a switch
+    std::span<const Effect> shownIn; // Other features' items it shows in, when its own feature has none
 };
 
 class SettingVisitor

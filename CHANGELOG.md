@@ -2,8 +2,16 @@
 
 ## Unreleased
 
-- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
-  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
+- **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
+  patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
+  end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
+  volumes hold still everywhere, and the lamps' bounds are worked out without it as before.
+- **Ray-traced shadows no longer draw stray dark triangles on Intel Arc.** Some ray hits there named the wrong
+  triangle, so a rock face or a patch of road took its shadow from somewhere else; those pixels now trace their
+  shadow from the surface the game drew.
+- **Ray-traced sun shadows now use NVIDIA's NRD shadow denoiser.** The sun's shadow rays go through NRD's SIGMA
+  denoiser, the same library the bounced light uses, instead of AMD's FidelityFX denoiser, so one denoiser library
+  handles both the bounced light and the sun's shadows.
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
@@ -13,6 +21,12 @@
   report's log shows where things stopped.
 - **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
   missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
+- **Ray counts are now named for what they count and come first.** **Bounce light** shows **Ray count**, **Lamp
+  shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
+  **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
+  GPUs.
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 
 ## 2.1.0
 

@@ -614,11 +614,11 @@ void diagnostic(DevKitScript* script, std::string_view rest)
     std::string name;
     int value{};
     auto diagnostics = core::currentDiagnostics();
-    const std::pair<std::string_view, bool*> flags[]{{"show_scene", &diagnostics.showTracedScene}, {"two_sided_shadows", &diagnostics.twoSidedShadows},
+    const std::pair<std::string_view, bool*> flags[]{{"show_scene", &diagnostics.showTracedScene}, {"two_sided_shadows", &diagnostics.twoSidedShadows}, {"ffx_shadow_denoiser", &diagnostics.ffxShadowDenoiser},
         {"no_jitter", &diagnostics.noJitter}, {"main_view_sun", &diagnostics.mainViewCastsSun}, {"skip_ui_fill", &diagnostics.skipUiFill}};
     if (!(arguments >> name >> value))
     {
-        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
+        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|ffx_shadow_denoiser|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
         return;
     }
 
@@ -638,7 +638,7 @@ void diagnostic(DevKitScript* script, std::string_view rest)
     }
     else
     {
-        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
+        say(script, "error: diagnostic debug_view|show_scene|two_sided_shadows|ffx_shadow_denoiser|stand_in_lamps|no_jitter|skip_ui_fill|cache_reach|cache_samples|light_bounces|light_hit_light|river_light|ground_relief_view <value>\n");
         return;
     }
 

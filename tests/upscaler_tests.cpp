@@ -83,9 +83,10 @@ void settingsPersist(const fs::path& root)
     expect(!fs::exists(path), "Loading defaults must not create a settings file.");
 
     const Settings chosen{.upscaling = {.upscaler = Upscaler::Fsr, .mode = Mode::Off, .dlssPreset = Preset::J, .sharpness = 0.5f},
-        .frameGeneration = {.mode = FrameGenerationMode::X3}, .sun = {.diameterDegrees = 1.25f}, .rayTracedShadows = {.on = true, .withGameShadows = true}, .softShadows = {.on = true},
+        .frameGeneration = {.mode = FrameGenerationMode::X3}, .sun = {.diameterDegrees = 1.25f}, .rayTracedShadows = {.on = true, .raysPerPixel = 4, .withGameShadows = true}, .softShadows = {.on = true},
         .contactShadows = {.on = true, .shape = {.contrast = 2, .reachPixels = 40, .thickness = 0.01f, .fadeMetres = 300}},
-        .rayTracedLights = {.on = true, .shadowRaysPerPixel = 8, .flashlightBrightness = 3.5f}, .globalIllumination = {.raysPerLightPixel = 4}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
+        .rayTracedLights = {.on = true, .shadowRaysPerPixel = 8, .flashlightBrightness = 3.5f}, .globalIllumination = {.raysPerLightPixel = 4},
+        .pathTracing = {.on = true, .reflectionRays = 4, .lampRays = 1}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
         .indirectLight = {.on = true, .radius = 0.9f, .strength = 0.5f}, .volumetricFog = {.on = true}, .physicalSky = {.on = true, .haze = 0.5f},
         .frameRate = {.unlocked = true}};
     saveSettings(path, chosen);
@@ -145,7 +146,9 @@ void settingsPersist(const fs::path& root)
              Settings{.upscaling = {.dlssPreset = static_cast<Preset>(7)}}, Settings{.upscaling = {.sharpness = std::numeric_limits<float>::quiet_NaN()}},
              Settings{.upscaling = {.sharpness = 2}}, Settings{.upscaling = {.customRenderScale = 2}},
              Settings{.frameGeneration = {.mode = FrameGenerationMode::Count}}, Settings{.sun = {.diameterDegrees = 0}},
-             Settings{.globalIllumination = {.raysPerLightPixel = 3}}, Settings{.ambientOcclusion = {.radiusMetres = 0}},
+             Settings{.rayTracedShadows = {.raysPerPixel = 3}}, Settings{.pathTracing = {.reflectionRays = 3}},
+             Settings{.pathTracing = {.lampRays = 3}}, Settings{.globalIllumination = {.raysPerLightPixel = 3}},
+             Settings{.ambientOcclusion = {.radiusMetres = 0}},
              Settings{.ambientOcclusion = {.strength = 4}}, Settings{.indirectLight = {.radius = 20}}, Settings{.indirectLight = {.strength = -1}}})
         expect(saveRejected(path, chosen, invalid), "Invalid settings cannot replace valid saved ones.");
 }
