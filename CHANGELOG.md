@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Reflections are one ray by default, with Path-traced as a scalability option.** **Ray-traced** quality casts one ray a
+  pixel and shades its hit from the bounce light's cache, glowing surfaces or the sky, without shadow rays or bounces, so it
+  does not depend on Direct lighting, Self-lit surfaces or Steady rough reflections. **Path-traced** keeps the previous
+  multi-bounce reflections, reflections in reflections and bounced light inside them, and is where **Steady rough
+  reflections** now lives.
 - **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
   and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
   which keep their switch in a separate **Direct lighting** item. Ray-traced reflections no longer need a path

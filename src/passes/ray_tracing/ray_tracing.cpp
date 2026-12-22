@@ -88,7 +88,8 @@ struct Options
 
     bool logOften{};   // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
     bool selfLit{true}; // Self-lit meshes light what is around them (Direct lighting's switch)
-    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's
+    bool tracesRoughHits{}; // In path-traced mode, a rough surface's reflection traces its hits' light, not the cache's
+    bool pathTracedReflections{}; // Reflections continue through bounces; without, one ray and the light cache
 };
 
 // MotionBlurCameraVelocity reads the game's velocity for its moving meshes here, right after the
@@ -868,7 +869,8 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     // Self-lit meshes glow wherever the rays see them; they light others, diffusely, only through Direct lighting.
     frame.emissionScale = traces.isDirectLighting || traces.isReflecting ? SelfLitShare * LightScale : 0;
     frame.selfLitLights = traces.isDirectLighting && options.selfLit;
-    frame.tracesRoughHits = options.tracesRoughHits;
+    frame.tracesRoughHits = options.tracesRoughHits && options.pathTracedReflections;
+    frame.pathTracedReflections = options.pathTracedReflections;
     frame.emissionCap = MostEmission * LightScale;
     frame.selfLight = remaster::tuneFileSelfLight;
     frame.selfLightVersion = remaster::rulesVersion();
@@ -1031,6 +1033,7 @@ void configure(const Configuration& configuration) noexcept
         .logOften = diagnostics.logGlobalIlluminationOften,
         .selfLit = settings.directLighting.selfLit,
         .tracesRoughHits = settings.rayTracedReflections.tracesRoughHits,
+        .pathTracedReflections = settings.rayTracedReflections.mode == ReflectionMode::PathTraced,
     };
 
     latch.set(options);
