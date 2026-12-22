@@ -107,7 +107,7 @@ test)
     "$0" shell bash -lc 'set -euo pipefail; preset="$1"; shift
         cmake --build "/build/$preset" "$@"
         # Wine lacks ID3D11Device::CreateFence, which d3d12_host opens its shared fence with.
-        ctest --test-dir "/build/$preset" --output-on-failure -E "^d3d12_host$"' _ "$preset" "$@"
+        ctest --test-dir "/build/$preset" --output-on-failure --no-tests=error -E "^d3d12_host$"' _ "$preset" "$@"
     ;;
 shell)
     shift
