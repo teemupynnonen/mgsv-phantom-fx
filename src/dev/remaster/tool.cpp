@@ -16,7 +16,7 @@
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
-#include <cctype>
+#include <charconv>
 #include <cmath>
 #include <filesystem>
 #include <format>
@@ -145,6 +145,29 @@ void replayDraw(void* state, const std::uint64_t* packet, std::uint32_t first, s
 {
     lastDrawn[*packet & PacketMaterialBits].store(game_loop::currentFrame(), std::memory_order_relaxed);
     originalReplay(state, packet, first, second);
+}
+
+// A whole word as a number, nothing when it is not one: a mistyped line must not throw into the DevKit.
+template <class T, class... Base> std::optional<T> parsedWord(std::string_view word, Base... base)
+{
+    T value{};
+    const auto [stop, error] = std::from_chars(word.data(), word.data() + word.size(), value, base...);
+    if (error != std::errc{} || stop != word.data() + word.size()) return std::nullopt;
+
+    return value;
+}
+
+std::optional<std::uint64_t> parsedHash(std::string_view word)
+{
+    return parsedWord<std::uint64_t>(word, 16);
+}
+
+std::optional<std::array<float, 3>> parsedOffset(std::string_view x, std::string_view y, std::string_view z)
+{
+    const auto dx = parsedWord<float>(x), dy = parsedWord<float>(y), dz = parsedWord<float>(z);
+    if (!dx || !dy || !dz || !std::isfinite(*dx) || !std::isfinite(*dy) || !std::isfinite(*dz)) return std::nullopt;
+
+    return std::array<float, 3>{*dx, *dy, *dz};
 }
 
 bool isDrawnNow(std::uint32_t poolRow)
@@ -876,7 +899,9 @@ void resetLamp(const LampRow& lamp, std::optional<std::uint64_t> prefab)
     auto prefabs = *prefabsInForce();
     auto lamps = *lampsInForce();
     const auto candidates = prefabCandidatesOf(lamp.at);
-    const auto chosen = prefab ? std::ranges::find(candidates, *prefab, &PrefabCandidate::model) : candidates.begin();
+    auto chosen = prefab ? std::ranges::find(candidates, *prefab, &PrefabCandidate::model) : candidates.end();
+    // With none picked, the one with a rule, as the panel shows it.
+    if (chosen == candidates.end()) chosen = std::ranges::find(candidates, true, &PrefabCandidate::hasRule);
     const auto prefabRule = chosen != candidates.end() ? prefabRuleOf(prefabs, *chosen) : prefabs.end();
     const auto lampRule = lampRuleOf(lamps, lamp);
     if (prefabRule == prefabs.end() && lampRule == lamps.end()) return;
@@ -1270,50 +1295,6 @@ std::string runLine(std::string_view line)
         return std::format("lamp {} brightness {}\n", number, lampRowsOf(mark)[number - 1].brightness);
     }
 
-    if (command == "candidates")
-    {
-        std::size_t number{};
-        const auto rows = lampRowsOf(mark);
-        if (!(words >> number) || number < 1 || number > rows.size()) return "error: candidates <lamp>\n";
-
-        auto candidates = prefabCandidatesOf(rows[number - 1].at);
-        if (candidates.empty())
-        {
-            const auto placements = prefabPlacements();
-            const auto& at = rows[number - 1].at;
-            struct Near
-            {
-                float distance;
-                std::uint64_t model;
-                std::array<float, 3> origin, local, low, high;
-                bool hasBox;
-            };
-            std::vector<Near> nearest;
-            for (const auto& p : *placements)
-            {
-                const auto local = toLocal(p.transform, at);
-                if (!local) continue;
-                const std::array<float, 3> origin{p.transform[3], p.transform[7], p.transform[11]};
-                const float dx = origin[0] - at[0], dy = origin[1] - at[1], dz = origin[2] - at[2];
-                const float d = p.hasBox ? distanceToBox(p, at) : std::sqrt(dx * dx + dy * dy + dz * dz);
-                nearest.push_back({d, p.model, origin, *local, p.boxLow, p.boxHigh, p.hasBox});
-            }
-            std::ranges::partial_sort(nearest, nearest.begin() + std::min<std::size_t>(nearest.size(), 8), [](const Near& a, const Near& b) { return a.distance < b.distance; });
-            std::string text = std::format("placements {} ({} with box), nearest 8:\n", placements->size(),
-                std::ranges::count_if(*placements, [](const PrefabPlacement& p) { return p.hasBox; }));
-            for (std::size_t i = 0; i < nearest.size() && i < 8; ++i)
-                text += std::format("  model {:x} origin ({:.2f} {:.2f} {:.2f}) local ({:.2f} {:.2f} {:.2f}) d {:.2f} box {} [{:.2f},{:.2f}] [{:.2f},{:.2f}] [{:.2f},{:.2f}]\n",
-                    nearest[i].model, nearest[i].origin[0], nearest[i].origin[1], nearest[i].origin[2], nearest[i].local[0], nearest[i].local[1], nearest[i].local[2], nearest[i].distance,
-                    nearest[i].hasBox, nearest[i].low[0], nearest[i].high[0], nearest[i].low[1], nearest[i].high[1], nearest[i].low[2], nearest[i].high[2]);
-            return text;
-        }
-        std::string text;
-        for (std::size_t i = 0; i < candidates.size() && i < 12; ++i)
-            text += std::format("{} model {:x} at ({:.2f} {:.2f} {:.2f}) {:.2f} m from box, volume {:.2f}{}\n", i + 1, candidates[i].model, candidates[i].at[0],
-                candidates[i].at[1], candidates[i].at[2], candidates[i].distance, candidates[i].boxVolume, candidates[i].hasRule ? " moved" : "");
-        return text;
-    }
-
     if (command == "prefabat" || command == "moveat")
     {
         float x{}, y{}, z{};
@@ -1332,25 +1313,20 @@ std::string runLine(std::string_view line)
 
         std::vector<std::string> rest;
         for (std::string word; words >> word;) rest.push_back(word);
-        float dx{}, dy{}, dz{};
-        if (rest.size() == 3 || rest.size() == 4)
+        const auto usage = "error: moveat <x> <y> <z> [model] <dx> <dy> <dz>\n";
+        if (rest.size() != 3 && rest.size() != 4) return usage;
+        if (rest.size() == 4)
         {
-            std::string modelText;
-            if (rest.size() == 4)
-            {
-                modelText = rest.front();
-                rest.erase(rest.begin());
-                if (!std::ranges::all_of(modelText, [](unsigned char c) { return std::isxdigit(c) != 0; })) return "error: moveat <x> <y> <z> [model] <dx> <dy> <dz>\n";
-                const std::uint64_t model = std::stoull(modelText, nullptr, 16);
-                const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
-                if (found == candidates.end()) return "error: no such prefab within 2 m of that place\n";
-                candidates = {*found};
-            }
-            dx = std::stof(rest[0]);
-            dy = std::stof(rest[1]);
-            dz = std::stof(rest[2]);
+            const auto model = parsedHash(rest.front());
+            if (!model) return usage;
+            rest.erase(rest.begin());
+            const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == *model; });
+            if (found == candidates.end()) return "error: no such prefab within a metre of that place\n";
+            candidates = {*found};
         }
-        else return "error: moveat <x> <y> <z> [model] <dx> <dy> <dz>\n";
+        const auto offset = parsedOffset(rest[0], rest[1], rest[2]);
+        if (!offset) return usage;
+        const auto [dx, dy, dz] = *offset;
 
         const auto& candidate = candidates.front();
         editPrefab(candidate, {dx, dy, dz});
@@ -1362,17 +1338,19 @@ std::string runLine(std::string_view line)
     {
         float x{}, y{}, z{}, wx{}, wy{}, wz{};
         std::string modelText;
-        if (!(words >> x >> y >> z >> modelText >> wx >> wy >> wz)) return "error: moveworldat <x> <y> <z> <model> <wx> <wy> <wz>\n";
+        const auto usage = "error: moveworldat <x> <y> <z> <model> <wx> <wy> <wz>\n";
+        if (!(words >> x >> y >> z >> modelText >> wx >> wy >> wz)) return usage;
         const std::array<float, 3> at{x, y, z};
-        const std::uint64_t model = std::stoull(modelText, nullptr, 16);
+        const auto model = parsedHash(modelText);
+        if (!model) return usage;
         const auto candidates = prefabCandidatesOf(at);
-        const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
+        const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == *model; });
         if (found == candidates.end()) return "error: no such prefab within a metre of that place\n";
 
         std::array<float, 3> localOffset{};
         for (const auto& placement : *prefabPlacements())
         {
-            if (placement.model != model) continue;
+            if (placement.model != *model) continue;
             const auto local = toLocal(placement.transform, at);
             if (!local || !isLampAt(*local, found->at)) continue;
             const auto moved = toLocal(placement.transform, {at[0] + wx, at[1] + wy, at[2] + wz});
@@ -1388,42 +1366,41 @@ std::string runLine(std::string_view line)
 
     if (command == "move")
     {
-        std::size_t number{}, modelNumber{};
-        float dx{}, dy{}, dz{};
+        std::size_t number{};
         const auto rows = lampRowsOf(mark);
-        if (!(words >> number)) return "error: move <lamp> [model index] <dx> <dy> <dz>\n";
+        const auto usage = "error: move <lamp> [model] <dx> <dy> <dz>\n";
+        if (!(words >> number)) return usage;
         if (number < 1 || number > rows.size()) return "error: no such lamp\n";
 
         auto candidates = prefabCandidatesOf(rows[number - 1].at);
         if (candidates.empty()) return "no prefab box holds this lamp\n";
-        // move <lamp> [x y z]: three numbers, or a model's hash (or 1-based list number) and three numbers.
+        // The model is its hash, or its 1-based place in prefabat's list.
         std::vector<std::string> rest;
         for (std::string word; words >> word;) rest.push_back(word);
-        if (rest.size() == 3)
-        {
-            dx = std::stof(rest[0]);
-            dy = std::stof(rest[1]);
-            dz = std::stof(rest[2]);
-        }
-        else if (rest.size() == 4)
+        if (rest.size() != 3 && rest.size() != 4) return usage;
+        if (rest.size() == 4)
         {
             std::uint64_t model{};
-            const bool isHash = std::ranges::all_of(rest[0], [](unsigned char c) { return std::isxdigit(c) != 0; }) && rest[0].size() >= 6;
-            if (isHash) model = std::stoull(rest[0], nullptr, 16);
+            if (rest.front().size() >= 6)
+            {
+                const auto hash = parsedHash(rest.front());
+                if (!hash) return usage;
+                model = *hash;
+            }
             else
             {
-                modelNumber = std::stoul(rest[0]);
-                if (modelNumber < 1 || modelNumber > candidates.size()) return "error: no such candidate\n";
-                model = candidates[modelNumber - 1].model;
+                const auto index = parsedWord<std::size_t>(rest.front());
+                if (!index || *index < 1 || *index > candidates.size()) return "error: no such candidate\n";
+                model = candidates[*index - 1].model;
             }
+            rest.erase(rest.begin());
             const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
             if (found == candidates.end()) return "error: no such prefab holds this lamp\n";
             candidates = {*found};
-            dx = std::stof(rest[1]);
-            dy = std::stof(rest[2]);
-            dz = std::stof(rest[3]);
         }
-        else return "error: move <lamp> [model] <dx> <dy> <dz>\n";
+        const auto offset = parsedOffset(rest[0], rest[1], rest[2]);
+        if (!offset) return usage;
+        const auto [dx, dy, dz] = *offset;
 
         const auto& candidate = candidates.front();
         editPrefab(candidate, {dx, dy, dz});

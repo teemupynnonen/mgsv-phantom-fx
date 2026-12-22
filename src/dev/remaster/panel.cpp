@@ -395,6 +395,12 @@ std::string lampPlace(const std::array<float, 3>& at)
     return std::format("{:.1f}, {:.1f}, {:.1f}", at[0], at[1], at[2]);
 }
 
+// The prefab picked in the combo for the lamp at `at`.
+std::optional<std::uint64_t> chosenPrefab(const std::array<float, 3>& at)
+{
+    return prefabChosen && prefabChosenAt == at ? std::optional(prefabChosenModel) : std::nullopt;
+}
+
 void drawLampTune(const LampRow& lamp)
 {
     text(ImGui::GetCursorScreenPos(), colour::TextDim, std::format("Lamp at {}{}", lampPlace(lamp.at), lamp.isDrawn ? "" : ", not drawn now"));
@@ -436,8 +442,8 @@ void drawLampTune(const LampRow& lamp)
     if (!candidates.empty())
     {
         hasActivePrefab = true;
-        const auto chosen = [&](const PrefabCandidate& c) { return prefabChosen && prefabChosenAt == lamp.at && c.model == prefabChosenModel; };
-        const auto picked = std::ranges::find_if(candidates, chosen);
+        const auto chosen = chosenPrefab(lamp.at);
+        const auto picked = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return chosen == c.model; });
         const auto withRule = std::ranges::find_if(candidates, [](const PrefabCandidate& c) { return c.hasRule; });
         active = picked != candidates.end() ? *picked : withRule != candidates.end() ? *withRule : candidates.front();
         for (const auto& c : candidates) hasPrefabRule |= c.hasRule;
@@ -601,7 +607,7 @@ void pickKeys(const std::vector<Pick>& picks)
     const bool isReset = ImGui::IsKeyPressed(ImGuiKey_R, false);
     if (const auto lamp = selectedLamp())
     {
-        if (isReset) resetLamp(*lamp);
+        if (isReset) resetLamp(*lamp, chosenPrefab(lamp->at));
         else if (isOff) editLamp(*lamp, 0);
         else if (step) editLamp(*lamp, lamp->brightness > 0 ? lamp->brightness * step : FromOff);
 
