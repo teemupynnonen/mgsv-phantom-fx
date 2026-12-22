@@ -869,21 +869,20 @@ void removeLampRule(const LampRule& rule)
     putLampsInForce(std::move(lamps));
 }
 
-void resetLamp(const LampRow& lamp)
+void resetLamp(const LampRow& lamp, std::optional<std::uint64_t> prefab)
 {
-    for (const auto& candidate : prefabCandidatesOf(lamp.at))
+    const auto candidates = prefabCandidatesOf(lamp.at);
+    const auto chosen = prefab ? std::ranges::find(candidates, *prefab, &PrefabCandidate::model) : candidates.begin();
+    if (chosen != candidates.end())
     {
-        if (!candidate.hasRule) continue;
-
         auto prefabs = *prefabsInForce();
-        const auto rule = prefabRuleOf(prefabs, candidate);
+        const auto rule = prefabRuleOf(prefabs, *chosen);
         if (rule != prefabs.end())
         {
             noteChange();
             prefabs.erase(rule);
             putPrefabsInForce(std::move(prefabs));
         }
-        break;
     }
 
     auto lamps = *lampsInForce();

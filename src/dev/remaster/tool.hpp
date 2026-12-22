@@ -124,7 +124,7 @@ void editLamp(const LampRow& lamp, float brightness);
 void setLampLabel(const LampRow& lamp, const std::string& label);
 void removeLampRule(const LampRule& rule);
 // Its rule taken away, whatever it was.
-void resetLamp(const LampRow& lamp);
+void resetLamp(const LampRow& lamp, std::optional<std::uint64_t> prefab = std::nullopt);
 void holdOriginalLamp(const LampRow& lamp, bool isHeld);
 
 // A prefab a lamp at `at` sits in, with the light's local place in the prefab and the rule's offset there.

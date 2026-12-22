@@ -503,7 +503,8 @@ void drawLampTune(const LampRow& lamp)
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({at.x + ImGui::GetContentRegionAvail().x - widthOf("Back to original"), at.y});
     ImGui::BeginDisabled(isComparing());
-    if (actionWord("Back to original")) resetLamp(lamp);
+    if (actionWord("Back to original"))
+        resetLamp(lamp, prefabChosen && prefabChosenAt == lamp.at ? std::optional(prefabChosenModel) : std::nullopt);
     ImGui::EndDisabled();
     ImGui::SetCursorScreenPos({at.x, at.y + ImGui::GetTextLineHeight()});
 }
