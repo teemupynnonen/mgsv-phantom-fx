@@ -25,6 +25,8 @@
   shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
   **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
   GPUs.
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 
 ## 2.1.0
 

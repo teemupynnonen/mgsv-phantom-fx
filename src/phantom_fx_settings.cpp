@@ -239,7 +239,6 @@ Settings firstLaunchSettings()
     applyLightingStep(settings, LightingStep::ScreenSpace);
     settings.frameRate.unlocked = true;
     settings.volumetricFog.on = true;
-    settings.physicalSky.on = true;
 
     return settings;
 }
@@ -321,6 +320,11 @@ Settings loadSettings(const std::filesystem::path& path)
     Settings settings;
     IniReader reader(values);
     describe(settings, reader);
+
+    // An older file that left these keys out keeps the defaults it had before they started on.
+    if (!values.contains("clouds")) settings.clouds.on = false;
+    if (!values.contains("clouds_quality")) settings.clouds.quality = CloudQuality::High;
+    if (!values.contains("pom")) settings.relief.on = false;
 
     // Until the physical sky had its own switch, Volumetric fog ran it with atmosphere_look=physical.
     if (!values.contains("physical_sky"))
