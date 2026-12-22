@@ -289,7 +289,7 @@ EffectPlan planEffects(const Settings& settings, const EffectConditions& conditi
     const auto on = [&](Effect effect) { return *described.switches[effect]; };
     const auto asksForNeeds = [&](Effect effect) {
         const auto& feature = featureOf(effect);
-        return (!feature.needs || on(*feature.needs)) && (!feature.needsRayReconstruction || settings.upscaling.isRayReconstructionAsked());
+        return !feature.needs || on(*feature.needs);
     };
     const auto replacerOf = [&](Effect effect) {
         std::optional<Effect> replacer;

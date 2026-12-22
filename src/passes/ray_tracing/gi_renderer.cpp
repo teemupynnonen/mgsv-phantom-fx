@@ -180,6 +180,8 @@ struct State
         FrameBinding binding;
         ID3D12Resource* reflection{};
         ID3D12Resource* shadow{}; // The sun's visibility at the surface, written beside the reflection
+        nrd_common::Camera camera;  // For their denoiser
+        std::uint32_t frameIndex{};
     };
     std::optional<SurfaceTrace> surfaceTrace;
     HANDLE event{};
@@ -207,7 +209,7 @@ struct State
     std::unique_ptr<gi_shadow::Shadows> shadows;
     // NRD for the traced light Ray Reconstruction does not denoise.
     std::unique_ptr<radiance_denoiser::Guides> denoiseGuides;
-    std::unique_ptr<radiance_denoiser::Denoiser> reflectionDenoiser, lampDenoiser;
+    std::unique_ptr<radiance_denoiser::Denoiser> reflectionDenoiser, lampDenoiser, surfaceDenoiser;
     // Diagnostics (the shadow debug view and probe): the probe, read back when the frame's slot comes
     // round again, and each frame's instances of the game's models.
     ComPtr<ID3D12Resource> probe;
@@ -458,7 +460,7 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
     constants.counts = {newGeometries, 0, 0, 0};
     constants.shadowRange = {frame.shadowRange[0], frame.shadowRange[1], frame.shadowRange[2], frame.shadowRange[3]};
     constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, ShadowRayLength, 0};
-    constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, 0};
+    constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, frame.pathTracedReflections ? 1u : 0u};
     constants.rayCone = {2 * std::tan(frame.verticalFov / 2) / static_cast<float>(std::max(frame.height, 1u)), 0, 0, 0};
     constants.jitter = {frame.jitter[0], frame.jitter[1], frame.jitter[2], frame.jitter[3]};
 
@@ -1065,7 +1067,11 @@ Result render(Frame& frame)
         denoiser.reset();
     };
     const bool fitsGuides = s.denoiseGuides && s.denoiseGuides->width() == frame.width && s.denoiseGuides->height() == frame.height;
-    if (!keepsReflections || !fitsGuides) dropDenoiser(s.reflectionDenoiser);
+    if (!keepsReflections || !fitsGuides)
+    {
+        dropDenoiser(s.reflectionDenoiser);
+        dropDenoiser(s.surfaceDenoiser);
+    }
     if (!keepsLamps || !fitsGuides) dropDenoiser(s.lampDenoiser);
     if ((!keepsReflections && !keepsLamps) || !fitsGuides) dropDenoiser(s.denoiseGuides);
     if ((keepsReflections || keepsLamps) && !s.denoiseGuides)
@@ -1075,6 +1081,8 @@ Result render(Frame& frame)
         log(std::string("The ") + name + " denoiser at " + std::to_string(frame.width) + "x" + std::to_string(frame.height) + ".");
     };
     if (keepsReflections && !s.reflectionDenoiser) makeDenoiser(s.reflectionDenoiser, radiance_denoiser::Signal::Reflections, "reflections'");
+    // Not before there is glass, a mirror or water to denoise.
+    if (keepsReflections && traces.tracesGlass && !s.surfaceDenoiser) makeDenoiser(s.surfaceDenoiser, radiance_denoiser::Signal::Surfaces, "forward surfaces'");
     if (keepsLamps && !s.lampDenoiser) makeDenoiser(s.lampDenoiser, radiance_denoiser::Signal::Lamps, "lamps'");
 
     {
@@ -1285,7 +1293,7 @@ Result render(Frame& frame)
         if (traces.tracesReflections) reflection_rays::describe(descriptors, reflected);
         if (traces.tracesLampLight) lamp_rays::describe(descriptors, lamps);
         if (s.denoiseGuides) s.denoiseGuides->describe(descriptors);
-        for (const auto* denoiser : {s.reflectionDenoiser.get(), s.lampDenoiser.get()})
+        for (const auto* denoiser : {s.reflectionDenoiser.get(), s.lampDenoiser.get(), s.surfaceDenoiser.get()})
             if (denoiser) denoiser->describe(descriptors);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
         if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
@@ -1429,7 +1437,8 @@ Result render(Frame& frame)
             lamp_rays::recordLampDenoiseApply(recorder, frame.width, frame.height);
         }
 
-        if (traces.tracesGlass) surfaceTrace = State::SurfaceTrace{slot, frame.width, frame.height, frameBinding, reflected.surfaceReflection, reflected.forwardShadow};
+        if (traces.tracesGlass) surfaceTrace = State::SurfaceTrace{slot, frame.width, frame.height, frameBinding, reflected.surfaceReflection, reflected.forwardShadow,
+                denoiserCamera(frame, false), frame.frameIndex};
 
         if constexpr (DiagnosticLog)
         {
@@ -1505,14 +1514,23 @@ bool traceSurfaces(std::uint64_t waitValue, std::uint64_t signalValue)
     auto& list = *s.surfaceList.Get();
     try
     {
-        bindFrame(s, list, trace.binding);
+        const auto bind = [&] { bindFrame(s, list, trace.binding); };
+        bind();
         Recorder recorder(list, s.pipelines, s.dispatchSignature.Get(), s.dispatchArguments.Get());
         auto& marks = s.marks[trace.slot];
         const auto firstMark = static_cast<UINT>(marks.size());
         recorder.marker = timestampMarker(s, list, trace.slot);
+        recorder.rebinder = bind;
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         reflection_rays::recordSurfaceReflections(recorder, trace.width, trace.height);
+        if (s.surfaceDenoiser)
+        {
+            reflection_rays::recordSurfaceReflectionDenoisePrepare(recorder, trace.width, trace.height);
+            s.surfaceDenoiser->record(list, trace.camera, trace.slot, trace.frameIndex);
+            recorder.rebind();
+            reflection_rays::recordSurfaceReflectionDenoiseApply(recorder, trace.width, trace.height);
+        }
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.mark(nullptr);

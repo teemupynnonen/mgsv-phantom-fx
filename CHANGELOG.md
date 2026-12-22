@@ -2,14 +2,21 @@
 
 ## Unreleased
 
+- **Reflections are one ray by default, with Path-traced as a scalability option.** **Ray-traced** quality casts one ray a
+  pixel and shades its hit from the bounce light's cache, glowing surfaces or the sky, tracing more only where the
+  cache has nothing yet, so it
+  does not depend on Direct lighting, Self-lit surfaces or Steady rough reflections. **Path-traced** keeps the previous
+  multi-bounce reflections, reflections in reflections and bounced light inside them, and is where **Steady rough
+  reflections** now lives. Glass, mirrors and rivers' reflections use the same one-ray base and run with or without
+  Ray Reconstruction.
 - **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
   and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
   which live in the **Sun and lamp light** item. Ray-traced reflections no longer need a path
   tracing mode; an old `path_tracing=1` turns both switches on.
 - **DLSS Ray Reconstruction is optional for reflections and traced light.** With it on, it denoises them; without
   it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Traced light** still lights
-  every lamp from the rays rather than falling back to the game's shaders. Without it, glass, mirrors and rivers keep
-  the game's own reflections.
+  every lamp from the rays rather than falling back to the game's shaders. Glass, mirrors and rivers' reflections are
+  traced and NRD-denoised too.
 - **Reflections and Traced light each work without the other.** With Traced light alone, surfaces keep the game's sky
   reflections; with Reflections alone, the traced ones take their place.
 - **No more Experimental tags.** The outlined **Experimental** label is gone from Cloud, Bounce light, Sun shadows, Lamp

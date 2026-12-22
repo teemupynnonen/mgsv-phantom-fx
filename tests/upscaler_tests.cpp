@@ -86,7 +86,7 @@ void settingsPersist(const fs::path& root)
         .frameGeneration = {.mode = FrameGenerationMode::X3}, .sun = {.diameterDegrees = 1.25f}, .rayTracedShadows = {.on = true, .raysPerPixel = 4, .withGameShadows = true}, .softShadows = {.on = true},
         .contactShadows = {.on = true, .shape = {.contrast = 2, .reachPixels = 40, .thickness = 0.01f, .fadeMetres = 300}},
         .rayTracedLights = {.on = true, .shadowRaysPerPixel = 8, .flashlightBrightness = 3.5f}, .globalIllumination = {.raysPerLightPixel = 4},
-        .rayTracedReflections = {.on = true, .strength = 2, .raysPerPixel = 4, .tracesRoughHits = true}, .directLighting = {.on = true, .selfLit = false, .lampRays = 1}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
+        .rayTracedReflections = {.on = true, .strength = 2, .raysPerPixel = 4, .tracesRoughHits = true, .mode = ReflectionMode::PathTraced}, .directLighting = {.on = true, .selfLit = false, .lampRays = 1}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
         .indirectLight = {.on = true, .radius = 0.9f, .strength = 0.5f}, .volumetricFog = {.on = true}, .physicalSky = {.on = true, .haze = 0.5f},
         .frameRate = {.unlocked = true}};
     saveSettings(path, chosen);
@@ -112,6 +112,12 @@ void settingsPersist(const fs::path& root)
     expect(!loadSettings(path).directLighting.selfLit, "The old self-lit strength at 0 turns self-lit surfaces off.");
     write(path, "path_traced_emission=2.5\nself_lit_surfaces=0\n");
     expect(!loadSettings(path).directLighting.selfLit, "The self-lit switch wins over the old strength.");
+    write(path, "reflections_mode=path_traced\n");
+    expect(loadSettings(path).rayTracedReflections.mode == ReflectionMode::PathTraced, "Reflection quality reads back as Path-traced.");
+    write(path, "reflections_mode=ray_traced\n");
+    expect(loadSettings(path).rayTracedReflections.mode == ReflectionMode::RayTraced, "Reflection quality reads back as Ray-traced.");
+    write(path, "reflections_mode=nonsense\n");
+    expect(loadSettings(path).rayTracedReflections.mode == ReflectionMode::RayTraced, "An unknown reflection quality keeps one ray.");
     write(path, "path_tracing=1\nray_traced_reflections=0\n");
     const auto reflectionsOff = loadSettings(path);
     expect(!reflectionsOff.rayTracedReflections.on && reflectionsOff.directLighting.on, "A new switch wins over the old one.");
@@ -159,7 +165,7 @@ void settingsPersist(const fs::path& root)
              Settings{.upscaling = {.dlssPreset = static_cast<Preset>(7)}}, Settings{.upscaling = {.sharpness = std::numeric_limits<float>::quiet_NaN()}},
              Settings{.upscaling = {.sharpness = 2}}, Settings{.upscaling = {.customRenderScale = 2}},
              Settings{.frameGeneration = {.mode = FrameGenerationMode::Count}}, Settings{.sun = {.diameterDegrees = 0}},
-             Settings{.rayTracedShadows = {.raysPerPixel = 3}}, Settings{.rayTracedReflections = {.raysPerPixel = 3}}, Settings{.directLighting = {.lampRays = 3}},
+             Settings{.rayTracedShadows = {.raysPerPixel = 3}}, Settings{.rayTracedReflections = {.raysPerPixel = 3}}, Settings{.rayTracedReflections = {.mode = static_cast<ReflectionMode>(2)}}, Settings{.directLighting = {.lampRays = 3}},
               Settings{.globalIllumination = {.raysPerLightPixel = 3}},
              Settings{.ambientOcclusion = {.radiusMetres = 0}},
              Settings{.ambientOcclusion = {.strength = 4}}, Settings{.indirectLight = {.radius = 20}}, Settings{.indirectLight = {.strength = -1}}})

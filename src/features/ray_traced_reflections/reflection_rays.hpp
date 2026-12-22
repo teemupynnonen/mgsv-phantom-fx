@@ -31,6 +31,10 @@ void recordReflections(gi_d3d12::Recorder& recorder, std::uint32_t width, std::u
 // its denoised output, back into the game's reflections and reflection map after it ran.
 void recordReflectionDenoisePrepare(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
 void recordReflectionDenoiseApply(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
+// The forward surfaces' reflections' guides and input, after TraceSurfaceReflections; and its denoised output, back into
+// g_SurfaceReflection after the denoiser ran.
+void recordSurfaceReflectionDenoisePrepare(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
+void recordSurfaceReflectionDenoiseApply(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
 // Those of glass and mirrors: in the frame's tables, after the game drew them.
 void recordSurfaceReflections(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
 }

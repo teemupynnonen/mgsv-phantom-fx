@@ -40,6 +40,18 @@ void recordReflectionDenoiseApply(gi_d3d12::Recorder& r, std::uint32_t width, st
     r.barrier();
 }
 
+void recordSurfaceReflectionDenoisePrepare(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
+{
+    r.dispatch(Kernel::PrepareSurfaceReflectionDenoise, groups(width, 8), groups(height, 8));
+    r.barrier();
+}
+
+void recordSurfaceReflectionDenoiseApply(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
+{
+    r.dispatch(Kernel::ApplySurfaceReflectionDenoise, groups(width, 8), groups(height, 8));
+    r.barrier();
+}
+
 void recordSurfaceReflections(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
 {
     r.mark("glass reflections", performance::Pass::Reflections);
