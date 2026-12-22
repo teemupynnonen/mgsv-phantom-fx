@@ -164,7 +164,12 @@ std::optional<std::uint64_t> parsedHash(std::string_view word)
 
 std::optional<std::array<float, 3>> parsedOffset(std::string_view x, std::string_view y, std::string_view z)
 {
-    const auto dx = parsedWord<float>(x), dy = parsedWord<float>(y), dz = parsedWord<float>(z);
+    // from_chars takes no '+'.
+    const auto component = [](std::string_view word) {
+        if (word.size() > 1 && word[0] == '+' && word[1] != '-') word.remove_prefix(1);
+        return parsedWord<float>(word);
+    };
+    const auto dx = component(x), dy = component(y), dz = component(z);
     if (!dx || !dy || !dz || !std::isfinite(*dx) || !std::isfinite(*dy) || !std::isfinite(*dz)) return std::nullopt;
 
     return std::array<float, 3>{*dx, *dy, *dz};
@@ -792,7 +797,7 @@ std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
         const auto local = toLocal(placement.transform, at);
         if (!local) continue;
 
-        PrefabCandidate candidate{.model = placement.model, .at = *local, .distance = distance};
+        PrefabCandidate candidate{.model = placement.model, .at = *local, .distance = distance, .transform = placement.transform};
         candidate.boxVolume = placedBoxVolume(placement);
 
         const auto existing = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == candidate.model; });
@@ -1347,17 +1352,9 @@ std::string runLine(std::string_view line)
         const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == *model; });
         if (found == candidates.end()) return "error: no such prefab within a metre of that place\n";
 
-        std::array<float, 3> localOffset{};
-        for (const auto& placement : *prefabPlacements())
-        {
-            if (placement.model != *model) continue;
-            const auto local = toLocal(placement.transform, at);
-            if (!local || !isLampAt(*local, found->at)) continue;
-            const auto moved = toLocal(placement.transform, {at[0] + wx, at[1] + wy, at[2] + wz});
-            if (!moved) continue;
-            localOffset = {(*moved)[0] - (*local)[0], (*moved)[1] - (*local)[1], (*moved)[2] - (*local)[2]};
-            break;
-        }
+        const auto moved = toLocal(found->transform, {at[0] + wx, at[1] + wy, at[2] + wz});
+        if (!moved) return "error: that placement cannot be read back\n";
+        const std::array<float, 3> localOffset{(*moved)[0] - found->at[0], (*moved)[1] - found->at[1], (*moved)[2] - found->at[2]};
 
         editPrefab(*found, localOffset);
         return std::format("prefab {:x} at ({:.2f} {:.2f} {:.2f}) local offset ({:.3f} {:.3f} {:.3f}) for world ({:.3f} {:.3f} {:.3f})\n", found->model,

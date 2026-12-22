@@ -481,8 +481,9 @@ bool renewVolumeBounds(const DrawnLight& light, const std::array<float, 3>& move
     return true;
 }
 
-// The bounds of the light's volume as read back, if they have come back yet. A flashlight's moves with it.
-std::optional<Bounds> volumeBoundsOf(const DrawnLight& light)
+// The bounds of the light's volume as read back, if they have come back yet, carried along with a prefab move made
+// since. A flashlight's moves with it.
+std::optional<Bounds> volumeBoundsOf(const DrawnLight& light, const std::array<float, 3>& move)
 {
     if (light.game->flashlight) return std::nullopt;
 
@@ -490,7 +491,10 @@ std::optional<Bounds> volumeBoundsOf(const DrawnLight& light)
     const auto found = volumeBounds.find(light_choice::keyOf(light));
     if (found == volumeBounds.end()) return std::nullopt;
 
-    return found->second.bounds;
+    auto bounds = found->second.bounds;
+    for (std::size_t i = 0; i < bounds.size(); ++i) bounds[i] += move[i % 3] - found->second.move[i % 3];
+
+    return bounds;
 }
 
 // The light once more, within the game's volume for it: on the volume's far faces its shadow into the
@@ -698,7 +702,7 @@ void saveForRecord(const std::filesystem::path& folder, int batch, const char* w
     for (const auto& light : frameLights)
     {
         const auto& drawn = light.drawn;
-        const auto bounds = volumeBoundsOf(drawn);
+        const auto bounds = volumeBoundsOf(drawn, light.move);
         const auto rays = light_choice::forRays(drawn, bounds);
         const auto at = game_constants::toWorld(drawn.scene, drawn.light.position, 1);
         const auto way = game_constants::toWorld(drawn.scene, drawn.light.axis, 0);
@@ -999,7 +1003,7 @@ std::vector<TracedLight> takeForTrace(const SceneConstants& camera) noexcept
             {
                 auto& light = *untraced[index];
                 light.traced = true;
-                auto rays = light_choice::forRays(light.drawn, volumeBoundsOf(light.drawn));
+                auto rays = light_choice::forRays(light.drawn, volumeBoundsOf(light.drawn, light.move));
                 lights.push_back({rays, rays.isMasked ? light.resources[MaskSlot] : nullptr});
             }
         });

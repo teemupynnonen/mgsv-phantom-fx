@@ -136,6 +136,7 @@ struct PrefabCandidate
     float distance{}; // Metres from the lamp to the prefab's box (0 inside)
     float brightness{1}; // The prefab rule's strength
     bool hasRule{};
+    std::array<float, 12> transform{}; // The placement picked for the model
 };
 
 // The prefabs whose placed box is within a couple of metres of `at`, closest first.
