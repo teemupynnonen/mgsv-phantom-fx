@@ -1,7 +1,10 @@
 #pragma once
 
+#include "remaster/lamps.hpp"
+
 #include <array>
 #include <cstdint>
+#include <span>
 #include <string>
 
 namespace phantom_fx
@@ -28,6 +31,16 @@ void tuneFileSelfLight(std::uint64_t material, std::array<float, 4>& color, std:
 std::uint64_t rulesVersion() noexcept;
 
 // What the rules make of the light of the game's lamp at `at` (world space), its colour `color` as its light draw has it:
-// a factor, 1 for a lamp they leave alone and while the enhancements switch (F1) is off. On the game's render threads.
-float lampBrightness(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept;
+// a brightness factor (1 for a lamp they leave alone and while the enhancements switch, F1, is off) and a world move
+// from a prefab rule, none when no prefab the models are placed as has a light there. On the game's render threads.
+struct LampChange
+{
+    float brightness{1};
+    std::array<float, 3> offset{};
+};
+
+LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept;
+
+// The models the game places, for matching prefab rules; called with each instance snapshot on the render thread.
+void setPrefabPlacements(std::span<const PrefabPlacement> placements) noexcept;
 }

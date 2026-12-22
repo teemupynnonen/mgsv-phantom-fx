@@ -152,6 +152,51 @@ void findsALampByItsPlace()
     expect(lampRuleAt(rules, 55, {-1.49f, 3.17f, 19.40f}) == nullptr, "The next lamp is not the rule's.");
 }
 
+// A prefab rule moves a light in its model's local space; the rule file keeps it, and every placement moves with it.
+void movesAPrefabLight()
+{
+    const PrefabRule rule{.label = "Wall lamp", .model = 0x84A1909ED59BCD81ull, .offset = {0, -0.25f, 0}};
+    const auto parsed = parseRules(writeRules({}, {}, {rule}));
+    expect(parsed.error.empty() && parsed.prefabs == std::vector{rule}, "A prefab rule reads back as it was.");
+    expect(parseRules(R"({ "materials": [] })").prefabs.empty(), "A file without prefabs reads.");
+
+    // A placement turned a quarter turn about y and scaled twice: the lamp's local place is rotated and scaled in the world.
+    const std::array<float, 12> transform{0, 0, 2, 10, 0, 2, 0, 20, -2, 0, 0, 30};
+    const std::array<float, 3> world{10, 20, 30};
+    const std::array<float, 3> at{0.25f, 0.5f, -0.1f};
+    const std::array<float, 3> lampWorld{10 + 2 * (-0.1f), 20 + 2 * 0.5f, 30 + (-2) * 0.25f};
+    const auto roundTrip = toLocal(transform, lampWorld);
+    expect(roundTrip && std::abs((*roundTrip)[0] - at[0]) < 1e-4f && std::abs((*roundTrip)[1] - at[1]) < 1e-4f && std::abs((*roundTrip)[2] - at[2]) < 1e-4f,
+        "A world place maps back to its local place.");
+
+    const std::vector<PrefabRule> rules{rule};
+    const std::vector<PrefabPlacement> placements{{.model = rule.model, .transform = transform, .boxLow = {-1, -1, -1}, .boxHigh = {1, 1, 1}, .hasBox = true}};
+    const auto offset = prefabEffectAt(rules, placements, lampWorld);
+    expect(offset && std::abs(offset->offset[0]) < 1e-4f && std::abs(offset->offset[1] + 0.5f) < 1e-4f && std::abs(offset->offset[2]) < 1e-4f
+            && offset->brightness == 1,
+        "The prefab's local move is rotated and scaled with its placement.");
+    expect(prefabEffectAt(rules, placements, {10.6f, 20.4f, 29.0f}) == offset, "Every light the prefab holds moves with its placement.");
+    expect(!prefabEffectAt(rules, placements, {lampWorld[0] + 100, lampWorld[1], lampWorld[2]}), "A lamp outside the prefab is not the rule's.");
+    const std::vector<PrefabRule> other{{PrefabRule{.model = 1, .offset = {1, 0, 0}}}};
+    expect(!prefabEffectAt(other, placements, lampWorld), "Another model is not the rule's.");
+
+    const PrefabRule dimmed{.label = "Wall lamp dimmed", .model = rule.model, .offset = {}, .brightness = 0.5f};
+    const auto dimParsed = parseRules(writeRules({}, {}, {dimmed}));
+    expect(dimParsed.error.empty() && dimParsed.prefabs == std::vector{dimmed}, "A prefab brightness reads back as it was.");
+    const auto dimEffect = prefabEffectAt(std::vector<PrefabRule>{dimmed}, placements, lampWorld);
+    expect(dimEffect && dimEffect->brightness == 0.5f && dimEffect->offset == std::array<float, 3>{}, "A prefab brightness multiplies every light it holds.");
+
+    // A tiny prefab placed inside a larger model's box is the lamp's own prefab, and its rule wins.
+    const std::vector<PrefabPlacement> nested{
+        {.model = 2, .transform = transform, .boxLow = {-10, -10, -10}, .boxHigh = {10, 10, 10}, .hasBox = true},
+        {.model = 3, .transform = transform, .boxLow = {-1, -1, -1}, .boxHigh = {1, 1, 1}, .hasBox = true}};
+    const std::vector<PrefabRule> nestedRules{
+        {.model = 2, .offset = {1, 0, 0}}, {.model = 3, .offset = {}, .brightness = 1}};
+    const auto nestedEffect = prefabEffectAt(nestedRules, nested, lampWorld);
+    expect(nestedEffect && nestedEffect->offset == std::array<float, 3>{} && nestedEffect->brightness == 1,
+        "The smaller prefab's rule wins over the larger model's rule that contains it.");
+}
+
 // A self-lit material as the game holds one (measured in the game, 2026-11-01): the technique's parameters by the
 // low half of their names; a byte for each register component, parameter << 2 | the value's component;
 // SelfColor in register 0, SelfColorIntensity in x of register 1, a third parameter in the rest.
@@ -378,6 +423,7 @@ int main()
         aSelfLitRuleNeedsBothValues();
         readsBackItsLamps();
         findsALampByItsPlace();
+        movesAPrefabLight();
     }
     catch (const std::exception& error)
     {

@@ -127,6 +127,31 @@ void removeLampRule(const LampRule& rule);
 void resetLamp(const LampRow& lamp);
 void holdOriginalLamp(const LampRow& lamp, bool isHeld);
 
+// A prefab a lamp at `at` sits in, with the light's local place in the prefab and the rule's offset there.
+struct PrefabCandidate
+{
+    std::uint64_t model{};
+    std::array<float, 3> at{}, offset{};
+    float boxVolume{}; // World box volume: smallest first, the lamp's own prefab before a building around it
+    float distance{}; // Metres from the lamp to the prefab's box (0 inside)
+    float brightness{1}; // The prefab rule's strength
+    bool hasRule{};
+};
+
+// The prefabs whose placed box is within a couple of metres of `at`, closest first.
+std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at);
+// Moves the candidate's prefab light by `offset` (local metres): a rule on its model and local place. Zero takes it away.
+void editPrefab(const PrefabCandidate& candidate, const std::array<float, 3>& offset);
+void editPrefabBrightness(const PrefabCandidate& candidate, float brightness);
+void removePrefabRule(const PrefabRule& rule);
+struct PrefabRuleRow
+{
+    PrefabRule rule; // In force, or the file's when it was removed
+    std::optional<PrefabRule> saved;
+    RuleState state{};
+};
+std::vector<PrefabRuleRow> prefabRuleRows();
+
 // Every change to the rules, materials' and lamps' alike, is a step back. False when there was none.
 bool undo();
 bool redo();
@@ -141,6 +166,7 @@ void saveRules();
 // One rule, or every one, back as the file has it: a new rule goes, a removed one comes back. Each is a step to undo.
 void revertRule(const RuleRow& row);
 void revertLampRule(const LampRuleRow& row);
+void revertPrefabRule(const PrefabRuleRow& row);
 void discardUnsaved();
 // Since the last save that worked.
 bool didSaveFail();

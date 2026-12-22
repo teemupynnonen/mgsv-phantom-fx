@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Lights can be moved inside their prefab.** A lamp's light often sits inside the fixture's mesh, behind the surface
+  the rays shade. The remastering tool's **Prefab** controls move the light in its model's local space, so every
+  placement of that prefab moves together, and the redrawn light, its volume, the ray-traced lights and their shadows
+  and the bounce all follow. Prefab rules can also set the prefab lamps' **Brightness** together. The wall lamps on
+  Mother Base's bridge and in its rooms are corrected to sit in their fixtures, the room window lamps dimmed to 0.7x.
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the

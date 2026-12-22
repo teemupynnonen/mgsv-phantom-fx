@@ -10,9 +10,11 @@
 #include "remaster/rule_file.hpp"
 
 #include <Windows.h>
+#include <algorithm>
 #include <atomic>
 #include <format>
 #include <optional>
+#include <span>
 #include <string_view>
 #include <utility>
 #include <vector>
@@ -35,6 +37,8 @@ std::atomic<bool> isOn{true};
 std::atomic<bool> isHeldOff{};
 std::atomic<std::uint64_t> version{};
 std::atomic<std::shared_ptr<const std::vector<LampRule>>> lampsInForceNow{std::make_shared<const std::vector<LampRule>>()};
+std::atomic<std::shared_ptr<const std::vector<PrefabRule>>> prefabsInForceNow{std::make_shared<const std::vector<PrefabRule>>()};
+std::atomic<std::shared_ptr<const std::vector<PrefabPlacement>>> placementsNow{std::make_shared<const std::vector<PrefabPlacement>>()};
 
 // The map the player is on, nothing where the game's code is not what it was read from.
 std::optional<std::uint16_t> currentLocation() noexcept
@@ -101,10 +105,25 @@ void putLampsInForce(std::vector<LampRule> lamps)
     lampsInForceNow.store(std::make_shared<const std::vector<LampRule>>(std::move(lamps)));
 }
 
+void putPrefabsInForce(std::vector<PrefabRule> prefabs)
+{
+    prefabsInForceNow.store(std::make_shared<const std::vector<PrefabRule>>(std::move(prefabs)));
+}
+
 #if PHANTOM_FX_DEV_TOOLS
 std::shared_ptr<const std::vector<LampRule>> lampsInForce()
 {
     return lampsInForceNow.load();
+}
+
+std::shared_ptr<const std::vector<PrefabRule>> prefabsInForce()
+{
+    return prefabsInForceNow.load();
+}
+
+std::shared_ptr<const std::vector<PrefabPlacement>> prefabPlacements()
+{
+    return placementsNow.load();
 }
 
 std::shared_ptr<const std::vector<Rule>> rulesInForce()
@@ -146,21 +165,23 @@ std::string hook() noexcept
     {
         auto parsed = parseRules(rulesText());
         if (!parsed.error.empty()) return std::format("{}{}", NotUsed, parsed.error);
-        if (parsed.rules.empty() && parsed.lamps.empty() && !DevTools) return "Materials: no rules.";
+        if (parsed.rules.empty() && parsed.lamps.empty() && parsed.prefabs.empty() && !DevTools) return "Materials: no rules.";
 
-        const auto count = parsed.rules.size(), lamps = parsed.lamps.size();
+        const auto count = parsed.rules.size(), lamps = parsed.lamps.size(), prefabs = parsed.prefabs.size();
         putInForce(std::move(parsed.rules));
         putLampsInForce(std::move(parsed.lamps));
+        putPrefabsInForce(std::move(parsed.prefabs));
 
         auto failure = game_materials::hookNewMaterials(onNewMaterial);
         if constexpr (DevTools)
             if (failure.empty()) failure = hookTool();
 
-        if (failure.empty()) return std::format("Materials: {} rules, {} lamps.", count, lamps);
+        if (failure.empty()) return std::format("Materials: {} rules, {} lamps, {} prefabs.", count, lamps, prefabs);
 
         // The rays read the rules too, so without the hook they go as well.
         putInForce({});
         putLampsInForce({});
+        putPrefabsInForce({});
 
         return std::format("{}{}", NotUsed, failure);
     }
@@ -192,16 +213,48 @@ std::uint64_t rulesVersion() noexcept
     return version.load();
 }
 
-float lampBrightness(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept
+LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept
 {
     const auto location = currentLocation();
-    float brightness = 1;
+    LampChange change;
     if (location && areRulesApplied())
-        if (const auto* rule = lampRuleAt(*lampsInForceNow.load(), *location, at)) brightness = rule->brightness;
+    {
+        if (const auto* rule = lampRuleAt(*lampsInForceNow.load(), *location, at)) change.brightness = rule->brightness;
 
-    if constexpr (DevTools) noteLamp(location.value_or(0), at, color, brightness);
+        const auto rules = prefabsInForceNow.load();
+        const auto placements = placementsNow.load();
+        if (rules && placements && !rules->empty() && !placements->empty())
+            if (const auto effect = prefabEffectAt(*rules, *placements, at))
+            {
+                change.offset = effect->offset;
+                change.brightness *= effect->brightness;
+            }
+    }
 
-    return brightness;
+    if constexpr (DevTools) noteLamp(location.value_or(0), at, color, change.brightness, change.offset);
+
+    return change;
+}
+
+void setPrefabPlacements(std::span<const PrefabPlacement> placements) noexcept
+{
+    try
+    {
+        std::vector<PrefabPlacement> kept;
+        if constexpr (DevTools)
+            kept.assign(placements.begin(), placements.end());
+        else
+        {
+            const auto rules = prefabsInForceNow.load();
+            for (const auto& placement : placements)
+                if (std::ranges::any_of(*rules, [&](const PrefabRule& rule) { return rule.model == placement.model; })) kept.push_back(placement);
+        }
+
+        placementsNow.store(std::make_shared<const std::vector<PrefabPlacement>>(std::move(kept)));
+    }
+    catch (...)
+    {
+    }
 }
 
 void tuneFileSelfLight(std::uint64_t material, std::array<float, 4>& color, std::array<float, 4>& intensity)

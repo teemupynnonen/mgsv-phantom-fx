@@ -69,15 +69,17 @@ struct PassConstants
     std::uint32_t shadow[4];
     std::uint32_t volume[4];
     float jitter[4]; // xy: the upscaler's jitter in NDC, which the game's volumes lack (game_light_volumes.hpp)
+    float clipMove[4]; // xyz: a prefab rule's offset, in clip space (w 0), which moves the volume with its light
 };
 
-static_assert(sizeof(PassConstants) == 4 * 16, "light_volume.vs.hlsl's LightPass is four registers");
+static_assert(sizeof(PassConstants) == 5 * 16, "light_volume.vs.hlsl's LightPass is five registers");
 
 struct BoundsConstants
 {
     float clipToWorld[4][4];
     std::uint32_t volume[4];
     std::uint32_t slot[4];
+    float move[4]; // xyz: a prefab rule's offset, in the world: the bounds move with the light
 };
 
 // A light's volume's bounds in the world are worked out as it is drawn and read back this many frames
@@ -106,8 +108,32 @@ struct Light
     std::array<ComPtr<ID3D11SamplerState>, SamplerCount> samplers;
     std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
     Volume volume; // None when it could not be copied: drawn over all its reach
+    std::array<float, 3> move{}; // A prefab rule's world offset, which moves its volume with it
     bool traced{}; // Given to the rays at the frame's kick: the share holds its shadow
 };
+
+// A world direction in the light pass's view space, the inverse of game_constants::toWorld's rotation.
+std::array<float, 3> worldToView(const SceneConstants& scene, const std::array<float, 3>& world)
+{
+    std::array<float, 3> view{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) view[column] += scene.view[row][column] * world[row];
+
+    return view;
+}
+
+// A light's world move in its pass's clip space (w 0), through the projectionView without the upscaler's jitter, as the
+// game's volume vertices are.
+std::array<float, 4> clipMoveOf(const SceneConstants& scene, const std::array<float, 3>& move)
+{
+    auto unjittered = scene;
+    camera::applyJitter(unjittered, {-scene.cameraCenterOffset[0], -scene.cameraCenterOffset[1]});
+    std::array<float, 4> clip{};
+    for (int row = 0; row < 4; ++row)
+        clip[row] = unjittered.projectionView[row][0] * move[0] + unjittered.projectionView[row][1] * move[1] + unjittered.projectionView[row][2] * move[2];
+
+    return clip;
+}
 
 // What a deferred context, then its command list, recorded: its lights, and whether it has a draw point
 // (noteDrawPoint).
@@ -334,10 +360,18 @@ std::optional<Light> noteOf(ID3D11DeviceContext* context, const GameLight* game)
     }
     else
     {
-        // A lamp the remastering rules tune (remaster/README.md, "Lamps").
+        // A lamp the remastering rules tune (remaster/README.md, "Lamps" and "Prefabs": its brightness and its prefab's
+        // move).
         auto& lamp = noted.drawn.light;
-        const float brightness = remaster::lampBrightness(game_constants::toWorld(noted.drawn.scene, lamp.position, 1), {lamp.color[0], lamp.color[1], lamp.color[2]});
-        for (auto& channel : lamp.color) channel *= brightness;
+        const auto at = game_constants::toWorld(noted.drawn.scene, lamp.position, 1);
+        const auto change = remaster::lampChange(at, {lamp.color[0], lamp.color[1], lamp.color[2]});
+        for (auto& channel : lamp.color) channel *= change.brightness;
+        if (change.offset[0] != 0 || change.offset[1] != 0 || change.offset[2] != 0)
+        {
+            const auto delta = worldToView(noted.drawn.scene, change.offset);
+            for (int i = 0; i < 3; ++i) lamp.position[i] += delta[i];
+            noted.move = change.offset;
+        }
     }
 
     return noted;
@@ -478,10 +512,11 @@ void drawAgain(const Light& light)
     const auto beyond = beyondVolumes.load(std::memory_order_relaxed);
     const bool withinVolume = volume.view && beyond != BeyondVolumes::All && !(beyond == BeyondVolumes::ShadowMapped && drawn.game->shadowMap);
     const auto& viewport = drawn.viewport;
+    const auto clipMove = clipMoveOf(drawn.scene, light.move);
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
         {0, share ? 1u : 0u, 0, 0}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
-        {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
+        {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}, {clipMove[0], clipMove[1], clipMove[2], clipMove[3]}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
     check(write(immediate, passBuffer.Get(), pass), "Writing the lights' constants");
@@ -550,7 +585,7 @@ void measureVolumes()
         for (std::size_t i = 0; i < projectionView.size(); ++i) projectionView[i] = scene.projectionView[i / 4][i % 4];
         const auto clipToWorld = camera::inverse(projectionView);
         BoundsConstants constants{{}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, volume.count},
-            {static_cast<std::uint32_t>(frameBoundsLights.size()), 0, 0, 0}};
+            {static_cast<std::uint32_t>(frameBoundsLights.size()), 0, 0, 0}, {light.move[0], light.move[1], light.move[2], 0}};
         for (std::size_t i = 0; i < clipToWorld.size(); ++i) constants.clipToWorld[i / 4][i % 4] = static_cast<float>(clipToWorld[i]);
         check(write(immediate, boundsConstants.Get(), constants), "Writing the lights' bounds constants");
         if (!bound)

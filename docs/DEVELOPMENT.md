@@ -1604,7 +1604,11 @@ memory at every draw, so a write to the pool shows at the next one. Zeroing the 
 the running game put out a floodlight panel and a wall lamp's bulb and they came back with the values; the light
 those lamps throw on the walls stayed, as it is a game light of its own (2026-11-01). The remastering tool
 (`src/remaster`, `src/dev/remaster`) stands on this, and tunes those game lights apart, by their place, where the add-on
-records their light draws (its README, "Lamps").
+records their light draws (its README, "Lamps"). A prefab rule there moves a lamp's light inside its prefab model
+("Prefabs"): `local_lights` shifts the recorded `cPSSLight` position into the model's space, offsets the volume's
+clip-space vertices (`light_volume.vs.hlsl`) and world bounds (`light_bounds.cs.hlsl`) by the same move, and
+`light_choice::forRays` then sees the moved world position, so the redrawn light, shadow rays, ray-traced lights and
+bounce all follow. Placements come from the scene snapshot (`remaster::setPrefabPlacements`).
 
 - **The pool.** At `[0x2B743B0]`: its rows at `+0x8`, their number at `+0x10` (5248), those in use at `+0x14`, a slot
   for each row at `+0x20` (12 bytes: the next in its hash bucket at `+2`, its uses at `+4`, its state at `+8`). A handle

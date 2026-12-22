@@ -2,6 +2,9 @@
 
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
+#include <charconv>
+#include <cmath>
 #include <cstdint>
 #include <exception>
 #include <format>
@@ -43,6 +46,34 @@ Rule parsedRule(const Json& entry)
     if (rule.changes.empty()) throw std::runtime_error("it changes nothing");
 
     return rule;
+}
+
+// A hex model hash, up to 16 digits.
+std::uint64_t parsedModel(const Json& entry)
+{
+    const auto text = entry.get<std::string>();
+    std::uint64_t model{};
+    const auto [stop, error] = std::from_chars(text.data(), text.data() + text.size(), model, 16);
+    if (text.empty() || error != std::errc{} || stop != text.data() + text.size() || !model) throw std::runtime_error("the model is not a hex hash");
+
+    return model;
+}
+
+PrefabRule parsedPrefab(const Json& entry)
+{
+    const auto coordinates = [&](const char* name) {
+        const auto point = entry.at(name).get<std::vector<float>>();
+        if (point.size() != 3) throw std::runtime_error(std::format("the prefab's {} needs three coordinates", name));
+        for (const float value : point)
+            if (!std::isfinite(value)) throw std::runtime_error(std::format("the prefab's {} is not finite", name));
+
+        return std::array<float, 3>{point[0], point[1], point[2]};
+    };
+
+    const float brightness = entry.value("brightness", 1.0f);
+    if (!(brightness >= 0) || !std::isfinite(brightness)) throw std::runtime_error("the prefab's brightness is below zero or not finite");
+
+    return {.label = entry.value("label", ""), .model = parsedModel(entry.at("model")), .offset = coordinates("offset"), .brightness = brightness};
 }
 
 LampRule parsedLamp(const Json& entry)
@@ -101,13 +132,34 @@ ParsedRules parseRules(std::string_view text)
         }
     }
 
-    return {.rules = std::move(rules), .lamps = std::move(lamps)};
+    std::vector<PrefabRule> prefabs;
+    if (file.contains("prefabs"))
+    {
+        const auto& list = file["prefabs"];
+        if (!list.is_array()) return {.error = "The prefabs are no list."};
+
+        for (std::size_t i = 0; i < list.size(); ++i)
+        {
+            try
+            {
+                prefabs.push_back(parsedPrefab(list[i]));
+            }
+            catch (const std::exception& error)
+            {
+                return {.error = std::format("Prefab {}: {}", i + 1, error.what())};
+            }
+        }
+    }
+
+    return {.rules = std::move(rules), .lamps = std::move(lamps), .prefabs = std::move(prefabs)};
 }
 
 #if PHANTOM_FX_DEV_TOOLS
-std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps)
+std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps, const std::vector<PrefabRule>& prefabs)
 {
     sortRules(rules);
+    std::vector<PrefabRule> ordered = prefabs;
+    std::ranges::sort(ordered, [](const PrefabRule& a, const PrefabRule& b) { return a.model < b.model; });
 
     const auto dump = [](const Json& json) { return json.dump(-1, ' ', false, Json::error_handler_t::replace); };
 
@@ -127,17 +179,33 @@ std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lam
     }
 
     text += rules.empty() ? "]" : "\n  ]";
-    if (lamps.empty()) return text + "\n}\n";
-
-    text += ",\n  \"lamps\": [";
-    for (std::size_t i = 0; i < lamps.size(); ++i)
+    if (!lamps.empty())
     {
-        const auto& lamp = lamps[i];
-        text += std::format("{}\n    {{ \"label\": {}, \"location\": {}, \"at\": {}, \"brightness\": {} }}", i ? "," : "", dump(lamp.label), lamp.location,
-            dump(lamp.at), dump(lamp.brightness));
+        text += ",\n  \"lamps\": [";
+        for (std::size_t i = 0; i < lamps.size(); ++i)
+        {
+            const auto& lamp = lamps[i];
+            text += std::format("{}\n    {{ \"label\": {}, \"location\": {}, \"at\": {}, \"brightness\": {} }}", i ? "," : "", dump(lamp.label), lamp.location,
+                dump(lamp.at), dump(lamp.brightness));
+        }
+
+        text += "\n  ]";
+    }
+    if (!ordered.empty())
+    {
+        text += ",\n  \"prefabs\": [";
+        for (std::size_t i = 0; i < ordered.size(); ++i)
+        {
+            const auto& prefab = ordered[i];
+            text += std::format("{}\n    {{ \"label\": {}, \"model\": \"{:x}\", \"offset\": {}", i ? "," : "", dump(prefab.label), prefab.model, dump(prefab.offset));
+            if (prefab.brightness != 1) text += std::format(", \"brightness\": {}", dump(prefab.brightness));
+            text += " }";
+        }
+
+        text += "\n  ]";
     }
 
-    return text + "\n  ]\n}\n";
+    return text + "\n}\n";
 }
 #endif
 }

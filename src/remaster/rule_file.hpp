@@ -15,12 +15,13 @@ struct ParsedRules
 {
     std::vector<Rule> rules;
     std::vector<LampRule> lamps;
+    std::vector<PrefabRule> prefabs;
     std::string error;
 };
 
 ParsedRules parseRules(std::string_view text);
 
 #if PHANTOM_FX_DEV_TOOLS
-std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps = {});
+std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps = {}, const std::vector<PrefabRule>& prefabs = {});
 #endif
 }

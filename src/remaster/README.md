@@ -29,6 +29,9 @@ Then work down the marks:
 3. Drag **Brightness**, roll the wheel over it, or press **[** and **]** to step it by a quarter; **0** puts the light
    out and **R** takes its rule away. **Colour** opens a picker, and **More parameters** shows the rest. A lamp has
    **Brightness** alone: its light times that.
+   Under it, **Prefab** picks the model the lamp belongs to (the models placed nearest it), **Move X / Y / Z**
+   moves the prefab's light inside the model by local metres, and **Brightness** sets the prefab lamps' strength.
+   Every placement of that model moves and dims with it, live.
 4. Hold **C** or **Hold for original** to see the game's value for this material or lamp alone. Hold **V** to see the
    game without any rule at all, lamps, materials and the rays' glow alike.
 5. **Ctrl+Z** undoes any change, **Ctrl+Y** (or **Ctrl+Shift+Z**) redoes it. A drag or a run of the same key is one
@@ -96,6 +99,30 @@ The rule goes on where the add-on records the lamp's light draw (`local_lights.c
 its shadows, path tracing and the light it bounces. That needs ray-traced lights or path tracing on: without either,
 the game draws its lamps itself and the rule does nothing. The game's exposure measures that light too, so putting out
 a room's main lamp can make the rest of the frame brighter as the exposure opens up, as it would in the game.
+
+## Prefabs
+
+```json
+{
+  "materials": [],
+  "lamps": [],
+  "prefabs": [
+    { "label": "Hospital corridor lamp", "model": "84a1909ed59bcd81", "offset": [0, -0.13, 0], "brightness": 0.7 }
+  ]
+}
+```
+
+A lamp usually comes with its model as a prefab, placed many times. The game's light can sit inside the fixture's
+mesh, where the rays start behind it. A prefab rule moves that light inside its model instead of tuning one lamp:
+`model` is the model's path hash, `offset` the local move of every light the prefab holds in metres, and `brightness`
+(optional, 1 by default) multiplies their light. Every placement of the model moves and dims with the instance; a
+smaller prefab placed inside a larger model's box wins over the larger model's rule. The tool finds the prefab from a
+marked lamp: the models whose placed box is nearest, the lamp's own smallest first.
+
+The move reaches the light the add-on draws again, its volume (vertices and bounds), the ray-traced lights and their
+shadows and the bounce. Like the lamp rules, it needs ray-traced lights or path tracing on: without either the game
+draws its lamps itself and the rule does nothing. A lamp whose model has no box, or no placement of it within five
+metres of the marked lamp, is not offered.
 
 ## What it reaches
 

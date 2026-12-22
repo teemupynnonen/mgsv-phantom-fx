@@ -80,6 +80,9 @@ float tuneHeight{};
 std::array<char, 96> labelText{};
 std::optional<std::uint32_t> labelFor;
 std::optional<std::array<float, 3>> lampLabelFor;
+std::array<float, 3> prefabChosenAt{};
+std::uint64_t prefabChosenModel{};
+bool prefabChosen{};
 std::uint64_t seenRestores{}; // The undos and redos the label field has reloaded after
 bool isCompareDrawn{};
 
@@ -426,19 +429,77 @@ void drawLampTune(const LampRow& lamp)
     ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(10)});
     if (isChanged) editLamp(lamp, brightness);
 
+    // The lamp's prefab: its light's place inside the model, moved for every placement.
+    auto candidates = prefabCandidatesOf(lamp.at);
+    bool hasPrefabRule = false;
+    PrefabCandidate active;
+    if (!candidates.empty())
+    {
+        const auto chosen = [&](const PrefabCandidate& c) { return prefabChosen && prefabChosenAt == lamp.at && c.model == prefabChosenModel; };
+        const auto picked = std::ranges::find_if(candidates, chosen);
+        const auto withRule = std::ranges::find_if(candidates, [](const PrefabCandidate& c) { return c.hasRule; });
+        active = picked != candidates.end() ? *picked : withRule != candidates.end() ? *withRule : candidates.front();
+        for (const auto& c : candidates) hasPrefabRule |= c.hasRule;
+
+        rowLabel("Prefab");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        const auto preview = std::format("{:x}", active.model);
+        if (ImGui::BeginCombo("##lampPrefab", preview.c_str()))
+        {
+            for (const auto& c : candidates)
+            {
+                const auto name = std::format("{:x} at ({:.2f}, {:.2f}, {:.2f})", c.model, c.at[0], c.at[1], c.at[2]);
+                if (ImGui::Selectable(name.c_str(), c.model == active.model))
+                {
+                    prefabChosenAt = lamp.at;
+                    prefabChosenModel = c.model;
+                    prefabChosen = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, colour::TextDim);
+        text(ImGui::GetCursorScreenPos(), colour::TextDim,
+            std::format("Light at local ({:.2f}, {:.2f}, {:.2f})", active.at[0], active.at[1], active.at[2]));
+        ImGui::PopStyleColor();
+        ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(8)});
+
+        float offset[3]{active.offset[0], active.offset[1], active.offset[2]};
+        const char* const axes[]{"Move X", "Move Y", "Move Z"};
+        const char* const ids[]{"##prefabMoveX", "##prefabMoveY", "##prefabMoveZ"};
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            rowLabel(axes[axis]);
+            if (track(ids[axis], offset[axis], -2.0f, 2.0f, 0.0f, false))
+                editPrefab(active, {offset[0], offset[1], offset[2]});
+            ImGui::SameLine();
+            text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:+.2f} m", offset[axis]));
+            ImGui::NewLine();
+        }
+
+        float brightness = active.brightness;
+        rowLabel("Brightness");
+        if (track("##prefabBrightness", brightness, 0.05f, 2.0f, 1.0f, false)) editPrefabBrightness(active, brightness);
+        ImGui::SameLine();
+        text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:.2g} x", brightness));
+        ImGui::NewLine();
+        ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(10)});
+    }
+
     ImGui::EndDisabled();
 
     isCompareDrawn = true;
     const bool isKeyHeld = ImGui::IsKeyDown(ImGuiKey_C) && !ImGui::GetIO().WantTextInput && !isMoving;
+    const bool canCompare = lamp.isTuned || hasPrefabRule;
     rowLabel("Compare");
-    ImGui::BeginDisabled(!lamp.isTuned);
+    ImGui::BeginDisabled(!canCompare);
     ImGui::Button("Hold for original");
     const bool isHeld = ImGui::IsItemActive() || isKeyHeld;
     ImGui::EndDisabled();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(10));
-    holdOriginalLamp(lamp, isHeld && lamp.isTuned);
+    holdOriginalLamp(lamp, isHeld && canCompare);
 
-    if (!lamp.isTuned) return;
+    if (!canCompare) return;
 
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({at.x + ImGui::GetContentRegionAvail().x - widthOf("Back to original"), at.y});

@@ -16,6 +16,8 @@
 #include <Windows.h>
 #include <algorithm>
 #include <atomic>
+#include <cctype>
+#include <cmath>
 #include <filesystem>
 #include <format>
 #include <fstream>
@@ -119,12 +121,14 @@ std::optional<Travel> travelling;
 std::uint64_t presents{};
 std::vector<Rule> savedRules;
 std::vector<LampRule> savedLamps;
+std::vector<PrefabRule> savedPrefabs;
 
 // The rules before each change, to undo and redo.
 struct Snapshot
 {
     std::vector<Rule> rules;
     std::vector<LampRule> lamps;
+    std::vector<PrefabRule> prefabs;
 };
 std::vector<Snapshot> undoSteps, redoSteps;
 std::string lastChange;
@@ -286,7 +290,7 @@ std::uint16_t currentLocation()
 
 Snapshot snapshot()
 {
-    return {*rulesInForce(), *lampsInForce()};
+    return {*rulesInForce(), *lampsInForce(), *prefabsInForce()};
 }
 
 // Before each change: a step to undo, unless it goes on the last one. A change of nothing named (a removal) is always a
@@ -319,6 +323,7 @@ void restore(Snapshot to)
         for (const auto& rule : *rulesInForce()) sweep(rule, Direction::Forward);
 
     putLampsInForce(std::move(to.lamps));
+    putPrefabsInForce(std::move(to.prefabs));
     lastChange.clear();
     framesToRefresh = 0;
     ++restoreCount;
@@ -368,6 +373,7 @@ std::string hookTool() noexcept
     registerPanel();
     savedRules = *rulesInForce();
     savedLamps = *lampsInForce();
+    savedPrefabs = *prefabsInForce();
     try
     {
         loadMarks();
@@ -380,13 +386,18 @@ std::string hookTool() noexcept
     return "";
 }
 
-void noteLamp(std::uint16_t location, const std::array<float, 3>& at, const std::array<float, 3>& color, float& brightness) noexcept
+void noteLamp(std::uint16_t location, const std::array<float, 3>& at, const std::array<float, 3>& color, float& brightness,
+    std::array<float, 3>& offset) noexcept
 {
     try
     {
         std::lock_guard lock(lampMutex);
         seenLamps[lampKey(at)] = {location, at, color, game_loop::currentFrame()};
-        if (comparedLamp && comparedLamp->location == location && isLampAt(comparedLamp->at, at)) brightness = 1;
+        if (comparedLamp && comparedLamp->location == location && isLampAt(comparedLamp->at, at))
+        {
+            brightness = 1;
+            offset = {};
+        }
         if (flashingLamp && isLampAt(*flashingLamp, at)) brightness = 0;
     }
     catch (...)
@@ -727,6 +738,135 @@ void setLampLabel(const LampRow& lamp, const std::string& label)
     putLampsInForce(std::move(lamps));
 }
 
+auto prefabRuleOf(std::vector<PrefabRule>& prefabs, const PrefabCandidate& candidate)
+{
+    return std::ranges::find_if(prefabs, [&](const PrefabRule& each) { return each.model == candidate.model; });
+}
+
+bool isSamePrefabRule(const PrefabRule& a, const PrefabRule& b)
+{
+    return a.model == b.model;
+}
+
+std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
+{
+    std::vector<PrefabCandidate> candidates;
+    const auto placements = prefabPlacements();
+    const auto rules = prefabsInForce();
+    for (const auto& placement : *placements)
+    {
+        // A prefab is drawn at a human scale. The map's oversized helper models (scales in the thousands) are no lamp
+        // prefabs, and their local space would turn a metre into a kilometre.
+        const auto& t = placement.transform;
+        const float sx = std::sqrt(t[0] * t[0] + t[4] * t[4] + t[8] * t[8]);
+        const float sy = std::sqrt(t[1] * t[1] + t[5] * t[5] + t[9] * t[9]);
+        const float sz = std::sqrt(t[2] * t[2] + t[6] * t[6] + t[10] * t[10]);
+        if (sx < 0.05f || sx > 20.0f || sy < 0.05f || sy > 20.0f || sz < 0.05f || sz > 20.0f) continue;
+        if (!placement.hasBox) continue;
+        const float distance = distanceToBox(placement, at);
+        if (distance > 5.0f) continue;
+
+        const auto local = toLocal(placement.transform, at);
+        if (!local) continue;
+
+        PrefabCandidate candidate{.model = placement.model, .at = *local, .distance = distance};
+        const float x = placement.boxHigh[0] - placement.boxLow[0], y = placement.boxHigh[1] - placement.boxLow[1], z = placement.boxHigh[2] - placement.boxLow[2];
+        candidate.boxVolume = std::abs(x * y * z) * sx * sy * sz;
+
+        const auto existing = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == candidate.model; });
+        if (existing != candidates.end())
+        {
+            if (candidate.distance < existing->distance) *existing = candidate;
+            continue;
+        }
+        candidates.push_back(candidate);
+    }
+
+    for (auto& candidate : candidates)
+    {
+        const auto rule = std::ranges::find_if(*rules, [&](const PrefabRule& each) { return each.model == candidate.model; });
+        candidate.hasRule = rule != rules->end();
+        if (rule != rules->end())
+        {
+            candidate.offset = rule->offset;
+            candidate.brightness = rule->brightness;
+        }
+    }
+
+    std::ranges::sort(candidates, [](const PrefabCandidate& a, const PrefabCandidate& b) {
+        return a.distance != b.distance ? a.distance < b.distance : a.boxVolume < b.boxVolume;
+    });
+    return candidates;
+}
+
+void editPrefab(const PrefabCandidate& candidate, const std::array<float, 3>& offset)
+{
+    noteChange(std::format("prefab {}", candidate.model));
+
+    auto prefabs = *prefabsInForce();
+    auto rule = prefabRuleOf(prefabs, candidate);
+    const bool isEmpty = offset[0] == 0 && offset[1] == 0 && offset[2] == 0 && (rule == prefabs.end() || rule->brightness == 1);
+    if (isEmpty)
+    {
+        if (rule != prefabs.end()) prefabs.erase(rule);
+        putPrefabsInForce(std::move(prefabs));
+        return;
+    }
+
+    if (rule == prefabs.end())
+    {
+        const auto label = std::format("Prefab {:x}", candidate.model);
+        rule = prefabs.insert(prefabs.end(), PrefabRule{.label = givenLabel(label), .model = candidate.model});
+    }
+
+    rule->offset = offset;
+    putPrefabsInForce(std::move(prefabs));
+}
+
+void editPrefabBrightness(const PrefabCandidate& candidate, float brightness)
+{
+    noteChange(std::format("prefab brightness {}", candidate.model));
+
+    auto prefabs = *prefabsInForce();
+    auto rule = prefabRuleOf(prefabs, candidate);
+    if (rule != prefabs.end() && brightness == 1 && rule->offset[0] == 0 && rule->offset[1] == 0 && rule->offset[2] == 0)
+    {
+        prefabs.erase(rule);
+        putPrefabsInForce(std::move(prefabs));
+        return;
+    }
+
+    if (rule == prefabs.end())
+    {
+        const auto label = std::format("Prefab {:x}", candidate.model);
+        rule = prefabs.insert(prefabs.end(), PrefabRule{.label = givenLabel(label), .model = candidate.model});
+    }
+
+    rule->brightness = brightness;
+    putPrefabsInForce(std::move(prefabs));
+}
+
+void removePrefabRule(const PrefabRule& rule)
+{
+    auto prefabs = *prefabsInForce();
+    const auto found = std::ranges::find(prefabs, rule);
+    if (found == prefabs.end()) return;
+
+    noteChange();
+    prefabs.erase(found);
+    putPrefabsInForce(std::move(prefabs));
+}
+
+std::vector<PrefabRuleRow> prefabRuleRows()
+{
+    std::vector<PrefabRuleRow> rows;
+    const auto prefabs = prefabsInForce();
+    for (const auto& pair : paired(*prefabs, savedPrefabs, isSamePrefabRule))
+        rows.push_back({pair.now ? *pair.now : *pair.saved, pair.saved ? std::optional(*pair.saved) : std::nullopt, stateOf(pair)});
+
+    return rows;
+}
+
 void removeLampRule(const LampRule& rule)
 {
     auto lamps = *lampsInForce();
@@ -740,6 +880,18 @@ void removeLampRule(const LampRule& rule)
 
 void resetLamp(const LampRow& lamp)
 {
+    for (const auto& candidate : prefabCandidatesOf(lamp.at))
+    {
+        if (!candidate.hasRule) continue;
+
+        auto prefabs = *prefabsInForce();
+        const auto rule = prefabRuleOf(prefabs, candidate);
+        if (rule == prefabs.end()) continue;
+        noteChange();
+        prefabs.erase(rule);
+        putPrefabsInForce(std::move(prefabs));
+    }
+
     auto lamps = *lampsInForce();
     const auto rule = lampRuleOf(lamps, lamp);
     if (rule != lamps.end()) removeLampRule(*rule);
@@ -748,7 +900,7 @@ void resetLamp(const LampRow& lamp)
 void holdOriginalLamp(const LampRow& lamp, bool isHeld)
 {
     std::lock_guard lock(lampMutex);
-    comparedLamp = isHeld && lamp.isTuned ? std::optional(LampRule{.location = lamp.location, .at = lamp.at}) : std::nullopt;
+    comparedLamp = isHeld ? std::optional(LampRule{.location = lamp.location, .at = lamp.at}) : std::nullopt;
 }
 
 std::optional<Material> selectedMaterial()
@@ -949,16 +1101,19 @@ std::size_t unsavedRules()
     const auto isUnsaved = [](const auto& pair) { return stateOf(pair) != RuleState::Saved; };
     const auto rules = rulesInForce();
     const auto lamps = lampsInForce();
+    const auto prefabs = prefabsInForce();
 
     return static_cast<std::size_t>(std::ranges::count_if(paired(*rules, savedRules, isSameMaterialRule), isUnsaved)
-        + std::ranges::count_if(paired(*lamps, savedLamps, isSameLampRule), isUnsaved));
+        + std::ranges::count_if(paired(*lamps, savedLamps, isSameLampRule), isUnsaved)
+        + std::ranges::count_if(paired(*prefabs, savedPrefabs, isSamePrefabRule), isUnsaved));
 }
 
 void saveRules()
 {
     const auto rules = rulesInForce();
     const auto lamps = lampsInForce();
-    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps));
+    const auto prefabs = prefabsInForce();
+    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps, *prefabs));
     if (hasSaveFailed)
     {
         fxui::toast(Tone::Bad, "Materials not saved", rulesFile().string());
@@ -967,6 +1122,7 @@ void saveRules()
 
     savedRules = *rules;
     savedLamps = *lamps;
+    savedPrefabs = *prefabs;
     fxui::toast(Tone::Ok, "Materials saved", rulesFile().string());
 }
 
@@ -994,12 +1150,21 @@ void revertLampRule(const LampRuleRow& row)
     restore(std::move(to));
 }
 
+void revertPrefabRule(const PrefabRuleRow& row)
+{
+    auto to = snapshot();
+    putBack(to.prefabs, row.rule, row.saved, row.state);
+
+    noteChange();
+    restore(std::move(to));
+}
+
 void discardUnsaved()
 {
     if (!unsavedRules()) return;
 
     noteChange();
-    restore({savedRules, savedLamps});
+    restore({savedRules, savedLamps, savedPrefabs});
     fxui::toast(Tone::Ok, "Unsaved changes discarded", "Ctrl+Z brings them back");
 }
 
@@ -1013,7 +1178,7 @@ std::string runLine(std::string_view line)
     refreshLoaded();
 
     // The panel waits while the game shows without rules, and so do these: a rule is matched by the values the game holds.
-    constexpr std::string_view Edits[]{"set", "original", "lamp", "reset", "compare", "undo", "redo", "discard"};
+    constexpr std::string_view Edits[]{"set", "original", "lamp", "move", "reset", "compare", "undo", "redo", "discard"};
     if (areRulesHeldOff() && std::ranges::find(Edits, command) != std::end(Edits)) return "error: the game is held without rules: without 0 first\n";
 
     if (command == "mark")
@@ -1044,8 +1209,17 @@ std::string runLine(std::string_view line)
             text += std::format("material {} \"{}\" {}\n", hashText(row.rule.material), row.rule.label, States[static_cast<std::size_t>(row.state)]);
         for (const auto& row : lampRuleRows())
             text += std::format("lamp {} \"{}\" {}\n", row.rule.brightness, row.rule.label, States[static_cast<std::size_t>(row.state)]);
+        for (const auto& row : prefabRuleRows())
+            text += std::format("prefab {:x} offset ({:.3f} {:.3f} {:.3f}) \"{}\" {}\n", row.rule.model, row.rule.offset[0], row.rule.offset[1], row.rule.offset[2],
+                row.rule.label, States[static_cast<std::size_t>(row.state)]);
 
         return std::format("{}{} unsaved, {} under default names\n", text, unsavedRules(), defaultNamedRules());
+    }
+
+    if (command == "save")
+    {
+        saveRules();
+        return hasSaveFailed ? "error: the file was not written\n" : "saved\n";
     }
 
     if (command == "discard")
@@ -1103,6 +1277,167 @@ std::string runLine(std::string_view line)
 
         editLamp(rows[number - 1], brightness);
         return std::format("lamp {} brightness {}\n", number, lampRowsOf(mark)[number - 1].brightness);
+    }
+
+    if (command == "candidates")
+    {
+        std::size_t number{};
+        const auto rows = lampRowsOf(mark);
+        if (!(words >> number) || number < 1 || number > rows.size()) return "error: candidates <lamp>\n";
+
+        auto candidates = prefabCandidatesOf(rows[number - 1].at);
+        if (candidates.empty())
+        {
+            const auto placements = prefabPlacements();
+            const auto& at = rows[number - 1].at;
+            struct Near
+            {
+                float distance;
+                std::uint64_t model;
+                std::array<float, 3> origin, local, low, high;
+                bool hasBox;
+            };
+            std::vector<Near> nearest;
+            for (const auto& p : *placements)
+            {
+                const auto local = toLocal(p.transform, at);
+                if (!local) continue;
+                const std::array<float, 3> origin{p.transform[3], p.transform[7], p.transform[11]};
+                const float dx = origin[0] - at[0], dy = origin[1] - at[1], dz = origin[2] - at[2];
+                const float d = p.hasBox ? distanceToBox(p, at) : std::sqrt(dx * dx + dy * dy + dz * dz);
+                nearest.push_back({d, p.model, origin, *local, p.boxLow, p.boxHigh, p.hasBox});
+            }
+            std::ranges::partial_sort(nearest, nearest.begin() + std::min<std::size_t>(nearest.size(), 8), [](const Near& a, const Near& b) { return a.distance < b.distance; });
+            std::string text = std::format("placements {} ({} with box), nearest 8:\n", placements->size(),
+                std::ranges::count_if(*placements, [](const PrefabPlacement& p) { return p.hasBox; }));
+            for (std::size_t i = 0; i < nearest.size() && i < 8; ++i)
+                text += std::format("  model {:x} origin ({:.2f} {:.2f} {:.2f}) local ({:.2f} {:.2f} {:.2f}) d {:.2f} box {} [{:.2f},{:.2f}] [{:.2f},{:.2f}] [{:.2f},{:.2f}]\n",
+                    nearest[i].model, nearest[i].origin[0], nearest[i].origin[1], nearest[i].origin[2], nearest[i].local[0], nearest[i].local[1], nearest[i].local[2], nearest[i].distance,
+                    nearest[i].hasBox, nearest[i].low[0], nearest[i].high[0], nearest[i].low[1], nearest[i].high[1], nearest[i].low[2], nearest[i].high[2]);
+            return text;
+        }
+        std::string text;
+        for (std::size_t i = 0; i < candidates.size() && i < 12; ++i)
+            text += std::format("{} model {:x} at ({:.2f} {:.2f} {:.2f}) {:.2f} m from box, volume {:.2f}{}\n", i + 1, candidates[i].model, candidates[i].at[0],
+                candidates[i].at[1], candidates[i].at[2], candidates[i].distance, candidates[i].boxVolume, candidates[i].hasRule ? " moved" : "");
+        return text;
+    }
+
+    if (command == "prefabat" || command == "moveat")
+    {
+        float x{}, y{}, z{};
+        if (!(words >> x >> y >> z)) return "error: prefabat|moveat <x> <y> <z> [model] ...\n";
+        const std::array<float, 3> at{x, y, z};
+        auto candidates = prefabCandidatesOf(at);
+        if (candidates.empty()) return "no prefab within 2 m of that place\n";
+        if (command == "prefabat")
+        {
+            std::string text;
+            for (std::size_t i = 0; i < candidates.size() && i < 12; ++i)
+                text += std::format("{} model {:x} at ({:.2f} {:.2f} {:.2f}) {:.2f} m from box, volume {:.2f}{}\n", i + 1, candidates[i].model, candidates[i].at[0],
+                    candidates[i].at[1], candidates[i].at[2], candidates[i].distance, candidates[i].boxVolume, candidates[i].hasRule ? " moved" : "");
+            return text;
+        }
+
+        std::vector<std::string> rest;
+        for (std::string word; words >> word;) rest.push_back(word);
+        float dx{}, dy{}, dz{};
+        if (rest.size() == 3 || rest.size() == 4)
+        {
+            std::string modelText;
+            if (rest.size() == 4)
+            {
+                modelText = rest.front();
+                rest.erase(rest.begin());
+                if (!std::ranges::all_of(modelText, [](unsigned char c) { return std::isxdigit(c) != 0; })) return "error: moveat <x> <y> <z> [model] <dx> <dy> <dz>\n";
+                const std::uint64_t model = std::stoull(modelText, nullptr, 16);
+                const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
+                if (found == candidates.end()) return "error: no such prefab within 2 m of that place\n";
+                candidates = {*found};
+            }
+            dx = std::stof(rest[0]);
+            dy = std::stof(rest[1]);
+            dz = std::stof(rest[2]);
+        }
+        else return "error: moveat <x> <y> <z> [model] <dx> <dy> <dz>\n";
+
+        const auto& candidate = candidates.front();
+        editPrefab(candidate, {dx, dy, dz});
+        return std::format("prefab {:x} at ({:.2f} {:.2f} {:.2f}) offset ({:.3f} {:.3f} {:.3f})\n", candidate.model, candidate.at[0], candidate.at[1],
+            candidate.at[2], dx, dy, dz);
+    }
+
+    if (command == "moveworldat")
+    {
+        float x{}, y{}, z{}, wx{}, wy{}, wz{};
+        std::string modelText;
+        if (!(words >> x >> y >> z >> modelText >> wx >> wy >> wz)) return "error: moveworldat <x> <y> <z> <model> <wx> <wy> <wz>\n";
+        const std::array<float, 3> at{x, y, z};
+        const std::uint64_t model = std::stoull(modelText, nullptr, 16);
+        const auto candidates = prefabCandidatesOf(at);
+        const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
+        if (found == candidates.end()) return "error: no such prefab within 5 m of that place\n";
+
+        std::array<float, 3> localOffset{};
+        for (const auto& placement : *prefabPlacements())
+        {
+            if (placement.model != model) continue;
+            const auto local = toLocal(placement.transform, at);
+            if (!local || !isLampAt(*local, found->at)) continue;
+            const auto moved = toLocal(placement.transform, {at[0] + wx, at[1] + wy, at[2] + wz});
+            if (!moved) continue;
+            localOffset = {(*moved)[0] - (*local)[0], (*moved)[1] - (*local)[1], (*moved)[2] - (*local)[2]};
+            break;
+        }
+
+        editPrefab(*found, localOffset);
+        return std::format("prefab {:x} at ({:.2f} {:.2f} {:.2f}) local offset ({:.3f} {:.3f} {:.3f}) for world ({:.3f} {:.3f} {:.3f})\n", found->model,
+            found->at[0], found->at[1], found->at[2], localOffset[0], localOffset[1], localOffset[2], wx, wy, wz);
+    }
+
+    if (command == "move")
+    {
+        std::size_t number{}, modelNumber{};
+        float dx{}, dy{}, dz{};
+        const auto rows = lampRowsOf(mark);
+        if (!(words >> number)) return "error: move <lamp> [model index] <dx> <dy> <dz>\n";
+        if (number < 1 || number > rows.size()) return "error: no such lamp\n";
+
+        auto candidates = prefabCandidatesOf(rows[number - 1].at);
+        if (candidates.empty()) return "no prefab box holds this lamp\n";
+        // move <lamp> [x y z]: three numbers, or a model's hash (or 1-based list number) and three numbers.
+        std::vector<std::string> rest;
+        for (std::string word; words >> word;) rest.push_back(word);
+        if (rest.size() == 3)
+        {
+            dx = std::stof(rest[0]);
+            dy = std::stof(rest[1]);
+            dz = std::stof(rest[2]);
+        }
+        else if (rest.size() == 4)
+        {
+            std::uint64_t model{};
+            const bool isHash = std::ranges::all_of(rest[0], [](unsigned char c) { return std::isxdigit(c) != 0; }) && rest[0].size() >= 6;
+            if (isHash) model = std::stoull(rest[0], nullptr, 16);
+            else
+            {
+                modelNumber = std::stoul(rest[0]);
+                if (modelNumber < 1 || modelNumber > candidates.size()) return "error: no such candidate\n";
+                model = candidates[modelNumber - 1].model;
+            }
+            const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
+            if (found == candidates.end()) return "error: no such prefab holds this lamp\n";
+            candidates = {*found};
+            dx = std::stof(rest[1]);
+            dy = std::stof(rest[2]);
+            dz = std::stof(rest[3]);
+        }
+        else return "error: move <lamp> [model] <dx> <dy> <dz>\n";
+
+        const auto& candidate = candidates.front();
+        editPrefab(candidate, {dx, dy, dz});
+        return std::format("prefab {:x} at ({:.2f} {:.2f} {:.2f}) offset ({:.3f} {:.3f} {:.3f})\n", candidate.model, candidate.at[0], candidate.at[1],
+            candidate.at[2], dx, dy, dz);
     }
 
     if (command == "reset")
