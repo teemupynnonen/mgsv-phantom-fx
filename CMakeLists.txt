@@ -264,9 +264,9 @@ add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadow
 add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_ffx.hlsl TraceSunShadowsFFX ClassifyShadowTilesFFX DebugShadowsFFX ProbeShadowsFFX)
 add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadowsFFX)
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
-add_gi_kernels(features/ray_traced_reflections/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
+add_gi_kernels(features/path_tracing/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
 add_gi_kernels(passes/ray_tracing/shaders/denoise_guides.hlsl PrepareDenoiseGuides)
-add_gi_kernels(features/ray_traced_reflections/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise)
+add_gi_kernels(features/path_tracing/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise)
 add_gi_kernels(features/direct_lighting/shaders/direct_light.hlsl TraceLampLight ApplyLampDenoise)
 if(PHANTOM_FX_DEV_TOOLS)
     include(src/dev/dev.cmake)
@@ -322,7 +322,7 @@ add_custom_target(gi_kernels DEPENDS ${GI_SHADER_HEADERS} ${GI_GENERATED_HEADERS
 set(PHANTOM_FX_FEATURES src/features/upscaling/settings.cpp src/features/frame_generation/settings.cpp src/features/sun/settings.cpp src/features/ray_traced_shadows/settings.cpp src/features/soft_shadows/settings.cpp
     src/features/ray_traced_lights/settings.cpp
     src/features/contact_shadows/settings.cpp src/features/global_illumination/settings.cpp src/features/ambient_occlusion/settings.cpp
-    src/features/indirect_light/settings.cpp src/features/ray_traced_reflections/settings.cpp src/features/direct_lighting/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
+    src/features/indirect_light/settings.cpp src/features/path_tracing/settings.cpp src/features/direct_lighting/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
     src/features/motion_blur/settings.cpp src/features/depth_of_field/settings.cpp)
 
 # The parts every add-on links: its own CMake project, so a second add-on builds it too.
@@ -415,16 +415,16 @@ set(PHANTOM_FX_SHADERS
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0
-    pt_add_reflections|src/features/ray_traced_reflections/shaders/add_reflections.cs.hlsl|cs_5_0
+    pt_add_reflections|src/features/path_tracing/shaders/add_reflections.cs.hlsl|cs_5_0
     pt_full_screen|src/features/path_tracing/shaders/full_screen.vs.hlsl|vs_5_0
     pt_add_lamp_light|src/features/direct_lighting/shaders/add_lamp_light.ps.hlsl|ps_5_0
     pt_mask_copy|src/features/direct_lighting/shaders/mask_copy.cs.hlsl|cs_5_0
-    pt_reflection_blend|src/features/ray_traced_reflections/shaders/reflection_blend.ps.hlsl|ps_5_0
-    surfaces_guides|src/features/ray_traced_reflections/shaders/reconstruction_guides.cs.hlsl|cs_5_0
-    surfaces_glass|src/features/ray_traced_reflections/shaders/glass_surface.ps.hlsl|ps_5_0
-    surfaces_glass_color|src/features/ray_traced_reflections/shaders/glass_surface_color.ps.hlsl|ps_5_0
-    surfaces_mirror|src/features/ray_traced_reflections/shaders/mirror_surface.ps.hlsl|ps_5_0
-    surfaces_composite|src/features/ray_traced_reflections/shaders/surfaces_composite.ps.hlsl|ps_5_0
+    pt_reflection_blend|src/features/path_tracing/shaders/reflection_blend.ps.hlsl|ps_5_0
+    surfaces_guides|src/features/path_tracing/shaders/reconstruction_guides.cs.hlsl|cs_5_0
+    surfaces_glass|src/features/path_tracing/shaders/glass_surface.ps.hlsl|ps_5_0
+    surfaces_glass_color|src/features/path_tracing/shaders/glass_surface_color.ps.hlsl|ps_5_0
+    surfaces_mirror|src/features/path_tracing/shaders/mirror_surface.ps.hlsl|ps_5_0
+    surfaces_composite|src/features/path_tracing/shaders/surfaces_composite.ps.hlsl|ps_5_0
     sea_spectrum|src/features/sea/shaders/spectrum.cs.hlsl|cs_5_0
     sea_fft|src/features/sea/shaders/fft.cs.hlsl|cs_5_0
     sea_fft_columns|src/features/sea/shaders/fft_columns.cs.hlsl|cs_5_0
@@ -468,18 +468,18 @@ set(PHANTOM_FX_SHADERS
     light_shadow|src/features/ray_traced_lights/shaders/light_shadow.ps.hlsl|ps_5_0
     light_before_volume|src/features/ray_traced_lights/shaders/light_before_volume.ps.hlsl|ps_5_0
     light_bounds|src/features/ray_traced_lights/shaders/light_bounds.cs.hlsl|cs_5_0
-    sky_to_ray_units|src/features/ray_traced_reflections/shaders/sky_to_ray_units.cs.hlsl|cs_5_0
+    sky_to_ray_units|src/features/path_tracing/shaders/sky_to_ray_units.cs.hlsl|cs_5_0
     rt_pack|src/passes/ray_tracing/shaders/pack.cs.hlsl|cs_5_0
     rt_guides|src/passes/ray_tracing/shaders/guides.cs.hlsl|cs_5_0
     gtvbao_apply|src/features/ambient_occlusion/shaders/gtvbao_apply.ps.hlsl|ps_5_0
-    water_surface_0_0_0|src/features/ray_traced_reflections/shaders/water_surface_0_0_0.ps.hlsl|ps_5_0
-    water_surface_0_0_1|src/features/ray_traced_reflections/shaders/water_surface_0_0_1.ps.hlsl|ps_5_0
-    water_surface_0_1_0|src/features/ray_traced_reflections/shaders/water_surface_0_1_0.ps.hlsl|ps_5_0
-    water_surface_0_1_1|src/features/ray_traced_reflections/shaders/water_surface_0_1_1.ps.hlsl|ps_5_0
-    water_surface_1_0_0|src/features/ray_traced_reflections/shaders/water_surface_1_0_0.ps.hlsl|ps_5_0
-    water_surface_1_0_1|src/features/ray_traced_reflections/shaders/water_surface_1_0_1.ps.hlsl|ps_5_0
-    water_surface_1_1_0|src/features/ray_traced_reflections/shaders/water_surface_1_1_0.ps.hlsl|ps_5_0
-    water_surface_1_1_1|src/features/ray_traced_reflections/shaders/water_surface_1_1_1.ps.hlsl|ps_5_0
+    water_surface_0_0_0|src/features/path_tracing/shaders/water_surface_0_0_0.ps.hlsl|ps_5_0
+    water_surface_0_0_1|src/features/path_tracing/shaders/water_surface_0_0_1.ps.hlsl|ps_5_0
+    water_surface_0_1_0|src/features/path_tracing/shaders/water_surface_0_1_0.ps.hlsl|ps_5_0
+    water_surface_0_1_1|src/features/path_tracing/shaders/water_surface_0_1_1.ps.hlsl|ps_5_0
+    water_surface_1_0_0|src/features/path_tracing/shaders/water_surface_1_0_0.ps.hlsl|ps_5_0
+    water_surface_1_0_1|src/features/path_tracing/shaders/water_surface_1_0_1.ps.hlsl|ps_5_0
+    water_surface_1_1_0|src/features/path_tracing/shaders/water_surface_1_1_0.ps.hlsl|ps_5_0
+    water_surface_1_1_1|src/features/path_tracing/shaders/water_surface_1_1_1.ps.hlsl|ps_5_0
     sky_draw_0_0_0|src/features/volumetric_fog/shaders/sky_draw_0_0_0.ps.hlsl|ps_5_0
     sky_draw_0_0_1|src/features/volumetric_fog/shaders/sky_draw_0_0_1.ps.hlsl|ps_5_0
     sky_draw_0_1_0|src/features/volumetric_fog/shaders/sky_draw_0_1_0.ps.hlsl|ps_5_0

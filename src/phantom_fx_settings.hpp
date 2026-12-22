@@ -14,7 +14,7 @@
 #include "features/direct_lighting/settings.hpp"
 #include "features/photo_mode/settings.hpp"
 #include "features/ray_traced_lights/settings.hpp"
-#include "features/ray_traced_reflections/settings.hpp"
+#include "features/path_tracing/settings.hpp"
 #include "features/ray_traced_shadows/settings.hpp"
 #include "features/sea/settings.hpp"
 #include "features/setting_visitor.hpp"

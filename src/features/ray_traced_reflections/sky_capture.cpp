@@ -90,7 +90,7 @@ ComPtr<ID3D11UnorderedAccessView> cubeAccess;
 ComPtr<ID3D11RasterizerState> rasterizer;
 ComPtr<ID3D11Buffer> systemBuffer, sceneBuffer, lightBuffer, objectBuffer, workBuffer, parameterBuffer;
 ComPtr<ID3D11ComputeShader> toRayUnits;
-constexpr Shader ToRayUnitsCode{g_sky_to_ray_units, sizeof(g_sky_to_ray_units), "features/ray_traced_reflections/shaders/sky_to_ray_units.cs.hlsl", "cs_5_0"};
+constexpr Shader ToRayUnitsCode{g_sky_to_ray_units, sizeof(g_sky_to_ray_units), "features/path_tracing/shaders/sky_to_ray_units.cs.hlsl", "cs_5_0"};
 
 // The face this frame's draws go into, and whether one did; the face the last frame drew and its exposure, for update.
 std::uint32_t currentFace{};

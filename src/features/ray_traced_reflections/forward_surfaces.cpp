@@ -4,7 +4,7 @@
 #include "command_list_notes.hpp"
 #include "d3d11_helpers.hpp"
 #include "features/ray_traced_reflections/reflections.hpp"
-#include "features/ray_traced_reflections/reflections_shaders.hpp"
+#include "features/path_tracing/path_tracing_shaders.hpp"
 #include "features/ray_traced_reflections/surface_shaders.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"

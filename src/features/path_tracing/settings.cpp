@@ -1,4 +1,4 @@
-#include "features/ray_traced_reflections/settings.hpp"
+#include "features/path_tracing/settings.hpp"
 
 namespace phantom_fx
 {

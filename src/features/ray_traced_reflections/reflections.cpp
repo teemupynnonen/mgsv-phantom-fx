@@ -3,7 +3,7 @@
 
 #include "d3d11_helpers.hpp"
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
-#include "features/ray_traced_reflections/reflections_shaders.hpp"
+#include "features/path_tracing/path_tracing_shaders.hpp"
 #include "frame_latch.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
