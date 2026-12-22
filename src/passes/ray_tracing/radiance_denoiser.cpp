@@ -21,29 +21,56 @@ using nrd_common::checkNrd;
 using nrd_common::createPool;
 
 constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2;
-// The most dispatches a frame records across its denoisers.
-constexpr UINT MaxDispatches = 96;
+// The most dispatches a frame records on one denoiser; its first also clears every texture it keeps.
+constexpr UINT MaxDispatches = 128;
 // Half a second of history, a fast history of a tenth of it, as the global illumination's denoiser.
 constexpr float AccumulationSeconds = 0.5f, FastAccumulationSeconds = 0.1f;
 constexpr std::uint32_t HistoryFixFrames = 3;
 constexpr float DenoisingRange = GI_LIGHT_DENOISING_RANGE;
 }
 
-Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height, Signals signals) : device(device), sizeX(width), sizeY(height), denoised(signals)
+Guides::Guides(ID3D12Device* device, UINT width, UINT height) : sizeX(width), sizeY(height)
 {
+    const auto texture = [&](DXGI_FORMAT format, const char* what) {
+        return gi_d3d12::createTexture(device, width, height, format, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, what);
+    };
+    motion = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the traced light's denoiser motion");
+    normalRoughness = texture(DXGI_FORMAT_R10G10B10A2_UNORM, "Creating the traced light's denoiser normals");
+    viewZ = texture(DXGI_FORMAT_R32_FLOAT, "Creating the traced light's denoiser view depth");
+}
+
+void Guides::describe(gi_d3d12::Descriptors& d) const
+{
+    d.outputTexture(binding::DenoiseMotion, motion.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT);
+    d.outputTexture(binding::DenoiseNormalRoughness, normalRoughness.Get(), DXGI_FORMAT_R10G10B10A2_UNORM);
+    d.outputTexture(binding::DenoiseViewZ, viewZ.Get(), DXGI_FORMAT_R32_FLOAT);
+}
+
+void Guides::record(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
+{
+    r.dispatch(gi_d3d12::Kernel::PrepareDenoiseGuides, gi_d3d12::groups(width, 8), gi_d3d12::groups(height, 8));
+    r.barrier();
+}
+
+void Denoiser::DestroyInstance::operator()(nrd::Instance* instance) const
+{
+    nrd::DestroyInstance(*instance);
+}
+
+Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
+    : device(device), guides(guides), sizeX(guides.width()), sizeY(guides.height()), signal(signal)
+{
+    const UINT width = sizeX, height = sizeY;
     std::vector<nrd::DenoiserDesc> denoisers;
-    if (signals.reflections)
-    {
-        denoisers.push_back({Reflection, nrd::Denoiser::RELAX_SPECULAR});
-        denoisers.push_back({Map, nrd::Denoiser::RELAX_SPECULAR});
-    }
-    if (signals.lamps) denoisers.push_back({Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH});
-    if (denoisers.empty()) throw std::runtime_error("The traced light's denoiser was made with nothing to denoise.");
+    if (signal == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR}, {Map, nrd::Denoiser::RELAX_SPECULAR_SH}};
+    else denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
 
     nrd::InstanceCreationDesc creation{};
     creation.denoisers = denoisers.data();
     creation.denoisersNum = static_cast<std::uint32_t>(denoisers.size());
-    checkNrd(nrd::CreateInstance(creation, instance), "Creating the traced light's denoiser");
+    nrd::Instance* created{};
+    checkNrd(nrd::CreateInstance(creation, created), "Creating the traced light's denoiser");
+    instance.reset(created);
 
     const nrd::InstanceDesc& desc = *nrd::GetInstanceDesc(*instance);
     texturesPerSet = std::max(desc.descriptorPoolDesc.perSetTexturesMaxNum, 1u);
@@ -119,60 +146,44 @@ Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height, Signals signal
     check(constants->Map(0, nullptr, &data), "Mapping the traced light's denoiser constants");
     constantData = static_cast<std::uint8_t*>(data);
 
-    const auto texture = [&](DXGI_FORMAT format, const char* what) {
-        return owned.emplace_back(gi_d3d12::createTexture(device, width, height, format, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, what)).Get();
+    const auto texture = [&](const char* what) {
+        return owned.emplace_back(gi_d3d12::createTexture(device, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, 1, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, what)).Get();
     };
-    pointers.motion = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the traced light's denoiser motion");
-    pointers.normalRoughness = texture(DXGI_FORMAT_R10G10B10A2_UNORM, "Creating the traced light's denoiser normals");
-    pointers.viewZ = texture(DXGI_FORMAT_R32_FLOAT, "Creating the traced light's denoiser view depth");
-    if (signals.reflections)
+    if (signal == Signal::Reflections)
     {
-        pointers.reflectionInput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the reflections' denoiser input");
-        pointers.reflectionOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the reflections' denoiser output");
-        pointers.reflectionTravel = texture(DXGI_FORMAT_R16_FLOAT, "Creating the reflections' denoiser travel");
-        pointers.mapInput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the reflection map's denoiser input");
-        pointers.mapOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the reflection map's denoiser output");
-        pointers.mapTravel = texture(DXGI_FORMAT_R16_FLOAT, "Creating the reflection map's denoiser travel");
+        pointers.reflectionInput = texture("Creating the reflections' denoiser input");
+        pointers.reflectionOutput = texture("Creating the reflections' denoiser output");
+        pointers.mapInput = texture("Creating the reflection map's denoiser input");
+        pointers.mapBlend = texture("Creating the reflection map's denoiser blend");
+        pointers.mapOutput = texture("Creating the reflection map's denoiser output");
+        pointers.mapBlendOutput = texture("Creating the reflection map's denoiser output blend");
     }
-    if (signals.lamps)
+    else
     {
-        pointers.lampInput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser input");
-        pointers.lampDirection = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser directions");
-        pointers.lampOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser output");
-        pointers.lampDirectionOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser output directions");
+        pointers.lampInput = texture("Creating the lamps' denoiser input");
+        pointers.lampDirection = texture("Creating the lamps' denoiser directions");
+        pointers.lampOutput = texture("Creating the lamps' denoiser output");
+        pointers.lampDirectionOutput = texture("Creating the lamps' denoiser output directions");
     }
 }
+
+Denoiser::~Denoiser() = default;
 
 void Denoiser::describe(gi_d3d12::Descriptors& d) const
 {
-    const auto output = [&](binding::OutputTextureSlot slot, ID3D12Resource* texture, DXGI_FORMAT format) {
-        if (texture) d.outputTexture(slot, texture, format);
+    const auto output = [&](binding::OutputTextureSlot slot, ID3D12Resource* texture) {
+        if (texture) d.outputTexture(slot, texture, DXGI_FORMAT_R16G16B16A16_FLOAT);
     };
-    constexpr auto Half4 = DXGI_FORMAT_R16G16B16A16_FLOAT, Half = DXGI_FORMAT_R16_FLOAT;
-    output(binding::DenoiseMotion, pointers.motion, Half4);
-    output(binding::DenoiseNormalRoughness, pointers.normalRoughness, DXGI_FORMAT_R10G10B10A2_UNORM);
-    output(binding::DenoiseViewZ, pointers.viewZ, DXGI_FORMAT_R32_FLOAT);
-    output(binding::ReflectionDenoiseInput, pointers.reflectionInput, Half4);
-    output(binding::ReflectionDenoiseOutput, pointers.reflectionOutput, Half4);
-    output(binding::ReflectionTravel, pointers.reflectionTravel, Half);
-    output(binding::ReflectionMapDenoiseInput, pointers.mapInput, Half4);
-    output(binding::ReflectionMapDenoiseOutput, pointers.mapOutput, Half4);
-    output(binding::ReflectionMapTravel, pointers.mapTravel, Half);
-    output(binding::LampDenoiseInput, pointers.lampInput, Half4);
-    output(binding::LampDenoiseDirection, pointers.lampDirection, Half4);
-    output(binding::LampDenoiseOutput, pointers.lampOutput, Half4);
-    output(binding::LampDenoiseDirectionOutput, pointers.lampDirectionOutput, Half4);
-}
-
-void Denoiser::recordGuides(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
-{
-    r.dispatch(gi_d3d12::Kernel::PrepareDenoiseGuides, gi_d3d12::groups(width, 8), gi_d3d12::groups(height, 8));
-    r.barrier();
-}
-
-Denoiser::~Denoiser()
-{
-    if (instance) nrd::DestroyInstance(*instance);
+    output(binding::ReflectionDenoiseInput, pointers.reflectionInput);
+    output(binding::ReflectionDenoiseOutput, pointers.reflectionOutput);
+    output(binding::ReflectionMapDenoiseInput, pointers.mapInput);
+    output(binding::ReflectionMapDenoiseBlend, pointers.mapBlend);
+    output(binding::ReflectionMapDenoiseOutput, pointers.mapOutput);
+    output(binding::ReflectionMapDenoiseBlendOutput, pointers.mapBlendOutput);
+    output(binding::LampDenoiseInput, pointers.lampInput);
+    output(binding::LampDenoiseDirection, pointers.lampDirection);
+    output(binding::LampDenoiseOutput, pointers.lampOutput);
+    output(binding::LampDenoiseDirectionOutput, pointers.lampDirectionOutput);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE Denoiser::cpuAt(UINT index) const
@@ -201,9 +212,9 @@ void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t iden
     const auto external = [&](nrd::ResourceType type) -> ID3D12Resource* {
         switch (type)
         {
-        case nrd::ResourceType::IN_MV: return pointers.motion;
-        case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return pointers.normalRoughness;
-        case nrd::ResourceType::IN_VIEWZ: return pointers.viewZ;
+        case nrd::ResourceType::IN_MV: return guides.motion.Get();
+        case nrd::ResourceType::IN_NORMAL_ROUGHNESS: return guides.normalRoughness.Get();
+        case nrd::ResourceType::IN_VIEWZ: return guides.viewZ.Get();
         case nrd::ResourceType::OUT_VALIDATION: return nullptr;
         default:
             for (const auto& [each, resource] : externals)
@@ -287,14 +298,14 @@ void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t iden
     }
 }
 
-void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera& camera, std::uint32_t frameSlot)
+void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera& camera, std::uint32_t frameSlot, std::uint32_t frame)
 {
     const auto now = std::chrono::steady_clock::now();
     if (lastRecord)
     {
-        const double frame = std::chrono::duration<double, std::milli>(now - *lastRecord).count();
+        const double elapsed = std::chrono::duration<double, std::milli>(now - *lastRecord).count();
         const double samples = 0.2 * 1000.0 / smoothedFrameMilliseconds;
-        if (frame < 250.0) smoothedFrameMilliseconds += (frame - smoothedFrameMilliseconds) / (1.0 + samples);
+        if (elapsed < 250.0) smoothedFrameMilliseconds += (elapsed - smoothedFrameMilliseconds) / (1.0 + samples);
     }
     lastRecord = now;
 
@@ -315,10 +326,11 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
     common.frameIndex = frameIndex;
     common.enableValidation = false;
     common.accumulationMode = frameIndex == 0 ? nrd::AccumulationMode::CLEAR_AND_RESTART
-        : camera.restart                      ? nrd::AccumulationMode::RESTART
-                                              : nrd::AccumulationMode::CONTINUE;
+        : camera.restart || frame != lastFrame + 1 ? nrd::AccumulationMode::RESTART
+                                                   : nrd::AccumulationMode::CONTINUE;
     checkNrd(nrd::SetCommonSettings(*instance, common), "Setting the traced light's denoiser up");
     ++frameIndex;
+    lastFrame = frame;
 
     const float fps = std::clamp(static_cast<float>(1000.0 / smoothedFrameMilliseconds), 10.0f, 240.0f);
     nrd::RelaxSettings relax{};
@@ -330,12 +342,12 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
     relax.historyFixFrameNum = HistoryFixFrames;
     // A lamp a pixel picks and a reflection's sunlit hit make rare bright samples.
     relax.enableAntiFirefly = true;
-    if (denoised.reflections)
+    if (signal == Signal::Reflections)
     {
         checkNrd(nrd::SetDenoiserSettings(*instance, Reflection, &relax), "Setting the reflections' denoiser settings");
         checkNrd(nrd::SetDenoiserSettings(*instance, Map, &relax), "Setting the reflection map's denoiser settings");
     }
-    if (denoised.lamps) checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
+    else checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
 
     ID3D12DescriptorHeap* heaps[]{heap.Get()};
     list.SetDescriptorHeaps(1, heaps);
@@ -344,14 +356,15 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
     std::uint32_t dispatchIndex{};
     std::uint64_t constantOffset = std::uint64_t{frameSlot} * MaxDispatches * constantStride;
     using enum nrd::ResourceType;
-    if (denoised.reflections)
+    if (signal == Signal::Reflections)
     {
         recordSignal(list, Reflection, {{IN_SPEC_RADIANCE_HITDIST, pointers.reflectionInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.reflectionOutput}},
             frameSlot, dispatchIndex, constantOffset);
-        recordSignal(list, Map, {{IN_SPEC_RADIANCE_HITDIST, pointers.mapInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.mapOutput}}, frameSlot,
-            dispatchIndex, constantOffset);
+        recordSignal(list, Map,
+            {{IN_SPEC_SH0, pointers.mapInput}, {IN_SPEC_SH1, pointers.mapBlend}, {OUT_SPEC_SH0, pointers.mapOutput}, {OUT_SPEC_SH1, pointers.mapBlendOutput}},
+            frameSlot, dispatchIndex, constantOffset);
     }
-    if (denoised.lamps)
+    else
         recordSignal(list, Lamps,
             {{IN_DIFF_SH0, pointers.lampInput}, {IN_DIFF_SH1, pointers.lampDirection}, {OUT_DIFF_SH0, pointers.lampOutput},
                 {OUT_DIFF_SH1, pointers.lampDirectionOutput}},

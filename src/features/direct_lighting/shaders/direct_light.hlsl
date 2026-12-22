@@ -253,8 +253,9 @@ void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
         float3 toLight = NRD_SG_ExtractDirection(sg);
         float LN = dot(surface.normal, toLight);
         float wrap = saturate(max(surface.translucencyFloor, surface.translucency * (1.0f - LN * LN) + LN));
+        // As a point: RELAX gives no distance back, and without a size it does not count.
         // A floor on the wrap keeps a grazing light's specular from growing without bound.
-        float3 perDiffuse = GameSpecular(1.0f, surface, toLight, max(sg.normHitDist, 0.1f), 0.0f) / max(wrap, 0.1f);
+        float3 perDiffuse = GameSpecular(1.0f, surface, toLight, 1.0f, 0.0f) / max(wrap, 0.1f);
         specular = diffuse * min(RemoveNaNs(perDiffuse), 16.0f);
     }
 
