@@ -764,14 +764,13 @@ std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
         if (sx < 0.05f || sx > 20.0f || sy < 0.05f || sy > 20.0f || sz < 0.05f || sz > 20.0f) continue;
         if (!placement.hasBox) continue;
         const float distance = distanceToBox(placement, at);
-        if (distance > 5.0f) continue;
+        if (distance > 1.0f) continue;
 
         const auto local = toLocal(placement.transform, at);
         if (!local) continue;
 
         PrefabCandidate candidate{.model = placement.model, .at = *local, .distance = distance};
-        const float x = placement.boxHigh[0] - placement.boxLow[0], y = placement.boxHigh[1] - placement.boxLow[1], z = placement.boxHigh[2] - placement.boxLow[2];
-        candidate.boxVolume = std::abs(x * y * z) * sx * sy * sz;
+        candidate.boxVolume = placedBoxVolume(placement);
 
         const auto existing = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == candidate.model; });
         if (existing != candidates.end())
@@ -801,18 +800,14 @@ std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
 
 void editPrefab(const PrefabCandidate& candidate, const std::array<float, 3>& offset)
 {
-    noteChange(std::format("prefab {}", candidate.model));
+    if (!std::isfinite(offset[0]) || !std::isfinite(offset[1]) || !std::isfinite(offset[2])) return;
 
     auto prefabs = *prefabsInForce();
     auto rule = prefabRuleOf(prefabs, candidate);
-    const bool isEmpty = offset[0] == 0 && offset[1] == 0 && offset[2] == 0 && (rule == prefabs.end() || rule->brightness == 1);
-    if (isEmpty)
-    {
-        if (rule != prefabs.end()) prefabs.erase(rule);
-        putPrefabsInForce(std::move(prefabs));
-        return;
-    }
+    // A neutral rule can still override a larger prefab's correction: only an explicit removal takes it away.
+    if (rule == prefabs.end() && offset[0] == 0 && offset[1] == 0 && offset[2] == 0) return;
 
+    noteChange(std::format("prefab {}", candidate.model));
     if (rule == prefabs.end())
     {
         const auto label = std::format("Prefab {:x}", candidate.model);
@@ -825,17 +820,13 @@ void editPrefab(const PrefabCandidate& candidate, const std::array<float, 3>& of
 
 void editPrefabBrightness(const PrefabCandidate& candidate, float brightness)
 {
-    noteChange(std::format("prefab brightness {}", candidate.model));
+    if (!std::isfinite(brightness) || !(brightness >= 0)) return;
 
     auto prefabs = *prefabsInForce();
     auto rule = prefabRuleOf(prefabs, candidate);
-    if (rule != prefabs.end() && brightness == 1 && rule->offset[0] == 0 && rule->offset[1] == 0 && rule->offset[2] == 0)
-    {
-        prefabs.erase(rule);
-        putPrefabsInForce(std::move(prefabs));
-        return;
-    }
+    if (rule == prefabs.end() && brightness == 1) return;
 
+    noteChange(std::format("prefab brightness {}", candidate.model));
     if (rule == prefabs.end())
     {
         const auto label = std::format("Prefab {:x}", candidate.model);
@@ -886,10 +877,13 @@ void resetLamp(const LampRow& lamp)
 
         auto prefabs = *prefabsInForce();
         const auto rule = prefabRuleOf(prefabs, candidate);
-        if (rule == prefabs.end()) continue;
-        noteChange();
-        prefabs.erase(rule);
-        putPrefabsInForce(std::move(prefabs));
+        if (rule != prefabs.end())
+        {
+            noteChange();
+            prefabs.erase(rule);
+            putPrefabsInForce(std::move(prefabs));
+        }
+        break;
     }
 
     auto lamps = *lampsInForce();
@@ -1178,7 +1172,7 @@ std::string runLine(std::string_view line)
     refreshLoaded();
 
     // The panel waits while the game shows without rules, and so do these: a rule is matched by the values the game holds.
-    constexpr std::string_view Edits[]{"set", "original", "lamp", "move", "reset", "compare", "undo", "redo", "discard"};
+    constexpr std::string_view Edits[]{"set", "original", "lamp", "move", "moveat", "moveworldat", "reset", "compare", "undo", "redo", "discard"};
     if (areRulesHeldOff() && std::ranges::find(Edits, command) != std::end(Edits)) return "error: the game is held without rules: without 0 first\n";
 
     if (command == "mark")
@@ -1329,7 +1323,7 @@ std::string runLine(std::string_view line)
         if (!(words >> x >> y >> z)) return "error: prefabat|moveat <x> <y> <z> [model] ...\n";
         const std::array<float, 3> at{x, y, z};
         auto candidates = prefabCandidatesOf(at);
-        if (candidates.empty()) return "no prefab within 2 m of that place\n";
+        if (candidates.empty()) return "no prefab within a metre of that place\n";
         if (command == "prefabat")
         {
             std::string text;
@@ -1376,7 +1370,7 @@ std::string runLine(std::string_view line)
         const std::uint64_t model = std::stoull(modelText, nullptr, 16);
         const auto candidates = prefabCandidatesOf(at);
         const auto found = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == model; });
-        if (found == candidates.end()) return "error: no such prefab within 5 m of that place\n";
+        if (found == candidates.end()) return "error: no such prefab within a metre of that place\n";
 
         std::array<float, 3> localOffset{};
         for (const auto& placement : *prefabPlacements())

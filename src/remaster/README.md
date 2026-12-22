@@ -121,8 +121,8 @@ marked lamp: the models whose placed box is nearest, the lamp's own smallest fir
 
 The move reaches the light the add-on draws again, its volume (vertices and bounds), the ray-traced lights and their
 shadows and the bounce. Like the lamp rules, it needs ray-traced lights or path tracing on: without either the game
-draws its lamps itself and the rule does nothing. A lamp whose model has no box, or no placement of it within five
-metres of the marked lamp, is not offered.
+draws its lamps itself and the rule does nothing. A lamp whose model has no box, or no placement of it within a metre of
+the marked lamp, is not offered.
 
 ## What it reaches
 

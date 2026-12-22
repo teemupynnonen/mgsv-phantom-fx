@@ -71,13 +71,8 @@ std::optional<PrefabEffect> prefabEffectAt(std::span<const PrefabRule> rules, st
             if (distance > bestDistance) continue;
 
             // A lamp's own small prefab, placed inside a larger one's box, is the more specific rule.
-            float volume = std::numeric_limits<float>::max();
-            if (placement.hasBox)
-            {
-                const float x = placement.boxHigh[0] - placement.boxLow[0], y = placement.boxHigh[1] - placement.boxLow[1], z = placement.boxHigh[2] - placement.boxLow[2];
-                volume = std::abs(x * y * z);
-            }
-            if (distance > bestDistance || volume >= bestVolume) continue;
+            float volume = placedBoxVolume(placement);
+            if (distance > bestDistance || (distance == bestDistance && volume >= bestVolume)) continue;
 
             bestDistance = distance;
             bestVolume = volume;
@@ -95,20 +90,29 @@ float distanceToBox(const PrefabPlacement& placement, const std::array<float, 3>
     const auto local = toLocal(placement.transform, at);
     if (!local) return std::numeric_limits<float>::infinity();
 
+    // Each local axis's overshoot in the world, by the placement's scale along that axis.
+    const auto& t = placement.transform;
+    const float scale[3]{std::sqrt(t[0] * t[0] + t[4] * t[4] + t[8] * t[8]), std::sqrt(t[1] * t[1] + t[5] * t[5] + t[9] * t[9]),
+        std::sqrt(t[2] * t[2] + t[6] * t[6] + t[10] * t[10])};
     float outside = 0.0f;
     for (std::size_t axis = 0; axis < 3; ++axis)
     {
-        const float below = placement.boxLow[axis] - (*local)[axis], above = (*local)[axis] - placement.boxHigh[axis];
+        const float below = (placement.boxLow[axis] - (*local)[axis]) * scale[axis], above = ((*local)[axis] - placement.boxHigh[axis]) * scale[axis];
         if (below > 0) outside += below * below;
         if (above > 0) outside += above * above;
     }
 
-    // The box is in the model's local units: a metre in local space is the placement's scale in the world.
-    const auto& t = placement.transform;
-    const float sx = std::sqrt(t[0] * t[0] + t[4] * t[4] + t[8] * t[8]);
-    const float sy = std::sqrt(t[1] * t[1] + t[5] * t[5] + t[9] * t[9]);
-    const float sz = std::sqrt(t[2] * t[2] + t[6] * t[6] + t[10] * t[10]);
+    return std::sqrt(outside);
+}
 
-    return std::sqrt(outside) * (sx + sy + sz) / 3.0f;
+float placedBoxVolume(const PrefabPlacement& placement)
+{
+    if (!placement.hasBox) return std::numeric_limits<float>::max();
+
+    const auto& t = placement.transform;
+    const float determinant = t[0] * (t[5] * t[10] - t[6] * t[9]) - t[1] * (t[4] * t[10] - t[6] * t[8]) + t[2] * (t[4] * t[9] - t[5] * t[8]);
+    const float x = placement.boxHigh[0] - placement.boxLow[0], y = placement.boxHigh[1] - placement.boxLow[1], z = placement.boxHigh[2] - placement.boxLow[2];
+
+    return std::abs(x * y * z * determinant);
 }
 }

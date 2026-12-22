@@ -69,7 +69,7 @@ struct PassConstants
     std::uint32_t shadow[4];
     std::uint32_t volume[4];
     float jitter[4]; // xy: the upscaler's jitter in NDC, which the game's volumes lack (game_light_volumes.hpp)
-    float clipMove[4]; // xyz: a prefab rule's offset, in clip space (w 0), which moves the volume with its light
+    float clipMove[4]; // a prefab rule's offset, in clip space, which moves the volume with its light
 };
 
 static_assert(sizeof(PassConstants) == 5 * 16, "light_volume.vs.hlsl's LightPass is five registers");
@@ -122,8 +122,8 @@ std::array<float, 3> worldToView(const SceneConstants& scene, const std::array<f
     return view;
 }
 
-// A light's world move in its pass's clip space (w 0), through the projectionView without the upscaler's jitter, as the
-// game's volume vertices are.
+// A light's world move in its pass's clip space, through the projectionView without the upscaler's jitter, as the game's
+// volume vertices are.
 std::array<float, 4> clipMoveOf(const SceneConstants& scene, const std::array<float, 3>& move)
 {
     auto unjittered = scene;

@@ -67,6 +67,8 @@ struct PrefabEffect
 std::optional<PrefabEffect> prefabEffectAt(std::span<const PrefabRule> rules, std::span<const PrefabPlacement> placements,
     const std::array<float, 3>& at);
 
-// Whether `at` lies within a placement's local box (with a little margin), and how far outside when not.
+// Whether `at` lies within a placement's local box (with a little margin), and how far outside when not, in metres.
 float distanceToBox(const PrefabPlacement& placement, const std::array<float, 3>& at);
+// The world volume of the placement's box, zero when it has none.
+float placedBoxVolume(const PrefabPlacement& placement);
 }
