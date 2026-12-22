@@ -23,7 +23,7 @@ const phantom_fx::Shader* Shaders[]{
     &phantom_fx::surface_shaders::Water[1][1][1],
     &phantom_fx::atmosphere::shaders::SkyDraw(true, true, true),
     &phantom_fx::sun_light_pass::shaders::SunLight[1][1],
-    &phantom_fx::sun_light_pass::shaders::PathTraced[0],
+    &phantom_fx::sun_light_pass::shaders::PathTraced[0][0],
 };
 
 bool isDxbc(const Microsoft::WRL::ComPtr<ID3DBlob>& code)
@@ -48,8 +48,10 @@ int main()
 
     // The sun pass indexes PathTraced by whether the draw is inside the shadow range: only [1] has the clouds' shadow.
     const auto& directLighting = phantom_fx::sun_light_pass::shaders::PathTraced;
-    expect(std::strstr(directLighting[1].source, "_cloud") != nullptr, "PathTraced[1] is the cloud-shadow variant");
-    expect(std::strstr(directLighting[0].source, "_cloud") == nullptr, "PathTraced[0] is the plain variant");
+    expect(std::strstr(directLighting[1][0].source, "_cloud") != nullptr, "PathTraced[1] is the cloud-shadow variant");
+    expect(std::strstr(directLighting[0][0].source, "_cloud") == nullptr, "PathTraced[0] is the plain variant");
+    for (const auto& variants : directLighting)
+        expect(std::strstr(variants[1].source, "_sky") && !std::strstr(variants[0].source, "_sky"), "only PathTraced[][1] reflects the sky");
 
     std::puts("shader_source: ok");
     return 0;

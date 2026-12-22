@@ -59,7 +59,6 @@ bool ensurePipeline()
         check(device->CreateSamplerState(&sampler, maskSampler.ReleaseAndGetAddressOf()), "Creating the masks' sampler");
 
         fullScreenShader = vertexShader(device.Get(), shaders::FullScreen, "light-full-screen");
-        lampShader = pixelShader(device.Get(), shaders::AddLampLight, "light-add-lamp-light");
         // Added as the game adds its lights' light, its alpha (the lights' shadow share) kept.
         D3D11_BLEND_DESC adding{};
         adding.RenderTarget[0].BlendEnable = TRUE;
@@ -69,6 +68,8 @@ bool ensurePipeline()
         adding.RenderTarget[0].BlendOp = adding.RenderTarget[0].BlendOpAlpha = D3D11_BLEND_OP_ADD;
         adding.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_RED | D3D11_COLOR_WRITE_ENABLE_GREEN | D3D11_COLOR_WRITE_ENABLE_BLUE;
         check(device->CreateBlendState(&adding, added.ReleaseAndGetAddressOf()), "Creating the lamps' blend");
+        // Last, so it marks a complete pipeline.
+        lampShader = pixelShader(device.Get(), shaders::AddLampLight, "light-add-lamp-light");
         return true;
     }
     catch (const std::exception& error)
@@ -135,9 +136,10 @@ Health health()
 {
     if (!wanted) return {};
     if (pipelineFailed) return Health::unavailable("Direct lighting is unavailable (see PhantomFX.log).");
-    if (!ray_tracing::isDirectLighting()) return ray_tracing::health();
+    auto tracing = ray_tracing::health();
+    if (tracing.kind == Health::Kind::Fine && !ray_tracing::isDirectLighting()) return Health::waiting("Waiting for the first traced light.");
 
-    return {};
+    return tracing;
 }
 
 ID3D11Texture2D* packMasks(ID3D11DeviceContext* immediate, std::span<local_lights::TracedLight> lights) noexcept

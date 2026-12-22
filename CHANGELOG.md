@@ -10,6 +10,8 @@
   it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Traced light** still lights
   every lamp from the rays rather than falling back to the game's shaders. Without it, glass, mirrors and rivers keep
   the game's own reflections.
+- **Reflections and Traced light each work without the other.** With Traced light alone, surfaces keep the game's sky
+  reflections; with Reflections alone, the traced ones take their place.
 - **No more Experimental tags.** The outlined **Experimental** label is gone from Cloud, Bounce light, Sun shadows, Lamp
   shadows, Reflections, Traced light and the sea; the effects are listed like the rest.
 - **Lighting Mode drops Ray traced: Ultra.** **Ray traced** now turns on traced reflections and traced light too, on any

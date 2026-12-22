@@ -1362,7 +1362,7 @@ bool traceSurfaces() noexcept
 
 ID3D11ShaderResourceView* reflection(UINT width, UINT height) noexcept
 {
-    if (!wasDirectLighting()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionOutput.width == width && reflectionOutput.height == height ? reflectionOutput.view.Get() : nullptr;
@@ -1370,7 +1370,7 @@ ID3D11ShaderResourceView* reflection(UINT width, UINT height) noexcept
 
 ID3D11ShaderResourceView* reflectionMap(UINT width, UINT height) noexcept
 {
-    if (!wasDirectLighting()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionMapOutput.width == width && reflectionMapOutput.height == height ? reflectionMapOutput.view.Get() : nullptr;
@@ -1399,7 +1399,7 @@ ID3D11UnorderedAccessView* reflectionDistanceAccess(UINT width, UINT height) noe
 
 ID3D11Texture2D* reflectionDistance(UINT width, UINT height) noexcept
 {
-    if (!wasDirectLighting()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionDistanceOutput.width == width && reflectionDistanceOutput.height == height ? reflectionDistanceOutput.texture.Get() : nullptr;

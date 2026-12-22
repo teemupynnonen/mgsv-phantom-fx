@@ -2131,9 +2131,13 @@ before, and **Traced light** (`direct_lighting=1`, `Effect::DirectLighting`) tra
 light in place of their shaders and replaces both shadow switches while on. Both
 build on the global illumination (`FeatureInfo::needs`: without it the plan has them `Lacking`, and their
 budget lines say what they need). Both trace the same with or without DLSS Ray Reconstruction; only the
-denoiser changes. With it, it denoises them. Without it, one NRD instance (`passes/ray_tracing/radiance_denoiser.*`)
-denoises both, on guides of its own (`PrepareDenoiseGuides`): RELAX's specular denoiser takes the reflections and
-the reflection map, and its diffuse SH denoiser the lamps' diffuse light with where it comes from (`TraceLampLight`
+denoiser changes. With it, it denoises them. Without it, NRD does (`passes/ray_tracing/radiance_denoiser.*`), an instance
+for each on guides they share (`PrepareDenoiseGuides`). An instance stays while its effect runs, whether or not a
+frame has something for it, and a gap restarts its history alone. RELAX's specular denoiser takes the reflections,
+without the specular albedo it would blur (`PrepareReflectionDenoise`), and its specular SH denoiser the reflection
+map: the map's light times how much it blends, with that share and its travel in the SH's second texture, which it
+filters by the same weights. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
+got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
 packs it). `ApplyLampDenoise` then works the lamps' specular light out again from that direction, with the game's
 specular table, as much of it as the denoised diffuse light: one lamp, in a sense, at the light's mean direction,
 without each lamp's own diffuse and specular scales. The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
@@ -2174,7 +2178,8 @@ ray-traced shadows and lights where they are on (and the reflections where their
   strength (`path_traced_reflections`, 1 by default) and adds it to the game's specular light
   (`reflections::addReflections`), and its hit distance to Ray Reconstruction (`pInSpecularHitDistance`,
   65504 where it got away), which moves the reflections with what they reflect. The game's sky reflections
-  make way: the sun pass leaves its own out (`SKY_REFLECTION 0`), indoors the sky's specular pass
+  make way: the sun pass leaves its own out (`SKY_REFLECTION 0`), traced light's too, which keeps it while reflections
+  are off (`sun_light_path_traced*_sky.ps.hlsl`); indoors the sky's specular pass
   (`SunLight_ES`) is skipped, and in rain the rain filter's on wet surfaces goes (below). With the sun pass's
   shaders unavailable its sky reflection stays (the budget line says so).
 - **The game's reflection blend, from the rays.** The game's reflection of what is around a surface is not a
@@ -3451,9 +3456,9 @@ denoiser (see "Ray Reconstruction").
   penumbra input takes the nearest blocker (or the cloud layer), and a coin toss against the average light past
   hair, glass and clouds. The sun's direction is the sun
   pass's (`cPSLight` `c0`), noted the frame before, as the scene is traced before that frame's sun
-  pass is recorded. While path tracing, no ray where the G-buffer's normal faces away from the sun (its cosine under
+  pass is recorded. With traced reflections, no ray where the G-buffer's normal faces away from the sun (its cosine under
   -0.05) on a pixel without translucency, which the sun pass leaves without sun whatever its shadow: it takes a blocked
-  ray's shadow, for the denoiser too. Not without path tracing: its sun passes with the sky reflection light that
+  ray's shadow, for the denoiser too. Not without them: the sun passes with the sky reflection light that
   by the same shadow. The G-buffer pack marks those pixels in the normals' alpha (1; 2/3 where the specular
   target's translucency is set, on the sea, or without that target; 1/3 on foliage).
 - **Which faces cast** (`StopsShadowRay`, 2026-10-26). The game draws its shadow maps with front faces

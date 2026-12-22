@@ -150,9 +150,10 @@ Health health()
     if (!wanted) return {};
     if (pipelineFailed) return Health::unavailable("Ray-traced reflections are unavailable (see PhantomFX.log).");
     if (sun_light_pass::failed()) return Health::unavailable("The sun light pass's shaders are unavailable (see PhantomFX.log).");
-    if (!ray_tracing::isReflecting()) return ray_tracing::health();
+    auto tracing = ray_tracing::health();
+    if (tracing.kind == Health::Kind::Fine && !ray_tracing::isReflecting()) return Health::waiting("Waiting for the first traced reflections.");
 
-    return {};
+    return tracing;
 }
 
 ID3D11ShaderResourceView* addReflections(ID3D11DeviceContext* context, ID3D11ShaderResourceView* specular, std::pair<UINT, UINT> size)
@@ -228,7 +229,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto* reflection = ray_tracing::reflection(width, height);
         if (!surfaceDepth || !reflectionMap || !reflection) return false;
 
-        const auto surfaceWeights = forward_surfaces::surfaceWeights(width, height);
+        // Untraced surfaces keep an old frame's weights: none then.
+        const auto surfaceWeights = isTracingSurfaces() ? forward_surfaces::surfaceWeights(width, height) : nullptr;
 
         // Without the mask's depth, the rays take every surface.
         ComPtr<ID3D11ShaderResourceView> sceneDepth;

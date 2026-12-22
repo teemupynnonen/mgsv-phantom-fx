@@ -453,6 +453,8 @@ set(PHANTOM_FX_SHADERS
     sun_light_no_shadow_sky|src/passes/shaders/sun_light_no_shadow_sky.ps.hlsl|ps_5_0
     sun_light_no_shadow|src/passes/shaders/sun_light_no_shadow.ps.hlsl|ps_5_0
     sun_light_path_traced_cloud|src/passes/shaders/sun_light_path_traced_cloud.ps.hlsl|ps_5_0
+    sun_light_path_traced_cloud_sky|src/passes/shaders/sun_light_path_traced_cloud_sky.ps.hlsl|ps_5_0
+    sun_light_path_traced_sky|src/passes/shaders/sun_light_path_traced_sky.ps.hlsl|ps_5_0
     sun_light_path_traced|src/passes/shaders/sun_light_path_traced.ps.hlsl|ps_5_0
     visibility_prefilter|src/passes/shaders/visibility_prefilter.cs.hlsl|cs_5_0
     visibility_march|src/passes/shaders/visibility_march.cs.hlsl|cs_5_0
