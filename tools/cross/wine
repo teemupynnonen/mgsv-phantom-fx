@@ -1,0 +1,7 @@
+#!/usr/bin/env bash
+# Runs a Windows executable from the cross-build under Wine, with the same Wine setup as tools/cross/fxc.
+set -euo pipefail
+export WINEPREFIX=/sdk/wine WINEDEBUG=-all XDG_RUNTIME_DIR=/tmp/xdg WINEDLLOVERRIDES="d3dcompiler_47=n;mscoree,mshtml="
+mkdir -p "$XDG_RUNTIME_DIR"; chmod 700 "$XDG_RUNTIME_DIR"
+# wined3d needs a display server to create its GL context, even for the WARP device tests.
+exec xvfb-run -a wine "$@"

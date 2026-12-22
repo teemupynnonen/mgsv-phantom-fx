@@ -5,7 +5,7 @@ FROM fedora:45
 
 RUN dnf -y --setopt=install_weak_deps=False install \
         clang lld llvm llvm-devel gcc-c++ cmake ninja-build git python3 curl unzip zip tar xz which \
-        ccache pkgconf-pkg-config cabextract 7zip wine-core \
+        ccache pkgconf-pkg-config cabextract 7zip wine-core xorg-x11-server-Xvfb mesa-dri-drivers \
  && dnf clean all
 
 ARG XWIN_VERSION=0.10.0
