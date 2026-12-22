@@ -15,7 +15,6 @@ void describe(DirectLighting& light, SettingVisitor& visit)
             .section = Section::Lighting,
             .name = "Direct lighting",
             .tech = "RT",
-            .tag = "Experimental",
             .tip = "The sun and every point and spot light traced through the game's scene, each with its shadow ray, in place of the "
                    "game's light shaders: every lamp lights each material with its roughness and shine, and the sun is shadowed by its rays "
                    "alone. DLSS Ray Reconstruction denoises it when on, NRD's denoiser otherwise. It replaces the ray-traced sun and lamp "

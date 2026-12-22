@@ -362,7 +362,7 @@ private:
 
         status = nextFeatureStatus ? nextFeatureStatus() : ItemStatus{};
         const auto state = status.state ? status.state : on ? std::optional(*on ? State::Working : State::Off) : std::nullopt;
-        item.emplace(fxui::ItemSpec{.id = info.menuId, .name = info.name, .tech = info.tech, .tag = info.tag, .tip = info.tip, .summary = info.summary,
+        item.emplace(fxui::ItemSpec{.id = info.menuId, .name = info.name, .tech = info.tech, .tip = info.tip, .summary = info.summary,
             .keywords = info.keywords, .isChanged = changed.has(info.menuId, info.effect), .toggle = on, .state = state, .message = status.message});
         itemId = info.menuId;
         effect = info.effect;

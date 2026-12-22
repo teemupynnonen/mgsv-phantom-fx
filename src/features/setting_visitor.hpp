@@ -25,7 +25,6 @@ struct FeatureInfo
     Section section;
     const char* name;
     const char* tech{};
-    const char* tag{};
     const char* tip{};
     const char* summary{};
     const char* keywords{}; // More words the menu's search finds it by

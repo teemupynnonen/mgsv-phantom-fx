@@ -17,7 +17,6 @@ void describe(RayTracedShadows& shadows, SettingVisitor& visit)
             .section = Section::Lighting,
             .name = "Sun shadows",
             .tech = "RT",
-            .tag = "Experimental",
             .tip = "The sun's shadows from rays traced through the game's own scene: as soft as the sun's disc makes them, exact where objects "
                    "meet the ground, and as far as you can see, where the game's shadows end at about 90 m. It replaces the game's shadows, soft "
                    "shadows and contact shadows while on; Ray traced traces its own. Needs a GPU that traces rays (DXR 1.1). Off keeps the "

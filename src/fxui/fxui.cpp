@@ -727,7 +727,7 @@ bool matches(const ItemSpec& spec, std::string_view name, std::string_view tech)
     std::string text;
     for (const std::string_view part : {name, tech})
         (text += part) += ' ';
-    for (const char* part : {spec.tag, spec.summary, spec.keywords, frame.sections[static_cast<std::size_t>(frame.page)].name})
+    for (const char* part : {spec.summary, spec.keywords, frame.sections[static_cast<std::size_t>(frame.page)].name})
         if (part) (text += part) += ' ';
 
     return containsWords(text, nav.search);
@@ -1034,19 +1034,7 @@ Item::Item(const ItemSpec& spec) : id(spec.id)
     // Folded out: the summary, then what replaces it or why it does not run, then its settings.
     ImGui::Indent(px(FoldIndent));
     gap(6);
-    if (spec.summary || spec.tag)
-    {
-        if (spec.tag)
-        {
-            const ImVec2 at = ImGui::GetCursorScreenPos();
-            const float tagRight = at.x + textWidth(spec.tag) + px(8);
-            list->AddRect({at.x, at.y - px(2)}, {tagRight, at.y + font + px(1)}, tint(colour::LineStrong));
-            addText({at.x + px(4), at.y}, colour::TextDim, spec.tag);
-            ImGui::Dummy({tagRight - at.x, font});
-            if (spec.summary) ImGui::SameLine(0, px(10));
-        }
-        if (spec.summary) wrapped(spec.summary, colour::TextDim, SummaryWidth);
-    }
+    if (spec.summary) wrapped(spec.summary, colour::TextDim, SummaryWidth);
     if (replaced && line && !line->replacedBy.empty())
     {
         gap(6);

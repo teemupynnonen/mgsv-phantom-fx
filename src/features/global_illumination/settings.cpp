@@ -16,7 +16,6 @@ void describe(GlobalIllumination& light, SettingVisitor& visit)
             .section = Section::Lighting,
             .name = "Bounce light",
             .tech = "RTGI",
-            .tag = "Experimental",
             .tip = "Ray-traced indirect light: rays for every 2 x 2 pixels, each hit lit afresh by the sun and the lights, its bounce from a "
                    "light cache, then NVIDIA's NRD denoiser. Sunlight, skylight and lamplight bounce between surfaces, also those off screen, "
                    "and the sky only lights what it can reach. It replaces the game's baked probe light and SSAO, and GTVBAO while "

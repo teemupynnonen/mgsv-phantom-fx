@@ -4301,7 +4301,7 @@ planet's centre is the origin, in km; the game's world has y up in metres.
 
 ## Clouds
 
-With **Clouds** (`clouds=1`, under World, tagged Experimental) the game's cloud draw is replaced by the
+With **Clouds** (`clouds=1`, under World) the game's cloud draw is replaced by the
 add-on's deck: a raymarch of its own 3D noise that keeps the game's weather, coverage and wind, so the
 shapes hold together and light at the edges instead of the game's own four-step march. Off leaves the
 game's clouds untouched.

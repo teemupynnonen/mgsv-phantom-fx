@@ -18,7 +18,6 @@ void describe(RayTracedLights& lights, SettingVisitor& visit)
             .section = Section::Lighting,
             .name = "Lamp shadows",
             .tech = "RT",
-            .tag = "Experimental",
             .tip = "Every lamp, spot light and flashlight casts shadows from rays traced through the game's own scene, in place of the game's "
                    "shadow maps or none at all: most of the game's lights, the flashlights among them, light through walls and characters. "
                    "Lights without specular get the game's own. With bounce light on, their light bounces too. Needs a GPU that traces "

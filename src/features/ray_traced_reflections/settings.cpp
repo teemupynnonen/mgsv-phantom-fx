@@ -16,7 +16,6 @@ void describe(RayTracedReflections& reflections, SettingVisitor& visit)
             .section = Section::Lighting,
             .name = "Reflections",
             .tech = "RT",
-            .tag = "Experimental",
             .tip = "A reflection ray from every pixel, sharp on smooth surfaces and spread on rough ones, in place of the game's screen-space "
                    "and sky reflections. Rays that hit a surface see its real material, reflect on from shiny surfaces, take light from glowing "
                    "ones and see the game's own sky where they get away. DLSS Ray Reconstruction denoises them when on; without it NRD does, and "

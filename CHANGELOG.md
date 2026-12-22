@@ -10,6 +10,8 @@
   it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Direct lighting** still lights
   every lamp from the rays rather than falling back to the game's shaders. Without it, glass, mirrors and rivers keep
   the game's own reflections.
+- **No more Experimental tags.** The outlined **Experimental** label is gone from Cloud, Bounce light, Sun shadows, Lamp
+  shadows, Reflections, Direct lighting and the sea; the effects are listed like the rest.
 - **Lighting Mode drops Ray traced: Ultra.** **Ray traced** now turns on traced reflections and direct lighting too, on any
   GPU that traces rays: DLSS Ray Reconstruction is optional and no longer gates the mode. Reflections, Direct lighting, Sun
   shadows, Lamp shadows, Bounce light and the rest stay switches of their own under it. Saved settings that ran Ultra show
