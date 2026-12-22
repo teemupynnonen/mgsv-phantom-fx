@@ -130,6 +130,9 @@ std::span<const Effect> effectsAddedBy(LightingStep step);
 void applyLightingStep(Settings& settings, LightingStep step);
 // The furthest step with an effect on.
 LightingStep lightingStepOf(const Settings& settings);
+// The settings with their step's effects on, but for the sun and lamps: Off, Shadows only and Traced light are each a
+// way to have Ray traced, so the one chosen stays.
+Settings asLightingStep(const Settings& settings);
 // The lighting effects are switched as their step switches them: no effect of it switched off.
 bool isLightingAsStep(const Settings& settings);
 // A first launch, without a settings file: screen-space lighting, upscaled at Quality, the frame rate

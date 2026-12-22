@@ -82,7 +82,7 @@ const EffectLine EffectLines[]{
         .health = light_combine::health},
     {.effect = Effect::RayTracedReflections, .passes = {{Pass::Reflections, "Reflections"}, {Pass::AddReflections, "Adding the reflections"}},
         .health = reflections::health},
-    {.effect = Effect::DirectLighting, .passes = {{Pass::AddDirectLighting, "Adding the light"}}, .health = direct_lighting::health},
+    {.effect = Effect::DirectLighting, .passes = {{Pass::LampLight, "Lamp rays and their denoiser"}, {Pass::AddDirectLighting, "Adding the light"}}, .health = direct_lighting::health},
     {.effect = Effect::AmbientOcclusion, .passes = {{Pass::OcclusionPrefilter, "Depth prefilter"}, {Pass::OcclusionMarch, "March"}, {Pass::OcclusionDenoise, "Denoise"},
             {Pass::OcclusionApply, "Applying to the indirect light"}},
         .health = gtvbao::health},
@@ -224,9 +224,9 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     const auto timed = [&](Pass pass) { return costs.passes[static_cast<std::size_t>(pass)]; };
 
-    // The replacement sun light pass runs for direct lighting's sun and every sun shadow.
+    // The replacement sun light pass runs for direct lighting's sun, every sun shadow and, without the sky, the reflections.
     const LineState sunShadows[]{lineState(Effect::DirectLighting), lineState(Effect::RayTracedShadows), lineState(Effect::SoftShadows),
-        lineState(Effect::SunContactShadows)};
+        lineState(Effect::SunContactShadows), lineState(Effect::RayTracedReflections)};
     const auto sunLight = owner(sunShadows);
 
     // Each ray-traced effect has its own rays on Direct3D 12. What they share, the scene and handing the

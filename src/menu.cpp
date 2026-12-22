@@ -523,11 +523,10 @@ bool isShownInStep(Effect effect, LightingStep step)
     return std::ranges::find(added, effect) != added.end();
 }
 
-// What is switched off that `step` switches on, by the items' names: "Contact shadows and Bounce light (VB-SSGI)".
-std::string offInStep(const Settings& wanted, LightingStep step)
+// What is switched off that the lighting step switches on, by the items' names: "Contact shadows and Bounce light (VB-SSGI)".
+std::string offInStep(const Settings& wanted)
 {
-    auto asStep = wanted;
-    applyLightingStep(asStep, step);
+    auto asStep = asLightingStep(wanted);
     auto asWanted = wanted; // switchOf() takes settings it may change
     std::vector<std::string> names;
     for (const auto effect : AllEffects)
@@ -538,8 +537,6 @@ std::string offInStep(const Settings& wanted, LightingStep step)
 
         names.push_back(feature.tech ? std::format("{} ({})", feature.name, feature.tech) : std::string(feature.name));
     }
-
-    if (asStep.upscaling.rayReconstruction != wanted.upscaling.rayReconstruction) names.emplace_back("Ray Reconstruction");
 
     std::string off;
     for (std::size_t i = 0; i < names.size(); ++i) off += (i == 0 ? "" : i + 1 == names.size() ? " and " : ", ") + names[i];
@@ -554,7 +551,7 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
     const fxui::Page page(Section::Lighting);
     if (!page) return;
 
-    if (frame.resetting == ModeId) applyLightingStep(wanted, lightingStepOf(wanted));
+    if (frame.resetting == ModeId) wanted = asLightingStep(wanted);
 
     const auto step = lightingStepOf(wanted);
     const auto& text = StepTexts[static_cast<std::size_t>(step)];
@@ -577,7 +574,7 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
             fxui::fact("Needs", text.detail);
             if (isMixed)
             {
-                fxui::note(fxui::Tone::Warn, std::format("Your own mix: {} off.", offInStep(wanted, step)));
+                fxui::note(fxui::Tone::Warn, std::format("Your own mix: {} off.", offInStep(wanted)));
                 drawResetAll(ModeId, "Every lighting effect back as this mode sets it.");
             }
         }

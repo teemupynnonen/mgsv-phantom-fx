@@ -221,11 +221,23 @@ LightingStep lightingStepOf(const Settings& settings)
     return LightingStep::Game;
 }
 
-bool isLightingAsStep(const Settings& settings)
+Settings asLightingStep(const Settings& settings)
 {
     auto switched = settings;
-    applyLightingStep(switched, lightingStepOf(settings));
-    return switched == settings;
+    const auto step = lightingStepOf(settings);
+    applyLightingStep(switched, step);
+    if (step == LightingStep::RayTraced && !settings.directLighting.on)
+    {
+        switched.directLighting.on = false;
+        switched.rayTracedShadows.on = switched.rayTracedLights.on = settings.rayTracedShadows.on || settings.rayTracedLights.on;
+    }
+
+    return switched;
+}
+
+bool isLightingAsStep(const Settings& settings)
+{
+    return asLightingStep(settings) == settings;
 }
 
 Settings firstLaunchSettings()
