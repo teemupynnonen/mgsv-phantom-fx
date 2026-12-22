@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 
@@ -37,9 +38,11 @@ struct LampChange
 {
     float brightness{1};
     std::array<float, 3> offset{};
+    bool isWide{}; // A spot opened to shine all round
 };
 
-LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept;
+// `aim` is the way a spot points (world), none for a point light.
+LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color, const std::optional<std::array<float, 3>>& aim) noexcept;
 
 // The models the game places, for matching prefab rules; called with each instance snapshot on the render thread.
 void setPrefabPlacements(std::span<const PrefabPlacement> placements) noexcept;

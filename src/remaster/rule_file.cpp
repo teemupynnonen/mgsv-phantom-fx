@@ -76,6 +76,20 @@ PrefabRule parsedPrefab(const Json& entry)
     return {.label = entry.value("label", ""), .model = parsedModel(entry.at("model")), .offset = coordinates("offset"), .brightness = brightness};
 }
 
+LightKindRule parsedKind(const Json& entry)
+{
+    const auto color = entry.at("color").get<std::vector<float>>();
+    if (color.size() != 3) throw std::runtime_error("the light kind's color needs three values");
+
+    LightKindRule rule{.label = entry.value("label", ""), .color = {color[0], color[1], color[2]}, .forward = entry.value("forward", 0.0f),
+        .down = entry.value("down", 0.0f), .brightness = entry.value("brightness", 1.0f), .isWide = entry.value("wide", false)};
+    for (const float value : {color[0], color[1], color[2], rule.brightness})
+        if (!(value >= 0) || !std::isfinite(value)) throw std::runtime_error("the light kind's color or brightness is below zero or not finite");
+    if (!std::isfinite(rule.forward) || !std::isfinite(rule.down)) throw std::runtime_error("the light kind's move is not finite");
+
+    return rule;
+}
+
 LampRule parsedLamp(const Json& entry)
 {
     const auto at = entry.at("at").get<std::vector<float>>();
@@ -151,11 +165,30 @@ ParsedRules parseRules(std::string_view text)
         }
     }
 
-    return {.rules = std::move(rules), .lamps = std::move(lamps), .prefabs = std::move(prefabs)};
+    std::vector<LightKindRule> kinds;
+    if (file.contains("lightKinds"))
+    {
+        const auto& list = file["lightKinds"];
+        if (!list.is_array()) return {.error = "The light kinds are no list."};
+
+        for (std::size_t i = 0; i < list.size(); ++i)
+        {
+            try
+            {
+                kinds.push_back(parsedKind(list[i]));
+            }
+            catch (const std::exception& error)
+            {
+                return {.error = std::format("Light kind {}: {}", i + 1, error.what())};
+            }
+        }
+    }
+
+    return {.rules = std::move(rules), .lamps = std::move(lamps), .prefabs = std::move(prefabs), .kinds = std::move(kinds)};
 }
 
 #if PHANTOM_FX_DEV_TOOLS
-std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps, const std::vector<PrefabRule>& prefabs)
+std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lamps, const std::vector<PrefabRule>& prefabs, const std::vector<LightKindRule>& kinds)
 {
     sortRules(rules);
     std::vector<PrefabRule> ordered = prefabs;
@@ -200,6 +233,19 @@ std::string writeRules(std::vector<Rule> rules, const std::vector<LampRule>& lam
             text += std::format("{}\n    {{ \"label\": {}, \"model\": \"{:x}\", \"offset\": {}", i ? "," : "", dump(prefab.label), prefab.model, dump(prefab.offset));
             if (prefab.brightness != 1) text += std::format(", \"brightness\": {}", dump(prefab.brightness));
             text += " }";
+        }
+
+        text += "\n  ]";
+    }
+
+    if (!kinds.empty())
+    {
+        text += ",\n  \"lightKinds\": [";
+        for (std::size_t i = 0; i < kinds.size(); ++i)
+        {
+            const auto& kind = kinds[i];
+            text += std::format("{}\n    {{ \"label\": {}, \"color\": {}, \"forward\": {}, \"down\": {}, \"brightness\": {}, \"wide\": {} }}", i ? "," : "",
+                dump(kind.label), dump(kind.color), dump(kind.forward), dump(kind.down), dump(kind.brightness), kind.isWide);
         }
 
         text += "\n  ]";

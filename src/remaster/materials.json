@@ -52,9 +52,7 @@
     { "label": "Quarantine platform, lamp 4 at 0.3, 4.0, 9.6", "location": 55, "at": [0.27640033,4.0361376,9.641823], "brightness": 0.0 },
     { "label": "Quarantine platform, lamp 4 at 0.3, 4.0, 24.0", "location": 55, "at": [0.27640343,4.0361376,24.031134], "brightness": 0.0 }
   ],
-  "prefabs": [
-    { "label": "Mother Base bridge, wall lamps 84a180bc24884966", "model": "84a180bc24884966", "offset": [0.481, -0.56, -0.028] },
-    { "label": "Mother Base interior, window wall lamps 84a083488a029066", "model": "84a083488a029066", "offset": [0.50, -0.55, 0], "brightness": 0.7 },
-    { "label": "Mother Base interior, bulkhead wall lamps 84a10b454dd68e22", "model": "84a10b454dd68e22", "offset": [0, 0, 0] }
+  "lightKinds": [
+    { "label": "Mother Base, caged wall lamp", "color": [60.14, 110.08, 64.93], "forward": 0.95, "down": 0.5, "brightness": 0.2, "wide": true }
   ]
 }

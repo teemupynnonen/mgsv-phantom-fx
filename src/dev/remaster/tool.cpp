@@ -414,19 +414,15 @@ std::string hookTool() noexcept
     return "";
 }
 
-void noteLamp(std::uint16_t location, const std::array<float, 3>& at, const std::array<float, 3>& color, float& brightness,
-    std::array<float, 3>& offset) noexcept
+void noteLamp(std::uint16_t location, const std::array<float, 3>& at, const std::array<float, 3>& color, LampChange& change) noexcept
 {
     try
     {
         std::lock_guard lock(lampMutex);
         seenLamps[lampKey(at)] = {location, at, color, game_loop::currentFrame()};
         if (comparedLamp && comparedLamp->location == location && isLampAt(comparedLamp->at, at))
-        {
-            brightness = 1;
-            offset = {};
-        }
-        if (flashingLamp && isLampAt(*flashingLamp, at)) brightness = 0;
+            change = {};
+        if (flashingLamp && isLampAt(*flashingLamp, at)) change.brightness = 0;
     }
     catch (...)
     {
@@ -1134,7 +1130,7 @@ void saveRules()
     const auto rules = rulesInForce();
     const auto lamps = lampsInForce();
     const auto prefabs = prefabsInForce();
-    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps, *prefabs));
+    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps, *prefabs, *kindsInForce()));
     if (hasSaveFailed)
     {
         fxui::toast(Tone::Bad, "Materials not saved", rulesFile().string());
@@ -1298,6 +1294,24 @@ std::string runLine(std::string_view line)
 
         editLamp(rows[number - 1], brightness);
         return std::format("lamp {} brightness {}\n", number, lampRowsOf(mark)[number - 1].brightness);
+    }
+
+    if (command == "kind")
+    {
+        std::size_t number{};
+        float forward{}, down{}, brightness{};
+        int isWide{};
+        auto kinds = *kindsInForce();
+        if (!(words >> number >> forward >> down >> brightness >> isWide) || number < 1 || number > kinds.size() || !(brightness >= 0))
+            return "error: kind <number> <forward> <down> <brightness> <wide 0|1>\n";
+
+        auto& kind = kinds[number - 1];
+        kind.forward = forward;
+        kind.down = down;
+        kind.brightness = brightness;
+        kind.isWide = isWide != 0;
+        putKindsInForce(std::move(kinds));
+        return "light kind set\n";
     }
 
     if (command == "prefabat" || command == "moveat")

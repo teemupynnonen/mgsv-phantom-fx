@@ -56,6 +56,8 @@ constexpr UINT VolumeBytes = 4096, VolumeVertexStart = 1024;
 
 // The game's lights with specular have a scale of 1; it is 0 for those without, as its flashlights.
 constexpr float AddedSpecular = 1.0f;
+// An opened spot stands a hand from its wall, where the highlight of a point is a glare the lamp's wide pane would not give.
+constexpr float WideSpecular = 0.05f;
 // 1 / the penumbra (penumbraScale) from which a shadow-mapped spot is a beam the game shines in from
 // outside through an opening (isBeam). The cells' moonlight has 100000; every other light in 13
 // captures had at most 66 (2026-10-24).
@@ -69,17 +71,15 @@ struct PassConstants
     std::uint32_t shadow[4];
     std::uint32_t volume[4];
     float jitter[4]; // xy: the upscaler's jitter in NDC, which the game's volumes lack (game_light_volumes.hpp)
-    float clipMove[4]; // a prefab rule's offset, in clip space, which moves the volume with its light
 };
 
-static_assert(sizeof(PassConstants) == 5 * 16, "light_volume.vs.hlsl's LightPass is five registers");
+static_assert(sizeof(PassConstants) == 4 * 16, "light_volume.vs.hlsl's LightPass is four registers");
 
 struct BoundsConstants
 {
     float clipToWorld[4][4];
     std::uint32_t volume[4];
     std::uint32_t slot[4];
-    float move[4]; // xyz: a prefab rule's offset, in the world: the bounds move with the light
 };
 
 // A light's volume's bounds in the world are worked out as it is drawn and read back this many frames
@@ -108,8 +108,9 @@ struct Light
     std::array<ComPtr<ID3D11SamplerState>, SamplerCount> samplers;
     std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
     Volume volume; // None when it could not be copied: drawn over all its reach
-    std::array<float, 3> move{}; // A prefab rule's world offset, which moves its volume with it
     bool traced{}; // Given to the rays at the frame's kick: the share holds its shadow
+    bool isMoved{}; // Or opened, by a remastering rule
+    bool isWide{};  // Opened, to light the wall it hangs on too
 };
 
 // A world direction in the light pass's view space, the inverse of game_constants::toWorld's rotation.
@@ -120,19 +121,6 @@ std::array<float, 3> worldToView(const SceneConstants& scene, const std::array<f
         for (int column = 0; column < 3; ++column) view[column] += scene.view[row][column] * world[row];
 
     return view;
-}
-
-// A light's world move in its pass's clip space, through the projectionView without the upscaler's jitter, as the game's
-// volume vertices are.
-std::array<float, 4> clipMoveOf(const SceneConstants& scene, const std::array<float, 3>& move)
-{
-    auto unjittered = scene;
-    camera::applyJitter(unjittered, {-scene.cameraCenterOffset[0], -scene.cameraCenterOffset[1]});
-    std::array<float, 4> clip{};
-    for (int row = 0; row < 4; ++row)
-        clip[row] = unjittered.projectionView[row][0] * move[0] + unjittered.projectionView[row][1] * move[1] + unjittered.projectionView[row][2] * move[2];
-
-    return clip;
 }
 
 // What a deferred context, then its command list, recorded: its lights, and whether it has a draw point
@@ -197,9 +185,7 @@ ComPtr<ID3D11Buffer> boundsConstants, boundsBuffer;
 ComPtr<ID3D11UnorderedAccessView> boundsAccess;
 std::array<ComPtr<ID3D11Buffer>, BoundsReadbacks> boundsReadbacks;
 std::array<std::vector<std::uint64_t>, BoundsReadbacks> readbackLights;
-std::array<std::vector<std::array<float, 3>>, BoundsReadbacks> readbackMoves;
 std::vector<std::uint64_t> frameBoundsLights;
-std::vector<std::array<float, 3>> frameBoundsMoves;
 std::uint32_t boundsFrame{};
 
 // The bounds read back, by light, with the frame it was last drawn in; taken at the kick.
@@ -207,7 +193,6 @@ struct KeptBounds
 {
     Bounds bounds;
     std::uint32_t lastDrawn{};
-    std::array<float, 3> move{}; // The prefab move they were measured with
 };
 
 std::mutex boundsMutex;
@@ -367,14 +352,21 @@ std::optional<Light> noteOf(ID3D11DeviceContext* context, const GameLight* game)
         // move).
         auto& lamp = noted.drawn.light;
         const auto at = game_constants::toWorld(noted.drawn.scene, lamp.position, 1);
-        const auto change = remaster::lampChange(at, {lamp.color[0], lamp.color[1], lamp.color[2]});
+        const bool isSpot = game->shape == game_lights::Shape::Spot;
+        const auto change = remaster::lampChange(at, {lamp.color[0], lamp.color[1], lamp.color[2]},
+            isSpot ? std::optional(game_constants::toWorld(noted.drawn.scene, lamp.axis, 0)) : std::nullopt);
         for (auto& channel : lamp.color) channel *= change.brightness;
-        if (change.offset[0] != 0 || change.offset[1] != 0 || change.offset[2] != 0)
+        const auto delta = worldToView(noted.drawn.scene, change.offset);
+        for (int i = 0; i < 3; ++i) lamp.position[i] += delta[i];
+        if (isSpot && change.isWide)
         {
-            const auto delta = worldToView(noted.drawn.scene, change.offset);
-            for (int i = 0; i < 3; ++i) lamp.position[i] += delta[i];
-            noted.move = change.offset;
+            // Past any cosine, so the cone's term is 1 every way.
+            lamp.cutOffCosine = -2;
+            lamp.penumbraScale = 1;
+            lamp.coneExponent = 1;
         }
+        noted.isWide = isSpot && change.isWide;
+        noted.isMoved = noted.isWide || change.offset != std::array<float, 3>{};
     }
 
     return noted;
@@ -470,20 +462,19 @@ Volume volumeOf(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
 }
 
 // Whether the light's bounds are known, keeping them for another while if they are.
-bool renewVolumeBounds(const DrawnLight& light, const std::array<float, 3>& move)
+bool renewVolumeBounds(const DrawnLight& light)
 {
     std::lock_guard lock(boundsMutex);
     const auto found = volumeBounds.find(light_choice::keyOf(light));
-    if (found == volumeBounds.end() || found->second.move != move) return false;
+    if (found == volumeBounds.end()) return false;
 
     found->second.lastDrawn = boundsFrame;
 
     return true;
 }
 
-// The bounds of the light's volume as read back, if they have come back yet, carried along with a prefab move made
-// since. A flashlight's moves with it.
-std::optional<Bounds> volumeBoundsOf(const DrawnLight& light, const std::array<float, 3>& move)
+// The bounds of the light's volume as read back, if they have come back yet. A flashlight's moves with it.
+std::optional<Bounds> volumeBoundsOf(const DrawnLight& light)
 {
     if (light.game->flashlight) return std::nullopt;
 
@@ -491,10 +482,7 @@ std::optional<Bounds> volumeBoundsOf(const DrawnLight& light, const std::array<f
     const auto found = volumeBounds.find(light_choice::keyOf(light));
     if (found == volumeBounds.end()) return std::nullopt;
 
-    auto bounds = found->second.bounds;
-    for (std::size_t i = 0; i < bounds.size(); ++i) bounds[i] += move[i % 3] - found->second.move[i % 3];
-
-    return bounds;
+    return found->second.bounds;
 }
 
 // The light once more, within the game's volume for it: on the volume's far faces its shadow into the
@@ -519,13 +507,13 @@ void drawAgain(const Light& light)
     const auto beyond = beyondVolumes.load(std::memory_order_relaxed);
     const bool withinVolume = volume.view && beyond != BeyondVolumes::All && !(beyond == BeyondVolumes::ShadowMapped && drawn.game->shadowMap);
     const auto& viewport = drawn.viewport;
-    const auto clipMove = clipMoveOf(drawn.scene, light.move);
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
         {0, share ? 1u : 0u, 0, 0}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
-        {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}, {clipMove[0], clipMove[1], clipMove[2], clipMove[3]}};
+        {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
+    if (light.isWide) constants.specularScale *= WideSpecular;
     check(write(immediate, passBuffer.Get(), pass), "Writing the lights' constants");
     check(write(immediate, sceneBuffer.Get(), drawn.scene), "Writing the lights' constants");
     check(write(immediate, lightBuffer.Get(), constants), "Writing the lights' constants");
@@ -581,7 +569,7 @@ void measureVolumes()
     for (const auto& light : frameLights)
     {
         const auto& volume = light.volume;
-        if (!volume.view || light.drawn.game->flashlight || renewVolumeBounds(light.drawn, light.move)
+        if (!volume.view || light.drawn.game->flashlight || renewVolumeBounds(light.drawn)
             || frameBoundsLights.size() >= GI_MAX_LOCAL_LIGHTS)
             continue;
 
@@ -592,7 +580,7 @@ void measureVolumes()
         for (std::size_t i = 0; i < projectionView.size(); ++i) projectionView[i] = scene.projectionView[i / 4][i % 4];
         const auto clipToWorld = camera::inverse(projectionView);
         BoundsConstants constants{{}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, volume.count},
-            {static_cast<std::uint32_t>(frameBoundsLights.size()), 0, 0, 0}, {light.move[0], light.move[1], light.move[2], 0}};
+            {static_cast<std::uint32_t>(frameBoundsLights.size()), 0, 0, 0}};
         for (std::size_t i = 0; i < clipToWorld.size(); ++i) constants.clipToWorld[i / 4][i % 4] = static_cast<float>(clipToWorld[i]);
         check(write(immediate, boundsConstants.Get(), constants), "Writing the lights' bounds constants");
         if (!bound)
@@ -606,7 +594,6 @@ void measureVolumes()
         immediate->CSSetShaderResources(0, 1, volume.view.GetAddressOf());
         immediate->Dispatch(1, 1, 1);
         frameBoundsLights.push_back(light_choice::keyOf(light.drawn));
-        frameBoundsMoves.push_back(light.move);
     }
 
     if (!bound) return;
@@ -636,19 +623,12 @@ void readVolumeBounds()
     {
         immediate->CopyResource(boundsReadbacks[slot].Get(), boundsBuffer.Get());
         readbackLights[slot] = std::move(frameBoundsLights);
-        readbackMoves[slot] = std::move(frameBoundsMoves);
     }
-    else
-    {
-        readbackLights[slot].clear();
-        readbackMoves[slot].clear();
-    }
+    else readbackLights[slot].clear();
     frameBoundsLights.clear();
-    frameBoundsMoves.clear();
 
     const auto oldest = (slot + 1) % BoundsReadbacks;
     auto& lights = readbackLights[oldest];
-    auto& moves = readbackMoves[oldest];
     if (lights.empty()) return;
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -659,12 +639,11 @@ void readVolumeBounds()
         std::lock_guard lock(boundsMutex);
         for (std::size_t i = 0; i < lights.size(); ++i)
             volumeBounds[lights[i]] = {{corners[i * 8], corners[i * 8 + 1], corners[i * 8 + 2], corners[i * 8 + 4], corners[i * 8 + 5], corners[i * 8 + 6]},
-                boundsFrame, i < moves.size() ? moves[i] : std::array<float, 3>{}};
+                boundsFrame};
     }
 
     immediate->Unmap(boundsReadbacks[oldest].Get(), 0);
     lights.clear();
-    moves.clear();
 }
 
 // The checksum of the game's shader for `game`, which names the light in the frame record.
@@ -702,7 +681,7 @@ void saveForRecord(const std::filesystem::path& folder, int batch, const char* w
     for (const auto& light : frameLights)
     {
         const auto& drawn = light.drawn;
-        const auto bounds = volumeBoundsOf(drawn, light.move);
+        const auto bounds = volumeBoundsOf(drawn);
         const auto rays = light_choice::forRays(drawn, bounds);
         const auto at = game_constants::toWorld(drawn.scene, drawn.light.position, 1);
         const auto way = game_constants::toWorld(drawn.scene, drawn.light.axis, 0);
@@ -853,9 +832,7 @@ void detach() noexcept
         boundsAccess.Reset();
         for (auto& readback : boundsReadbacks) readback.Reset();
         for (auto& lights : readbackLights) lights.clear();
-        for (auto& moves : readbackMoves) moves.clear();
         frameBoundsLights.clear();
-        frameBoundsMoves.clear();
         frameLights.clear();
         drawPointRan = false;
         device.Reset();
@@ -938,7 +915,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto noted = noteOf(context, game);
         if (!noted) return false;
 
-        noted->volume = volumeOf(context, call);
+        // The game's volume fits the light where the game has it, and cuts a moved one off along its faces.
+        if (!noted->isMoved) noted->volume = volumeOf(context, call);
 
         // The lighting draw keeps its stencil work, without its light: no pixel shader.
         context->PSSetShader(nullptr, nullptr, 0);
@@ -1003,7 +981,7 @@ std::vector<TracedLight> takeForTrace(const SceneConstants& camera) noexcept
             {
                 auto& light = *untraced[index];
                 light.traced = true;
-                auto rays = light_choice::forRays(light.drawn, volumeBoundsOf(light.drawn, light.move));
+                auto rays = light_choice::forRays(light.drawn, volumeBoundsOf(light.drawn));
                 lights.push_back({rays, rays.isMasked ? light.resources[MaskSlot] : nullptr});
             }
         });

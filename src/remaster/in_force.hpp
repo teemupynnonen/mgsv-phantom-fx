@@ -20,6 +20,9 @@ void putLampsInForce(std::vector<LampRule> lamps);
 std::shared_ptr<const std::vector<PrefabRule>> prefabsInForce();
 void putPrefabsInForce(std::vector<PrefabRule> prefabs);
 
+std::shared_ptr<const std::vector<LightKindRule>> kindsInForce();
+void putKindsInForce(std::vector<LightKindRule> kinds);
+
 // The game's model placements as the ray-traced scene last saw them, for the prefab tool.
 std::shared_ptr<const std::vector<PrefabPlacement>> prefabPlacements();
 

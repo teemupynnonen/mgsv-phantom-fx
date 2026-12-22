@@ -119,10 +119,26 @@ mesh, where the rays start behind it. A prefab rule moves that light inside its 
 smaller prefab placed inside a larger model's box wins over the larger model's rule. The tool finds the prefab from a
 marked lamp: the models whose placed box is nearest, the lamp's own smallest first.
 
-The move reaches the light the add-on draws again, its volume (vertices and bounds), the ray-traced lights and their
-shadows and the bounce. Like the lamp rules, it needs ray-traced lights or path tracing on: without either the game
+The move reaches the light the add-on draws again, the ray-traced lights and their shadows and the bounce. A moved light
+leaves the game's volume for it behind and shines over all its reach, stopped by the rays alone. Pick the fixture's own
+small model rather than the wall or deck it stands on: those hold lamps that face different ways. Like the lamp rules, it needs ray-traced lights or path tracing on: without either the game
 draws its lamps itself and the rule does nothing. A lamp whose model has no box, or no placement of it within a metre of
 the marked lamp, is not offered.
+
+## Light kinds
+
+```json
+"lightKinds": [
+  { "label": "Mother Base, caged wall lamp", "color": [60.14, 110.08, 64.93], "forward": 0.95, "down": 0.5, "brightness": 0.2, "wide": true }
+]
+```
+
+For a lamp the game repeats both as a model of its own and built into a wall, where no one model holds every copy. The rule
+is for every spot light of that `color` (as the frame record's light list has it): it moves `forward`
+the way the lamp points, level, and `down`, in metres, so it suits a lamp on any wall. `brightness` multiplies its light, and
+`wide` lets it shine all round instead of in its cone, so the wall it hangs on is lit too. Its move replaces a prefab rule's, and their brightnesses multiply. The
+tool keeps these rules when it saves; they are written here by hand, or tried with `remaster kind <number> <forward>
+<down> <brightness> <wide 0|1>`.
 
 ## What it reaches
 

@@ -197,6 +197,22 @@ void movesAPrefabLight()
         "The smaller prefab's rule wins over the larger model's rule that contains it.");
 }
 
+// A light kind's rule finds its lamps by colour and moves each the way it points.
+void movesALightKind()
+{
+    const LightKindRule rule{.label = "Wall lamp", .color = {60.14f, 110.08f, 64.93f}, .forward = 0.5f, .down = 0.25f, .brightness = 0.5f, .isWide = true};
+    const std::vector<LightKindRule> rules{rule};
+    const auto parsed = parseRules(writeRules({}, {}, {}, rules));
+    expect(parsed.error.empty() && parsed.kinds == rules, "A light kind reads back as it was.");
+    expect(lightKindRuleOf(rules, {60.17f, 110.09f, 64.96f}) == &rules[0], "A copy of the lamp a little off in colour is of the kind.");
+    expect(!lightKindRuleOf(rules, {301.31f, 198.36f, 99.7f}), "A lamp of another colour is not.");
+
+    const auto east = moveAlongAim(rule, {0.8f, -0.6f, 0}), south = moveAlongAim(rule, {0, -0.6f, -0.8f});
+    expect(std::abs(east[0] - 0.5f) < 1e-5f && east[1] == -0.25f && east[2] == 0, "A lamp moves the way it points.");
+    expect(south[0] == 0 && south[1] == -0.25f && std::abs(south[2] + 0.5f) < 1e-5f, "One on another wall moves its own way.");
+    expect(moveAlongAim(rule, {0, -1, 0}) == std::array<float, 3>{0, -0.25f, 0}, "One pointing straight down has no way forward.");
+}
+
 // A self-lit material as the game holds one (measured in the game, 2026-11-01): the technique's parameters by the
 // low half of their names; a byte for each register component, parameter << 2 | the value's component;
 // SelfColor in register 0, SelfColorIntensity in x of register 1, a third parameter in the rest.
@@ -424,6 +440,7 @@ int main()
         readsBackItsLamps();
         findsALampByItsPlace();
         movesAPrefabLight();
+        movesALightKind();
     }
     catch (const std::exception& error)
     {

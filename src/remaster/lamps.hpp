@@ -33,6 +33,19 @@ struct PrefabRule
     bool operator==(const PrefabRule&) const = default;
 };
 
+// A change to every spot light of one kind, which the game tells apart by nothing but its colour: the same lamp repeated,
+// with a model of its own or built into a wall. The move is along the light's own aim, so it suits a lamp facing any way.
+struct LightKindRule
+{
+    std::string label;
+    std::array<float, 3> color{}; // As its light draw has it
+    float forward{}, down{};      // Metres: the way it points, level, and straight down
+    float brightness{1};
+    bool isWide{}; // Shines all round instead of in its cone, so on the wall behind it too
+
+    bool operator==(const LightKindRule&) const = default;
+};
+
 // One placement of a game model: its hash, object-to-world matrix (three rows of four, translation in column 3) and
 // local box (min, max) when the game gave one.
 struct PrefabPlacement
@@ -49,6 +62,10 @@ bool isLampAt(const std::array<float, 3>& place, const std::array<float, 3>& at)
 // The rule for the lamp at `at` on `location`, null for none. Lamps stand where the game's files put them, so a lamp within
 // a few centimetres of a rule's place is its lamp.
 const LampRule* lampRuleAt(std::span<const LampRule> rules, std::uint16_t location, const std::array<float, 3>& at);
+
+// The rule for a spot of this colour, null for none, and where it moves one that points along `aim` (world).
+const LightKindRule* lightKindRuleOf(std::span<const LightKindRule> rules, const std::array<float, 3>& color);
+std::array<float, 3> moveAlongAim(const LightKindRule& rule, const std::array<float, 3>& aim);
 
 // A world point or direction in a placement's local space, and a local offset in the world. Null for a singular matrix.
 std::optional<std::array<float, 3>> toLocal(const std::array<float, 12>& transform, const std::array<float, 3>& world);

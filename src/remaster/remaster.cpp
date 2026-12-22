@@ -38,6 +38,7 @@ std::atomic<bool> isHeldOff{};
 std::atomic<std::uint64_t> version{};
 std::atomic<std::shared_ptr<const std::vector<LampRule>>> lampsInForceNow{std::make_shared<const std::vector<LampRule>>()};
 std::atomic<std::shared_ptr<const std::vector<PrefabRule>>> prefabsInForceNow{std::make_shared<const std::vector<PrefabRule>>()};
+std::atomic<std::shared_ptr<const std::vector<LightKindRule>>> kindsInForceNow{std::make_shared<const std::vector<LightKindRule>>()};
 std::atomic<std::shared_ptr<const std::vector<PrefabPlacement>>> placementsNow{std::make_shared<const std::vector<PrefabPlacement>>()};
 
 // The map the player is on, nothing where the game's code is not what it was read from.
@@ -110,7 +111,17 @@ void putPrefabsInForce(std::vector<PrefabRule> prefabs)
     prefabsInForceNow.store(std::make_shared<const std::vector<PrefabRule>>(std::move(prefabs)));
 }
 
+void putKindsInForce(std::vector<LightKindRule> kinds)
+{
+    kindsInForceNow.store(std::make_shared<const std::vector<LightKindRule>>(std::move(kinds)));
+}
+
 #if PHANTOM_FX_DEV_TOOLS
+std::shared_ptr<const std::vector<LightKindRule>> kindsInForce()
+{
+    return kindsInForceNow.load();
+}
+
 std::shared_ptr<const std::vector<LampRule>> lampsInForce()
 {
     return lampsInForceNow.load();
@@ -165,23 +176,25 @@ std::string hook() noexcept
     {
         auto parsed = parseRules(rulesText());
         if (!parsed.error.empty()) return std::format("{}{}", NotUsed, parsed.error);
-        if (parsed.rules.empty() && parsed.lamps.empty() && parsed.prefabs.empty() && !DevTools) return "Materials: no rules.";
+        if (parsed.rules.empty() && parsed.lamps.empty() && parsed.prefabs.empty() && parsed.kinds.empty() && !DevTools) return "Materials: no rules.";
 
-        const auto count = parsed.rules.size(), lamps = parsed.lamps.size(), prefabs = parsed.prefabs.size();
+        const auto count = parsed.rules.size(), lamps = parsed.lamps.size(), prefabs = parsed.prefabs.size(), kinds = parsed.kinds.size();
         putInForce(std::move(parsed.rules));
         putLampsInForce(std::move(parsed.lamps));
         putPrefabsInForce(std::move(parsed.prefabs));
+        putKindsInForce(std::move(parsed.kinds));
 
         auto failure = game_materials::hookNewMaterials(onNewMaterial);
         if constexpr (DevTools)
             if (failure.empty()) failure = hookTool();
 
-        if (failure.empty()) return std::format("Materials: {} rules, {} lamps, {} prefabs.", count, lamps, prefabs);
+        if (failure.empty()) return std::format("Materials: {} rules, {} lamps, {} prefabs, {} light kinds.", count, lamps, prefabs, kinds);
 
         // The rays read the rules too, so without the hook they go as well.
         putInForce({});
         putLampsInForce({});
         putPrefabsInForce({});
+        putKindsInForce({});
 
         return std::format("{}{}", NotUsed, failure);
     }
@@ -213,7 +226,7 @@ std::uint64_t rulesVersion() noexcept
     return version.load();
 }
 
-LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color) noexcept
+LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>& color, const std::optional<std::array<float, 3>>& aim) noexcept
 {
     const auto location = currentLocation();
     LampChange change;
@@ -229,9 +242,17 @@ LampChange lampChange(const std::array<float, 3>& at, const std::array<float, 3>
                 change.offset = effect->offset;
                 change.brightness *= effect->brightness;
             }
+
+        const auto kinds = kindsInForceNow.load();
+        if (const auto* kind = aim ? lightKindRuleOf(*kinds, color) : nullptr)
+        {
+            change.offset = moveAlongAim(*kind, *aim);
+            change.brightness *= kind->brightness;
+            change.isWide = kind->isWide;
+        }
     }
 
-    if constexpr (DevTools) noteLamp(location.value_or(0), at, color, change.brightness, change.offset);
+    if constexpr (DevTools) noteLamp(location.value_or(0), at, color, change);
 
     return change;
 }

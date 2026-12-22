@@ -36,6 +36,28 @@ const LampRule* lampRuleAt(std::span<const LampRule> rules, std::uint16_t locati
     return found != rules.end() ? &*found : nullptr;
 }
 
+const LightKindRule* lightKindRuleOf(std::span<const LightKindRule> rules, const std::array<float, 3>& color)
+{
+    // The game's copies of one lamp differ by under a thousandth.
+    constexpr float ColorTolerance = 0.005f;
+    const auto found = std::ranges::find_if(rules, [&](const LightKindRule& rule) {
+        for (std::size_t i = 0; i < 3; ++i)
+            if (std::abs(color[i] - rule.color[i]) > ColorTolerance * rule.color[i]) return false;
+
+        return true;
+    });
+
+    return found != rules.end() ? &*found : nullptr;
+}
+
+std::array<float, 3> moveAlongAim(const LightKindRule& rule, const std::array<float, 3>& aim)
+{
+    const float level = std::sqrt(aim[0] * aim[0] + aim[2] * aim[2]);
+    const float scale = level > 1e-3f ? rule.forward / level : 0.0f;
+
+    return {aim[0] * scale, -rule.down, aim[2] * scale};
+}
+
 std::optional<std::array<float, 3>> toLocal(const std::array<float, 12>& t, const std::array<float, 3>& world)
 {
     const float a = t[0], b = t[1], c = t[2], d = t[4], e = t[5], f = t[6], g = t[8], h = t[9], i = t[10];
