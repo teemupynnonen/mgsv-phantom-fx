@@ -173,7 +173,7 @@ struct MenuFrame
 // "Reset all" pressed in an item puts its settings back on the next frame (MenuFrame::resetting).
 std::string resetNext;
 
-constexpr std::string_view RaysId = "rays", ModeId = "lighting";
+constexpr std::string_view RaysId = "rays", ModeId = "lighting", SunAndLampId = "sunAndLampLight";
 
 // As its readout shows it, so a value the slider cannot tell from its default counts as the default.
 bool isAtStandard(float value, const SliderInfo& info)
@@ -583,10 +583,46 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
         }
     }
 
+    // Sun and lamp light is one structural choice: the game's light, traced shadows with the game's shading, or
+    // traced light (Direct lighting) in place of both.
+    const bool hasShadowTracing = wanted.rayTracedShadows.on || wanted.rayTracedLights.on;
+    const int sunAndLamp = wanted.directLighting.on ? 2 : hasShadowTracing ? 1 : 0;
+    if (!fxui::isSearching() && step == LightingStep::RayTraced)
+    {
+        const fxui::Item group({.id = SunAndLampId.data(),
+            .name = "Sun and lamp light",
+            .summary = "Trace the sun's and lamps' shadows, or their whole light in place of the game's shaders.",
+            .keywords = "sun lamp light shadows direct traced light path tracing",
+            .isChanged = !(wanted.directLighting.on && wanted.rayTracedShadows.on && wanted.rayTracedLights.on),
+            .state = sunAndLamp == 0 ? std::optional(State::Off) : std::nullopt});
+
+        const std::array<fxui::Option, 3> options{{
+            {.label = "Off", .tip = "The game's own sun and lamp lighting."},
+            {.label = "Shadows only", .tip = "The sun and lamps cast traced shadows; the game's shaders still shade them."},
+            {.label = "Traced light", .tip = "The sun and every lamp shade surfaces from the rays: soft shadows and each material's roughness and shine. Replaces Sun shadows and Lamp shadows."},
+        }};
+        if (const int picked = fxui::itemChoice(sunAndLamp, options); picked >= 0)
+        {
+            wanted.directLighting.on = picked == 2;
+            wanted.rayTracedShadows.on = picked != 0;
+            wanted.rayTracedLights.on = picked != 0;
+        }
+        if (group)
+        {
+            fxui::fact("Mode", options[static_cast<std::size_t>(sunAndLamp)].label);
+            if (sunAndLamp == 2) fxui::fact("Replaces", "Sun shadows and Lamp shadows");
+        }
+    }
+
     // Also an effect a step beneath adds that nothing replaces, on or off: such as VB-SSGI with bounce
     // light off, which runs in its place.
     const auto plan = planEffects(wanted, {});
     const auto isShown = [&](Effect effect) {
+        if (!fxui::isSearching() && step == LightingStep::RayTraced)
+        {
+            if (effect == Effect::DirectLighting) return wanted.directLighting.on;
+            if (effect == Effect::RayTracedShadows || effect == Effect::RayTracedLights) return sunAndLamp != 0;
+        }
         if (isShownInStep(effect, step)) return true;
 
         for (int below = 1; below < static_cast<int>(step); ++below)

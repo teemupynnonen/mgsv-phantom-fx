@@ -416,7 +416,7 @@ set(PHANTOM_FX_SHADERS
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0
     pt_add_reflections|src/features/ray_traced_reflections/shaders/add_reflections.cs.hlsl|cs_5_0
-    pt_full_screen|src/passes/shaders/full_screen.vs.hlsl|vs_5_0
+    pt_full_screen|src/features/path_tracing/shaders/full_screen.vs.hlsl|vs_5_0
     pt_add_lamp_light|src/features/direct_lighting/shaders/add_lamp_light.ps.hlsl|ps_5_0
     pt_mask_copy|src/features/direct_lighting/shaders/mask_copy.cs.hlsl|cs_5_0
     pt_reflection_blend|src/features/ray_traced_reflections/shaders/reflection_blend.ps.hlsl|ps_5_0

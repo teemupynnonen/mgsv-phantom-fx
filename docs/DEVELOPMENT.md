@@ -332,7 +332,7 @@ what draws it, when that is the feature's own.
 | `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces") |
 | `global_illumination/` | `river_light.*`: a river's own light under the global illumination. `gi_light.*`, `shaders/gi_light.hlsl`: the light on Direct3D 12, its rays, the denoiser's inputs and the render size (see "Global illumination"); their hits' light and the hash grid cache in `passes/ray_tracing/shaders/gi_hit_light.hlsli`. `gi_denoiser.*`: NVIDIA NRD's RELAX denoiser without NRI. `gi_lighting.*`: the game's sky and sun in the light's terms. `light_combine.*`: the traced light in place of the game's probe light at the resolve |
 | `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), while DLSS Ray Reconstruction denoises. `sky_capture.*`: the game's sky drawn again for the rays |
-| `direct_lighting/` | `settings.*`: the **Direct lighting** switch, lamp rays and self-lit surfaces. `direct_lighting.*`: the lamps' light added at the draw point and the masks' atlas (see "Ray-traced reflections and direct lighting"). `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`: those draws. `lamp_rays.*`: its passes on Direct3D 12. `shaders/direct_light.hlsl`: the point and spot lights, and their light back from `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off |
+| `direct_lighting/` | `settings.*`: the **Traced light** switch, lamp rays and self-lit surfaces. `direct_lighting.*`: the lamps' light added at the draw point and the masks' atlas (see "Ray-traced reflections and direct lighting"). `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`: those draws. `lamp_rays.*`: its passes on Direct3D 12. `shaders/direct_light.hlsl`: the point and spot lights, and their light back from `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off |
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
 | `volumetric_fog/` | `atmosphere.*`: the larger fog texture, the game's fog pass over all of it, the shadowed fill before the resolve. `shaders/fog_media.cs.hlsl`, `shaders/fog_visibility.cs.hlsl`, `shaders/fog_integrate.cs.hlsl` (with `fog_inputs.hlsli`): the game's fog formula per froxel with the sun shadowed; `shaders/transmittance.cs.hlsl`, `shaders/multiple_scattering.cs.hlsl`, `shaders/sky_view.cs.hlsl`, `shaders/sky_ambient.cs.hlsl`, `shaders/sky_parameters.cs.hlsl`, `shaders/sky_draw.ps.hlsl` (variants `sky_draw_<moon>_<float scene>_<HDR output>.ps.hlsl`), `shaders/atmosphere.hlsli`: Hillaire's atmosphere tables, the physical fog and sky (Epic Games' reference, MIT) |
@@ -2125,8 +2125,10 @@ otherwise DLSS runs, and the upscaler's status line says why.
 
 Two lighting effects trace the scene's reflections and direct light while the global illumination runs.
 **Reflections** (`ray_traced_reflections=1`, under lighting, `Effect::RayTracedReflections`) traces the
-reflections, with its own switch like the other ray-traced effects; **Direct lighting** (`direct_lighting=1`,
-`Effect::DirectLighting`) traces the sun and every point and spot light in place of their shaders. Both
+reflections, with its own switch like the other ray-traced effects; **Sun and lamp light** is one choice under
+**Ray traced** (`Off / Shadows only / Traced light`), where **Shadows only** reveals Sun shadows and Lamp shadows as
+before, and **Traced light** (`direct_lighting=1`, `Effect::DirectLighting`) traces the sun and every point and spot
+light in place of their shaders and replaces both shadow switches while on. Both
 build on the global illumination (`FeatureInfo::needs`: without it the plan has them `Lacking`, and their
 budget lines say what they need). Both trace the same with or without DLSS Ray Reconstruction; only the
 denoiser changes. With it, it denoises them. Without it, one NRD instance (`passes/ray_tracing/radiance_denoiser.*`)
@@ -2140,7 +2142,7 @@ rivers' reflections still wait for Ray Reconstruction. The frames Ray Reconstruc
 `isDirectLighting` and `isReflecting` run whether or not it is on. Primary visibility stays the G-buffer, as
 in Cyberpunk 2077's path tracing. An old `path_tracing=1` switch turns both on.
 
-Direct lighting does what the ray-traced shadows and lights do, with rays of its own, so it replaces them in
+Traced light does what the ray-traced shadows and lights do, with rays of its own, so it replaces them in
 the plan while its switch and the global illumination's are on, and with them what they replace (soft
 shadows, sun contact shadows, the lamps' contact and soft shadows): replacers chain, and the farthest along
 that is on takes the place (`EffectPlan::replacers`). The sun size and the flashlight brightness show in its
@@ -2296,7 +2298,7 @@ ray-traced shadows and lights where they are on (and the reflections where their
   specular ray always does, which is how it shows in a reflection. A self-lit mesh left out of the 64, or on a
   character, gives its light to the diffuse rays that meet it. The intensities are set for how a bulb looks, and
   rooms are lit by the lamps placed beside them: a mesh lights others with 0.3% of its intensity (`SelfLitShare`),
-  at most the sun's radiance (`MostEmission`). Direct lighting's **Self-lit surfaces** switch (`self_lit_surfaces`, on by
+  at most the sun's radiance (`MostEmission`). Traced light's **Self-lit surfaces** switch (`self_lit_surfaces`, on by
   default; an old `path_traced_emission` of 0 turns it off) says whether they light others: off, no emitter goes in the
   constants and the diffuse rays take none of their light (`g_Frame.emission.z`), while the specular rays still see them
   glow. Taken whole, a quarantine platform ceiling tube gave 52,462 at a metre against a median of about 620

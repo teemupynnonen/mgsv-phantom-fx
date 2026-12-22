@@ -13,14 +13,14 @@ void describe(DirectLighting& light, SettingVisitor& visit)
         {.menuId = "directLighting",
             .iniKey = "direct_lighting",
             .section = Section::Lighting,
-            .name = "Direct lighting",
+            .name = "Traced light",
             .tech = "RT",
-            .tip = "The sun and every point and spot light traced through the game's scene, each with its shadow ray, in place of the "
-                   "game's light shaders: every lamp lights each material with its roughness and shine, and the sun is shadowed by its rays "
-                   "alone. DLSS Ray Reconstruction denoises it when on, NRD's denoiser otherwise. It replaces the ray-traced sun and lamp "
-                   "shadows while on. Needs bounce light on.",
-            .summary = "Traced sunlight and lamplight.",
-            .keywords = "direct light direct lighting PT path tracing sunlight lamplight lamps lights sun rays lamp rays shadow rays emission self-lit",
+            .tip = "In place of the game's sun and lamp shaders: the sun and every point and spot light shade surfaces from traced rays, with "
+                   "soft shadows and each material's roughness and shine. It replaces Sun shadows and Lamp shadows while on, and lets "
+                   "Self-lit surfaces light what is around them. DLSS Ray Reconstruction denoises it when on, NRD's denoiser otherwise. "
+                   "Needs bounce light on.",
+            .summary = "The sun and lamps shade surfaces from the rays, with soft shadows and material shine.",
+            .keywords = "traced light direct light direct lighting PT path tracing sunlight lamplight lamps lights sun rays lamp rays shadow rays emission self-lit",
             .effect = Effect::DirectLighting,
             .needs = Effect::GlobalIllumination,
             .needsSupportedBuild = true});
