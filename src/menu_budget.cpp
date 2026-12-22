@@ -261,17 +261,20 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
             line.passes.push_back({name, ms});
             line.ms += ms;
         };
+        // Effects that share a switch share a line (FeatureInfo::menuId): their passes add up, and it says
+        // what the one that does most says: one that works, else one that is on.
+        const auto shared = std::ranges::find(result.lines, line.id, &fxui::Line::id);
         for (const auto& [pass, name] : passes) addPass(name, timed(pass));
-        if (line.id == sunLight) addPass("Sun light pass (with the game's lighting)", timed(Pass::SunLight));
-        if (const float share = shareOf(line.id, line.state); share > 0)
+        // On the line once, whichever effect shares it.
+        if (line.id == sunLight && shared == result.lines.end()) addPass("Sun light pass (with the game's lighting)", timed(Pass::SunLight));
+        // While any tracer works, each of its effects adds its own share; with none working the line the owner
+        // names takes all of it, once.
+        if (const float share = shareOf(line.id, line.state); share > 0 && (working > 0 || shared == result.lines.end()))
         {
             const bool split = share < 1;
             addPass(split ? "Its share of the ray-traced scene" : "The ray-traced scene", timed(Pass::RayTracedScene) * share);
             addPass(split ? "Its share of the hand-over to Direct3D 12" : "Hand-over to Direct3D 12 (G-buffer pack, waits)", handOver * share);
         }
-        // Effects that share a switch share a line (FeatureInfo::menuId): their passes add up, and it says
-        // what the one that does most says: one that works, else one that is on.
-        const auto shared = std::ranges::find(result.lines, line.id, &fxui::Line::id);
         if (shared == result.lines.end())
         {
             result.lines.push_back(std::move(line));
@@ -293,13 +296,32 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
             .state = upscaling, .message = upscalerMessage(status, wanted.upscaling)},
         {{Pass::UpscalerInputs, "Motion vectors and inputs"}, {Pass::Upscaler, "DLSS or FSR"}, {Pass::UpscalerOutput, "Sharpening and output"}});
 
+    // Sun and lamp light is one line with a choice in place of a switch. Traced light that cannot run says what
+    // the shadows do instead.
+    const auto sunAndLamp = sunAndLampLightOf(wanted);
+    if (sunAndLamp == SunAndLampLight::TracedLight && plan[Effect::DirectLighting] == EffectState::Lacking
+        && (plan.runs(Effect::RayTracedShadows) || plan.runs(Effect::RayTracedLights)))
+        reports[Effect::DirectLighting].message += " Shadows only runs meanwhile.";
+
     for (const auto& line : EffectLines)
     {
         const auto& feature = featureOf(line.effect);
         const auto& [state, message] = reports[line.effect];
-        add({.id = feature.menuId, .name = feature.name, .tech = feature.tech ? feature.tech : "", .section = at(feature.section), .state = state,
-                .toggle = &switchOf(wanted, line.effect), .replacedBy = plan.replacers[line.effect] ? lineOf(*plan.replacers[line.effect]) : std::string_view{}, .message = message},
+        const bool isSunAndLamp = std::string_view(feature.menuId) == SunAndLampMenuId;
+        add({.id = feature.menuId, .name = isSunAndLamp ? "Sun and lamp light" : feature.name, .tech = feature.tech ? feature.tech : "",
+                .section = at(feature.section), .state = state, .toggle = isSunAndLamp ? nullptr : &switchOf(wanted, line.effect),
+                .replacedBy = plan.replacers[line.effect] ? lineOf(*plan.replacers[line.effect]) : std::string_view{}, .message = message},
             line.passes);
+    }
+    // The line says what the choice does: Traced light's own state, or the shadows' (Off when neither is on).
+    if (const auto group = std::ranges::find(result.lines, std::string_view(SunAndLampMenuId), &fxui::Line::id); group != result.lines.end())
+    {
+        group->replacedBy = {};
+        if (sunAndLamp == SunAndLampLight::TracedLight)
+        {
+            group->state = reports[Effect::DirectLighting].state;
+            group->message = reports[Effect::DirectLighting].message;
+        }
     }
 
     const auto hdrFeature = infoOf<Hdr>();

@@ -12,7 +12,7 @@ constexpr Effect ShadowsShownIn[]{Effect::RayTracedShadows, Effect::DirectLighti
 void describe(RayTracedShadows& shadows, SettingVisitor& visit)
 {
     visit.feature(shadows.on,
-        {.menuId = "rayTracedShadows",
+        {.menuId = SunAndLampMenuId,
             .iniKey = "ray_traced_shadows",
             .section = Section::Lighting,
             .name = "Sun shadows",

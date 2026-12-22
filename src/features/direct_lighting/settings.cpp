@@ -10,15 +10,15 @@ constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
 void describe(DirectLighting& light, SettingVisitor& visit)
 {
     visit.feature(light.on,
-        {.menuId = "directLighting",
+        {.menuId = SunAndLampMenuId,
             .iniKey = "direct_lighting",
             .section = Section::Lighting,
             .name = "Traced light",
             .tech = "RT",
             .tip = "In place of the game's sun and lamp shaders: the sun and every point and spot light shade surfaces from traced rays, with "
-                   "soft shadows and each material's roughness and shine. It replaces Sun shadows and Lamp shadows while on, and lets "
-                   "Self-lit surfaces light what is around them. DLSS Ray Reconstruction denoises it when on, NRD's denoiser otherwise. "
-                   "Needs bounce light on.",
+                   "soft shadows and each material's roughness and shine. The Traced light choice of Sun and lamp light: it replaces traced "
+                   "shadows while it runs, and lets Self-lit surfaces light what is around them. DLSS Ray Reconstruction denoises it when on, "
+                   "NRD's denoiser otherwise. Needs bounce light on.",
             .summary = "The sun and lamps shade surfaces from the rays, with soft shadows and material shine.",
             .keywords = "traced light direct light direct lighting PT path tracing sunlight lamplight lamps lights sun rays lamp rays shadow rays emission self-lit",
             .effect = Effect::DirectLighting,

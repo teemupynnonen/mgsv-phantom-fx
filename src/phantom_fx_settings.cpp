@@ -221,15 +221,30 @@ LightingStep lightingStepOf(const Settings& settings)
     return LightingStep::Game;
 }
 
+SunAndLampLight sunAndLampLightOf(const Settings& settings)
+{
+    if (settings.directLighting.on) return SunAndLampLight::TracedLight;
+
+    return settings.rayTracedShadows.on || settings.rayTracedLights.on ? SunAndLampLight::ShadowsOnly : SunAndLampLight::Off;
+}
+
+void applySunAndLampLight(Settings& settings, SunAndLampLight light)
+{
+    settings.directLighting.on = light == SunAndLampLight::TracedLight;
+    settings.rayTracedShadows.on = settings.rayTracedLights.on = light != SunAndLampLight::Off;
+}
+
 Settings asLightingStep(const Settings& settings)
 {
     auto switched = settings;
     const auto step = lightingStepOf(settings);
     applyLightingStep(switched, step);
-    if (step == LightingStep::RayTraced && !settings.directLighting.on)
+    if (step == LightingStep::RayTraced)
     {
-        switched.directLighting.on = false;
-        switched.rayTracedShadows.on = switched.rayTracedLights.on = settings.rayTracedShadows.on || settings.rayTracedLights.on;
+        // The sun and lamps' choice stays as the settings have it, whichever shadows are on.
+        switched.directLighting.on = settings.directLighting.on;
+        switched.rayTracedShadows.on = settings.rayTracedShadows.on;
+        switched.rayTracedLights.on = settings.rayTracedLights.on;
     }
 
     return switched;

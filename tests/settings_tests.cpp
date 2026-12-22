@@ -82,6 +82,32 @@ void aMissingFileIsAFirstLaunch(const fs::path& root)
     expect(loadSettings(root / L"missing.ini") == firstLaunchSettings(), "Without a file, the first launch's settings.");
 }
 
+void sunAndLampLightChoice()
+{
+    Settings settings;
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::Off, "With nothing traced, the sun and lamps are Off.");
+    applySunAndLampLight(settings, SunAndLampLight::ShadowsOnly);
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::ShadowsOnly && !settings.directLighting.on && settings.rayTracedShadows.on
+            && settings.rayTracedLights.on,
+        "Shadows only traces the sun's and the lamps' shadows.");
+    applySunAndLampLight(settings, SunAndLampLight::TracedLight);
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::TracedLight && settings.directLighting.on && settings.rayTracedShadows.on
+            && settings.rayTracedLights.on,
+        "Traced light replaces both shadows, with their switches left on.");
+    applySunAndLampLight(settings, SunAndLampLight::Off);
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::Off && !settings.directLighting.on && !settings.rayTracedShadows.on && !settings.rayTracedLights.on,
+        "Off turns all three off.");
+
+    applyLightingStep(settings, LightingStep::RayTraced);
+    settings.directLighting.on = true;
+    settings.rayTracedShadows.on = settings.rayTracedLights.on = false;
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::TracedLight && isLightingAsStep(settings),
+        "An old file with traced light on and both shadows off is Traced light, not a mix.");
+    settings.directLighting.on = false;
+    settings.rayTracedShadows.on = true;
+    expect(sunAndLampLightOf(settings) == SunAndLampLight::ShadowsOnly && isLightingAsStep(settings), "The sun's shadow alone is Shadows only.");
+}
+
 void invalidSettingsAreNotSaved(const fs::path& root)
 {
     class Outside final : public SettingVisitor
@@ -123,6 +149,7 @@ int main()
     try
     {
         fs::create_directories(root);
+        sunAndLampLightChoice();
         everySettingSurvivesASaveAndLoad(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);

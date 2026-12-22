@@ -185,8 +185,8 @@ void lightingSteps()
     settings.directLighting.on = false;
     expect(isLightingAsStep(settings), "Shadows only is a way to have Ray traced, not a mix.");
     settings.rayTracedLights.on = false;
-    expect(!isLightingAsStep(settings) && asLightingStep(settings).rayTracedLights.on && !asLightingStep(settings).directLighting.on,
-        "One of its shadows off is a mix, which goes back to Shadows only.");
+    expect(isLightingAsStep(settings) && asLightingStep(settings).rayTracedShadows.on && !asLightingStep(settings).rayTracedLights.on,
+        "One of its shadows off stays Shadows only, not a mix.");
     settings.rayTracedShadows.on = false;
     expect(lightingStepOf(settings) == LightingStep::RayTraced && isLightingAsStep(settings), "So is the sun and lamp light off.");
     settings.directLighting.on = settings.rayTracedShadows.on = settings.rayTracedLights.on = true;

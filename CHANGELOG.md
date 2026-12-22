@@ -4,7 +4,7 @@
 
 - **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
   and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
-  which keep their switch in a separate **Traced light** item. Ray-traced reflections no longer need a path
+  which live in the **Sun and lamp light** item. Ray-traced reflections no longer need a path
   tracing mode; an old `path_tracing=1` turns both switches on.
 - **DLSS Ray Reconstruction is optional for reflections and traced light.** With it on, it denoises them; without
   it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Traced light** still lights
@@ -18,10 +18,12 @@
   GPU that traces rays: DLSS Ray Reconstruction is optional and no longer gates the mode. Reflections, Sun and lamp light,
   Bounce light and the rest stay switches of their own under it. Saved settings that ran Ultra show as Ray traced with
   everything on.
-- **Sun and lamp light is one structural choice.** Under **Ray traced**, **Off / Shadows only / Traced light** replaces
-  the peer Sun shadows, Lamp shadows and Direct lighting switches. **Shadows only** reveals Sun shadows and Lamp shadows
-  as before; **Traced light** replaces both with traced shading (the old Direct lighting), so the difference between
-  traced shadows and traced light is explicit.
+- **Sun and lamp light is one item with one choice.** Under **Ray traced**, **Off / Shadows only / Traced light** replaces
+  the separate Sun shadows, Lamp shadows and Direct lighting switches, so the list no longer grows or shrinks with the
+  mode. **Shadows only** traces the sun's shadows and the lamps' (either can be unticked) while the game's shaders still
+  shade them; **Traced light** replaces both with traced shading (the old Direct lighting), so the difference between
+  traced shadows and traced light is explicit. **Traced light**'s settings show under it, and **Self-lit surfaces** is its
+  switch for glowing bulbs and signs lighting what is around them.
 - **Self-lit surfaces is now a switch.** The strength slider under **Traced light** becomes an on/off switch: on,
   bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
   strength of 0 turns it off.

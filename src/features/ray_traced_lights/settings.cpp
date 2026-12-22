@@ -13,7 +13,7 @@ constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::DirectLig
 void describe(RayTracedLights& lights, SettingVisitor& visit)
 {
     visit.feature(lights.on,
-        {.menuId = "rayTracedLights",
+        {.menuId = SunAndLampMenuId,
             .iniKey = "ray_traced_lights",
             .section = Section::Lighting,
             .name = "Lamp shadows",

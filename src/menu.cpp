@@ -125,6 +125,8 @@ public:
 class Standards final : public SettingVisitor
 {
 public:
+    void feature(bool& value, const FeatureInfo& info) override { values.emplace(info.iniKey, value ? 1 : 0); }
+
     void toggle(bool& value, const ToggleInfo& info) override { values.emplace(info.iniKey, value ? 1 : 0); }
 
     void choice(int& value, const ChoiceInfo& info) override { values.emplace(info.iniKey, value); }
@@ -173,7 +175,7 @@ struct MenuFrame
 // "Reset all" pressed in an item puts its settings back on the next frame (MenuFrame::resetting).
 std::string resetNext;
 
-constexpr std::string_view RaysId = "rays", ModeId = "lighting", SunAndLampId = "sunAndLampLight";
+constexpr std::string_view RaysId = "rays", ModeId = "lighting", SunAndLampId = SunAndLampMenuId;
 
 // As its readout shows it, so a value the slider cannot tell from its default counts as the default.
 bool isAtStandard(float value, const SliderInfo& info)
@@ -544,6 +546,105 @@ std::string offInStep(const Settings& wanted)
     return off;
 }
 
+// Puts the sun's and lamps' settings back to the standards of the lighting step the menu shows.
+class ResetLightSettings final : public SettingVisitor
+{
+public:
+    explicit ResetLightSettings(const Standards& standards) : standards(standards) {}
+
+    void feature(bool& on, const FeatureInfo& info) override
+    {
+        if (const auto standard = standards.of(info.iniKey)) on = *standard != 0;
+    }
+
+    void toggle(bool& value, const ToggleInfo& info) override
+    {
+        if (const auto standard = standards.of(info)) value = *standard;
+    }
+
+    void choice(int& value, const ChoiceInfo& info) override
+    {
+        if (const auto standard = standards.of(info.iniKey)) value = *standard;
+    }
+
+    void slider(float& value, const SliderInfo& info) override { value = info.standard; }
+
+private:
+    const Standards& standards;
+};
+
+void resetSunAndLamp(Settings& wanted, const Standards& standards)
+{
+    ResetLightSettings reset(standards);
+    describe(wanted.rayTracedShadows, reset);
+    describe(wanted.rayTracedLights, reset);
+    describe(wanted.directLighting, reset);
+}
+
+// The settings inside the Sun and lamp light item, drawn in stages: the rays both traced modes share, then
+// the chosen mode's own switches. Each setting is described once by its feature; this picks where it shows.
+class SunAndLampControls final : public SettingVisitor
+{
+public:
+    enum class Stage : std::uint8_t { Rays, Sliders, Switches, Toggles };
+
+    SunAndLampControls(SunAndLampLight light, Stage stage, const Standards& standards) : light(light), stage(stage), standards(standards) {}
+
+    void feature(bool& on, const FeatureInfo& info) override
+    {
+        if (stage != Stage::Switches || light != SunAndLampLight::ShadowsOnly) return;
+
+        if (info.iniKey == "ray_traced_shadows")
+            fxui::checkbox("Sun", on, "The sun's traced shadows. Off, the sun keeps the game's shadow map.", standards.of(info.iniKey).value_or(1) != 0);
+        else if (info.iniKey == "ray_traced_lights")
+            fxui::checkbox("Lamps", on, "Every lamp, spot light and flashlight casts traced shadows. Off, they keep the game's shadow maps or none at all.",
+                standards.of(info.iniKey).value_or(1) != 0);
+    }
+
+    void toggle(bool& value, const ToggleInfo& info) override
+    {
+        if (stage != Stage::Toggles) return;
+
+        if (light == SunAndLampLight::ShadowsOnly && info.iniKey == "vanilla_shadows_with_ray_tracing") toggleInItem(value, info, standards, false, true);
+        else if (light == SunAndLampLight::TracedLight && info.iniKey == "self_lit_surfaces") toggleInItem(value, info, standards, false, true);
+    }
+
+    void choice(int& value, const ChoiceInfo& info) override
+    {
+        if (stage != Stage::Rays) return;
+
+        ChoiceInfo shown = info;
+        if (info.iniKey == "ray_quality")
+        {
+            if (light != SunAndLampLight::ShadowsOnly) return;
+            shown.label = "Lamp rays";
+        }
+        else if (info.iniKey == "path_traced_lamp_rays")
+        {
+            if (light != SunAndLampLight::TracedLight) return;
+        }
+        else if (info.iniKey != "sun_shadow_rays") return;
+
+        choiceInItem(value, shown, {}, standards, false, true);
+    }
+
+    void slider(float& value, const SliderInfo& info) override
+    {
+        if (stage != Stage::Sliders || info.iniKey != "flashlight_brightness") return;
+
+        ImGui::BeginDisabled(!info.enabled);
+        fxui::slider(info.label, value, {.min = info.min, .max = info.max, .standard = info.standard, .format = info.format, .shown = info.readoutScale,
+            .logarithmic = info.logarithmic, .onRelease = info.onRelease, .tip = info.tip});
+        if (info.hint) fxui::hint(info.hint);
+        ImGui::EndDisabled();
+    }
+
+private:
+    SunAndLampLight light;
+    Stage stage;
+    const Standards& standards;
+};
+
 // The lighting step, as the first line's value, then the items of the effects it runs. During a
 // search, every lighting item.
 void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame& frame)
@@ -552,6 +653,7 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
     if (!page) return;
 
     if (frame.resetting == ModeId) wanted = asLightingStep(wanted);
+    if (frame.resetting == SunAndLampId) resetSunAndLamp(wanted, frame.standards);
 
     const auto step = lightingStepOf(wanted);
     const auto& text = StepTexts[static_cast<std::size_t>(step)];
@@ -580,46 +682,55 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
         }
     }
 
-    // Sun and lamp light is one structural choice: the game's light, traced shadows with the game's shading, or
-    // traced light (Direct lighting) in place of both.
-    const bool hasShadowTracing = wanted.rayTracedShadows.on || wanted.rayTracedLights.on;
-    const int sunAndLamp = wanted.directLighting.on ? 2 : hasShadowTracing ? 1 : 0;
-    if (!fxui::isSearching() && step == LightingStep::RayTraced)
+    // Sun and lamp light is one structural choice on one item: the game's light, traced shadows with the game's
+    // shading, or traced light (Direct lighting) in place of both. Its three effects share the item and its line.
+    const auto light = sunAndLampLightOf(wanted);
+    if (fxui::isSearching() || step == LightingStep::RayTraced)
     {
-        const fxui::Item group({.id = SunAndLampId.data(),
+        ChangedItems changed(frame.standards);
+        describe(wanted, changed);
+        const bool isChanged = light != SunAndLampLight::TracedLight || changed.has(SunAndLampId)
+            || std::ranges::any_of(std::array{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::DirectLighting},
+                [&](Effect effect) { return changed.has(SunAndLampId, effect); });
+        const fxui::Item item({.id = SunAndLampMenuId,
             .name = "Sun and lamp light",
+            .tip = "The sun's and lamps' traced lighting. Off: the game's own shadows and light. Shadows only: the sun and lamps cast traced shadows, "
+                   "and the game's shaders still shade them. Traced light: the sun and every lamp shade surfaces from the rays, with soft shadows "
+                   "and each material's roughness and shine. Needs a GPU that traces rays (DXR 1.1), and Traced light needs bounce light on.",
             .summary = "Trace the sun's and lamps' shadows, or their whole light in place of the game's shaders.",
-            .keywords = "sun lamp light shadows direct traced light path tracing",
-            .isChanged = !(wanted.directLighting.on && wanted.rayTracedShadows.on && wanted.rayTracedLights.on),
-            .state = sunAndLamp == 0 ? std::optional(State::Off) : std::nullopt});
-
-        const std::array<fxui::Option, 3> options{{
+            .keywords = "sun lamp light shadows only direct lighting traced light path tracing RT DXR ray-traced shadows flashlight brightness "
+                        "self-lit surfaces vanilla sun shadow rays lamp rays",
+            .isChanged = isChanged});
+        static constexpr std::array<fxui::Option, static_cast<std::size_t>(SunAndLampLight::Count)> options{{
             {.label = "Off", .tip = "The game's own sun and lamp lighting."},
             {.label = "Shadows only", .tip = "The sun and lamps cast traced shadows; the game's shaders still shade them."},
-            {.label = "Traced light", .tip = "The sun and every lamp shade surfaces from the rays: soft shadows and each material's roughness and shine. Replaces Sun shadows and Lamp shadows."},
+            {.label = "Traced light", .tip = "The sun and every lamp shade surfaces from the rays: soft shadows and each material's roughness and shine, in place of traced shadows."},
         }};
-        if (const int picked = fxui::itemChoice(sunAndLamp, options); picked >= 0)
+        if (const int picked = fxui::itemChoice(static_cast<int>(light), options); picked >= 0)
+            applySunAndLampLight(wanted, static_cast<SunAndLampLight>(picked));
+        const auto chosen = sunAndLampLightOf(wanted);
+
+        if (item && chosen != SunAndLampLight::Off)
         {
-            wanted.directLighting.on = picked == 2;
-            wanted.rayTracedShadows.on = picked != 0;
-            wanted.rayTracedLights.on = picked != 0;
+            const auto drawStage = [&](SunAndLampControls::Stage at) {
+                SunAndLampControls controls(chosen, at, frame.standards);
+                describe(wanted.rayTracedShadows, controls);
+                describe(wanted.rayTracedLights, controls);
+                describe(wanted.directLighting, controls);
+            };
+            drawStage(SunAndLampControls::Stage::Rays);
+            drawStage(SunAndLampControls::Stage::Sliders);
+            fxui::subheading(options[static_cast<std::size_t>(chosen)].label);
+            drawStage(SunAndLampControls::Stage::Switches);
+            drawStage(SunAndLampControls::Stage::Toggles);
         }
-        if (group)
-        {
-            fxui::fact("Mode", options[static_cast<std::size_t>(sunAndLamp)].label);
-            if (sunAndLamp == 2) fxui::fact("Replaces", "Sun shadows and Lamp shadows");
-        }
+        if (item && isChanged) drawResetAll(SunAndLampId);
     }
 
     // Also an effect a step beneath adds that nothing replaces, on or off: such as VB-SSGI with bounce
     // light off, which runs in its place.
     const auto plan = planEffects(wanted, {});
     const auto isShown = [&](Effect effect) {
-        if (!fxui::isSearching() && step == LightingStep::RayTraced)
-        {
-            if (effect == Effect::DirectLighting) return wanted.directLighting.on;
-            if (effect == Effect::RayTracedShadows || effect == Effect::RayTracedLights) return sunAndLamp != 0;
-        }
         if (isShownInStep(effect, step)) return true;
 
         for (int below = 1; below < static_cast<int>(step); ++below)
@@ -631,7 +742,9 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
         return false;
     };
     // Features that share a switch show with either effect, under the first one's name (FeatureInfo::menuId).
+    // Sun and lamp light's three have the item above.
     drawFeatures(Section::Lighting, wanted, frame, [&](const FeatureInfo& feature) {
+        if (std::string_view(feature.menuId) == SunAndLampId) return false;
         if (fxui::isSearching()) return true;
 
         return std::ranges::any_of(AllEffects, [&](Effect effect) { return std::string_view(featureOf(effect).menuId) == feature.menuId && isShown(effect); });
