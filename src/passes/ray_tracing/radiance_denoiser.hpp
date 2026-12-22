@@ -27,6 +27,7 @@ struct Signals
 {
     bool reflections{};
     bool lamps{};
+    bool surfaces{}; // Glass, mirrors and rivers' one-ray reflections, traced later in the frame
 
     bool operator==(const Signals&) const = default;
 };
@@ -47,6 +48,8 @@ struct Textures
     ID3D12Resource* lampDirection{};    // RGBA16_FLOAT, its second output: where that light comes from
     ID3D12Resource* lampOutput{};       // RGBA16_FLOAT, RELAX_BackEnd_UnpackSh
     ID3D12Resource* lampDirectionOutput{};
+    ID3D12Resource* surfaceInput{};     // RGBA16_FLOAT, RELAX_FrontEnd_PackRadianceAndHitDist
+    ID3D12Resource* surfaceOutput{};    // RGBA16_FLOAT, RELAX_BackEnd_UnpackRadiance
 };
 
 class Denoiser
@@ -68,16 +71,19 @@ public:
     // The guides, from the G-buffer and the frame's motion: before the signals are packed.
     static void recordGuides(gi_d3d12::Recorder& recorder, std::uint32_t width, std::uint32_t height);
     // Records the frame's dispatches on `list`, with `frameSlot`'s room for descriptors and constants
-    // (gi_scene::FramesInFlight slots).
+    // (gi_scene::FramesInFlight slots). The forward surfaces' signal (surfaces) is recorded later in the
+    // frame by recordSurfaces, after the game's glass and mirrors drew.
     void record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera& camera, std::uint32_t frameSlot);
+    void recordSurfaces(ID3D12GraphicsCommandList4& list, std::uint32_t frameSlot);
 
 private:
     using Externals = std::vector<std::pair<nrd::ResourceType, ID3D12Resource*>>;
 
     D3D12_CPU_DESCRIPTOR_HANDLE cpuAt(UINT index) const;
     D3D12_GPU_DESCRIPTOR_HANDLE gpuAt(UINT index) const;
-    void recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t identifier, const Externals& externals, std::uint32_t frameSlot,
+    void recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t identifier, const Externals& externals, std::uint32_t slotBase,
         std::uint32_t& dispatchIndex, std::uint64_t& constantOffset);
+    void finish(ID3D12GraphicsCommandList4& list);
 
     ID3D12Device* device;
     UINT sizeX, sizeY;

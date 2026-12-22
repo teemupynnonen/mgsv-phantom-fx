@@ -31,7 +31,7 @@ Health health();
 // The reflections take the place of the game's: the last kick traced them, and the sun pass can leave its sky reflection
 // out. On any thread.
 bool isReflecting() noexcept;
-// The reflections of glass, mirrors and rivers are traced too: only while DLSS Ray Reconstruction denoises them.
+// The reflections of glass, mirrors and rivers are traced too, with or without DLSS Ray Reconstruction.
 bool isTracingSurfaces() noexcept;
 // The menu's strength of the reflections.
 float reflectionStrength() noexcept;

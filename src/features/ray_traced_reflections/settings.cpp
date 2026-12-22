@@ -23,8 +23,7 @@ void describe(RayTracedReflections& reflections, SettingVisitor& visit)
             .tip = "A reflection ray from every pixel, sharp on smooth surfaces and spread on rough ones, in place of the game's screen-space "
                    "and sky reflections. Ray-traced takes one ray to its first hit and shades it from the bounce light's cache, glowing surfaces "
                    "or the sky; Path-traced continues the ray and bounces it for reflections in reflections and richer glossy surfaces. DLSS Ray "
-                   "Reconstruction denoises them when on; without it NRD does, and glass, mirrors and water keep the game's reflections. Needs "
-                   "bounce light on.",
+                   "Reconstruction denoises them when on; without it NRD does, glass, mirrors and water included. Needs bounce light on.",
             .summary = "Traced reflections on every surface.",
             .keywords = "RT reflections ray reconstruction screen-space sky glass mirrors water reflection rays rough steady quality path traced",
             .effect = Effect::RayTracedReflections,

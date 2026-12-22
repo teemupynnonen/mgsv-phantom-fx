@@ -20,9 +20,11 @@ using gi_d3d12::ComPtr;
 using nrd_common::checkNrd;
 using nrd_common::createPool;
 
-constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2;
+constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2, Surface = 3;
 // The most dispatches a frame records across its denoisers.
 constexpr UINT MaxDispatches = 96;
+// Each frame has its descriptors and constants in two sets: the kick's and the forward surfaces' later trace.
+constexpr UINT PassSlots = 2;
 // Half a second of history, a fast history of a tenth of it, as the global illumination's denoiser.
 constexpr float AccumulationSeconds = 0.5f, FastAccumulationSeconds = 0.1f;
 constexpr std::uint32_t HistoryFixFrames = 3;
@@ -38,6 +40,7 @@ Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height, Signals signal
         denoisers.push_back({Map, nrd::Denoiser::RELAX_SPECULAR});
     }
     if (signals.lamps) denoisers.push_back({Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH});
+    if (signals.surfaces) denoisers.push_back({Surface, nrd::Denoiser::RELAX_SPECULAR});
     if (denoisers.empty()) throw std::runtime_error("The traced light's denoiser was made with nothing to denoise.");
 
     nrd::InstanceCreationDesc creation{};
@@ -107,13 +110,13 @@ Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height, Signals signal
 
     D3D12_DESCRIPTOR_HEAP_DESC heapDesc{};
     heapDesc.Type = D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV;
-    heapDesc.NumDescriptors = gi_scene::FramesInFlight * MaxDispatches * (ranges[0].NumDescriptors + ranges[1].NumDescriptors);
+    heapDesc.NumDescriptors = gi_scene::FramesInFlight * PassSlots * MaxDispatches * (ranges[0].NumDescriptors + ranges[1].NumDescriptors);
     heapDesc.Flags = D3D12_DESCRIPTOR_HEAP_FLAG_SHADER_VISIBLE;
     check(device->CreateDescriptorHeap(&heapDesc, IID_PPV_ARGS(&heap)), "Creating the traced light's denoiser descriptor heap");
     descriptorSize = device->GetDescriptorHandleIncrementSize(D3D12_DESCRIPTOR_HEAP_TYPE_CBV_SRV_UAV);
 
     constantStride = static_cast<std::uint32_t>(gi_d3d12::aligned(desc.constantBufferMaxDataSize, 256));
-    constants = gi_d3d12::createBuffer(device, std::uint64_t{gi_scene::FramesInFlight} * MaxDispatches * constantStride, D3D12_HEAP_TYPE_UPLOAD,
+    constants = gi_d3d12::createBuffer(device, std::uint64_t{gi_scene::FramesInFlight} * PassSlots * MaxDispatches * constantStride, D3D12_HEAP_TYPE_UPLOAD,
         D3D12_RESOURCE_STATE_GENERIC_READ, D3D12_RESOURCE_FLAG_NONE, "Creating the traced light's denoiser constants");
     void* data{};
     check(constants->Map(0, nullptr, &data), "Mapping the traced light's denoiser constants");
@@ -141,6 +144,11 @@ Denoiser::Denoiser(ID3D12Device* device, UINT width, UINT height, Signals signal
         pointers.lampOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser output");
         pointers.lampDirectionOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lamps' denoiser output directions");
     }
+    if (signals.surfaces)
+    {
+        pointers.surfaceInput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the forward surfaces' denoiser input");
+        pointers.surfaceOutput = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the forward surfaces' denoiser output");
+    }
 }
 
 void Denoiser::describe(gi_d3d12::Descriptors& d) const
@@ -162,6 +170,8 @@ void Denoiser::describe(gi_d3d12::Descriptors& d) const
     output(binding::LampDenoiseDirection, pointers.lampDirection, Half4);
     output(binding::LampDenoiseOutput, pointers.lampOutput, Half4);
     output(binding::LampDenoiseDirectionOutput, pointers.lampDirectionOutput, Half4);
+    output(binding::SurfaceDenoiseInput, pointers.surfaceInput, Half4);
+    output(binding::SurfaceDenoiseOutput, pointers.surfaceOutput, Half4);
 }
 
 void Denoiser::recordGuides(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t height)
@@ -189,7 +199,7 @@ D3D12_GPU_DESCRIPTOR_HANDLE Denoiser::gpuAt(UINT index) const
     return handle;
 }
 
-void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t identifier, const Externals& externals, std::uint32_t frameSlot,
+void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t identifier, const Externals& externals, std::uint32_t slotBase,
     std::uint32_t& dispatchIndex, std::uint64_t& constantOffset)
 {
     const nrd::DispatchDesc* dispatches{};
@@ -219,7 +229,7 @@ void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t iden
     {
         const auto& dispatch = dispatches[d];
         const auto& pipeline = desc.pipelines[dispatch.pipelineIndex];
-        const UINT set = (frameSlot * MaxDispatches + dispatchIndex) * setSize;
+        const UINT set = (slotBase * MaxDispatches + dispatchIndex) * setSize;
 
         D3D12_SHADER_RESOURCE_VIEW_DESC nullSrv{};
         nullSrv.Format = DXGI_FORMAT_R8_UNORM;
@@ -277,7 +287,7 @@ void Denoiser::recordSignal(ID3D12GraphicsCommandList4& list, std::uint32_t iden
         list.ResourceBarrier(static_cast<UINT>(barriers.size()), barriers.data());
         if (dispatch.constantBufferDataSize && !dispatch.constantBufferDataMatchesPreviousDispatch)
         {
-            constantOffset = std::uint64_t{frameSlot * MaxDispatches + dispatchIndex} * constantStride;
+            constantOffset = std::uint64_t{slotBase * MaxDispatches + dispatchIndex} * constantStride;
             std::memcpy(constantData + constantOffset, dispatch.constantBufferData, dispatch.constantBufferDataSize);
         }
         list.SetPipelineState(pipelines[dispatch.pipelineIndex].Get());
@@ -336,27 +346,51 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
         checkNrd(nrd::SetDenoiserSettings(*instance, Map, &relax), "Setting the reflection map's denoiser settings");
     }
     if (denoised.lamps) checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
+    if (denoised.surfaces) checkNrd(nrd::SetDenoiserSettings(*instance, Surface, &relax), "Setting the forward surfaces' denoiser settings");
 
     ID3D12DescriptorHeap* heaps[]{heap.Get()};
     list.SetDescriptorHeaps(1, heaps);
     list.SetComputeRootSignature(rootSignature.Get());
 
+    const std::uint32_t slotBase = frameSlot * PassSlots;
     std::uint32_t dispatchIndex{};
-    std::uint64_t constantOffset = std::uint64_t{frameSlot} * MaxDispatches * constantStride;
+    std::uint64_t constantOffset = std::uint64_t{slotBase} * MaxDispatches * constantStride;
     using enum nrd::ResourceType;
     if (denoised.reflections)
     {
         recordSignal(list, Reflection, {{IN_SPEC_RADIANCE_HITDIST, pointers.reflectionInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.reflectionOutput}},
-            frameSlot, dispatchIndex, constantOffset);
-        recordSignal(list, Map, {{IN_SPEC_RADIANCE_HITDIST, pointers.mapInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.mapOutput}}, frameSlot,
+            slotBase, dispatchIndex, constantOffset);
+        recordSignal(list, Map, {{IN_SPEC_RADIANCE_HITDIST, pointers.mapInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.mapOutput}}, slotBase,
             dispatchIndex, constantOffset);
     }
     if (denoised.lamps)
         recordSignal(list, Lamps,
             {{IN_DIFF_SH0, pointers.lampInput}, {IN_DIFF_SH1, pointers.lampDirection}, {OUT_DIFF_SH0, pointers.lampOutput},
                 {OUT_DIFF_SH1, pointers.lampDirectionOutput}},
-            frameSlot, dispatchIndex, constantOffset);
+            slotBase, dispatchIndex, constantOffset);
 
+    finish(list);
+}
+
+void Denoiser::recordSurfaces(ID3D12GraphicsCommandList4& list, std::uint32_t frameSlot)
+{
+    if (!denoised.surfaces) return;
+    ID3D12DescriptorHeap* heaps[]{heap.Get()};
+    list.SetDescriptorHeaps(1, heaps);
+    list.SetComputeRootSignature(rootSignature.Get());
+
+    const std::uint32_t slotBase = frameSlot * PassSlots + 1;
+    std::uint32_t dispatchIndex{};
+    std::uint64_t constantOffset = std::uint64_t{slotBase} * MaxDispatches * constantStride;
+    using enum nrd::ResourceType;
+    recordSignal(list, Surface, {{IN_SPEC_RADIANCE_HITDIST, pointers.surfaceInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.surfaceOutput}}, slotBase,
+        dispatchIndex, constantOffset);
+
+    finish(list);
+}
+
+void Denoiser::finish(ID3D12GraphicsCommandList4& list)
+{
     // Everything back to the unordered access state for the next frame and the caller.
     std::vector<D3D12_RESOURCE_BARRIER> barriers;
     barriers.push_back(gi_d3d12::uavBarrier());

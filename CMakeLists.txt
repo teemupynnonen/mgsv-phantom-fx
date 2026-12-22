@@ -266,7 +266,7 @@ add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterS
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
 add_gi_kernels(features/ray_traced_reflections/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
 add_gi_kernels(passes/ray_tracing/shaders/denoise_guides.hlsl PrepareDenoiseGuides)
-add_gi_kernels(features/ray_traced_reflections/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise)
+add_gi_kernels(features/ray_traced_reflections/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise PrepareSurfaceReflectionDenoise ApplySurfaceReflectionDenoise)
 add_gi_kernels(features/direct_lighting/shaders/direct_light.hlsl TraceLampLight ApplyLampDenoise)
 if(PHANTOM_FX_DEV_TOOLS)
     include(src/dev/dev.cmake)

@@ -666,7 +666,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     std::vector<local_lights::TracedLight> tracedLights;
     if (kick_traces::takesLights(asked)) tracedLights = local_lights::takeForTrace(*sceneCamera);
     forward_surfaces::SurfaceTextures surfaces;
-    if (kick_traces::isReflecting(asked) && isForReconstruction) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
+    if (kick_traces::isReflecting(asked)) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
     const auto traces = kick_traces::tracesOf(asked,
         {.isDenoisedByReconstruction = isDenoisedByReconstruction,
             .hasSun = sun.has_value(),

@@ -1056,7 +1056,7 @@ Result render(Frame& frame)
     }
 
     const radiance_denoiser::Signals denoised{.reflections = traces.tracesReflections && !traces.isForReconstruction,
-        .lamps = traces.tracesLampLight && !traces.isForReconstruction};
+        .lamps = traces.tracesLampLight && !traces.isForReconstruction, .surfaces = traces.tracesGlass && !traces.isForReconstruction};
     const bool denoises = denoised.reflections || denoised.lamps;
     if (denoises
         && (!s.radianceDenoiser || s.radianceDenoiser->width() != frame.width || s.radianceDenoiser->height() != frame.height
@@ -1066,7 +1066,7 @@ Result render(Frame& frame)
         s.radianceDenoiser.reset();
         s.radianceDenoiser = std::make_unique<radiance_denoiser::Denoiser>(s.device.Get(), frame.width, frame.height, denoised);
         log("Traced light's denoiser at " + std::to_string(frame.width) + "x" + std::to_string(frame.height) + (denoised.reflections ? ", reflections" : "")
-            + (denoised.lamps ? ", lamps" : "") + ".");
+            + (denoised.lamps ? ", lamps" : "") + (denoised.surfaces ? ", surfaces" : "") + ".");
     }
     else if (!denoises && s.radianceDenoiser)
     {
@@ -1489,14 +1489,23 @@ bool traceSurfaces(std::uint64_t waitValue, std::uint64_t signalValue)
     auto& list = *s.surfaceList.Get();
     try
     {
-        bindFrame(s, list, trace.binding);
+        const auto bind = [&] { bindFrame(s, list, trace.binding); };
+        bind();
         Recorder recorder(list, s.pipelines, s.dispatchSignature.Get(), s.dispatchArguments.Get());
         auto& marks = s.marks[trace.slot];
         const auto firstMark = static_cast<UINT>(marks.size());
         recorder.marker = timestampMarker(s, list, trace.slot);
+        recorder.rebinder = bind;
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         reflection_rays::recordSurfaceReflections(recorder, trace.width, trace.height);
+        if (s.radianceDenoiser && s.radianceDenoiser->signals().surfaces)
+        {
+            reflection_rays::recordSurfaceReflectionDenoisePrepare(recorder, trace.width, trace.height);
+            s.radianceDenoiser->recordSurfaces(list, trace.slot);
+            recorder.rebind();
+            reflection_rays::recordSurfaceReflectionDenoiseApply(recorder, trace.width, trace.height);
+        }
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.mark(nullptr);

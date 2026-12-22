@@ -137,7 +137,7 @@ bool isReflecting() noexcept
 
 bool isTracingSurfaces() noexcept
 {
-    return isReflecting() && ray_tracing::isForReconstruction();
+    return isReflecting();
 }
 
 float reflectionStrength() noexcept

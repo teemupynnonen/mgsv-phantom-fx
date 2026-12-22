@@ -101,8 +101,8 @@ void reflectionsRunWithoutRayReconstruction()
     KickFacts notDenoised = Everything;
     notDenoised.isDenoisedByReconstruction = false;
     const auto traces = tracesOf(asked, notDenoised);
-    expect(traces.isReflecting && !traces.isForReconstruction && traces.tracesReflections && !traces.tracesGlass,
-        "Reflections run without Ray Reconstruction; glass waits for it.");
+    expect(traces.isReflecting && !traces.isForReconstruction && traces.tracesReflections && traces.tracesGlass,
+        "Reflections and glass run without Ray Reconstruction.");
 }
 
 void lampsWaitForTheGamesTables()
