@@ -209,6 +209,7 @@ void drawPage()
     const fxui::Page page(Section::Developer);
     if (!page) return;
 
+    fxui::note(Tone::Dim, "Build " PHANTOM_FX_VERSION " at commit " PHANTOM_FX_COMMIT);
     if constexpr (ToolsOnly) fxui::note(Tone::Dim, "The tools build: PhantomFX's own changes to the frame are off; its tools here read what of it runs.");
     else
     {

@@ -168,7 +168,10 @@ and the two PowerShell scripts) point the CLI, the server and the copy's install
 selects another build. `session` with action `start` drives the whole way as one job: install the checkout's
 `build/dev` into the copy, launch it, press the startup notices away (autosave, online information), skip the
 Konami and Fox logos (`skip-logos`, `automation.cpp`) and step into free roam. It waits 45 s before its first Lua
-call, as Infinite Heaven's hooks over the game's Lua can crash a call made earlier. Long work is a job; `case` and `capture` return pictures as image content, not paths alone.
+call, as Infinite Heaven's hooks over the game's Lua can crash a call made earlier. Long work is a job; `case` and `capture` return pictures as image content, not paths alone:
+each as a JPEG preview of about 1280x720 pixels, the full-resolution PNG staying on disk with its path in the result.
+A client drops a server whose message passes 16 MiB, and one 4K PNG in base64 can; past 8 MiB of previews in one
+result, the rest are listed under `pictures_not_inline` instead.
 
 Not yet: `observe` and the game-side JSON results, `help` and cancel (phases 2 and 3).
 

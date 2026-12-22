@@ -90,12 +90,13 @@ void ensureDistances(UINT width, UINT height, DistanceMips& mips)
 
 // Records shaders::PrefilterDepths into `mips`, with the march's constants bound, and unbinds
 // them for the caller to read.
-void prefilterDepths(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D11ShaderResourceView* specular, DistanceMips& mips)
+void prefilterDepths(ID3D11DeviceContext* context, ID3D11ShaderResourceView* depth, ID3D11ShaderResourceView* specular,
+    ID3D11ShaderResourceView* relief, DistanceMips& mips)
 {
-    ID3D11ShaderResourceView* inputs[]{depth, specular};
+    ID3D11ShaderResourceView* inputs[]{depth, specular, relief};
     ID3D11UnorderedAccessView* outputs[DistanceMipCount]{};
     for (UINT mip = 0; mip < DistanceMipCount; ++mip) outputs[mip] = mips.access[mip].Get();
-    context->CSSetShaderResources(0, 2, inputs);
+    context->CSSetShaderResources(0, 3, inputs);
     context->CSSetUnorderedAccessViews(0, DistanceMipCount, outputs, nullptr);
     context->CSSetShader(prefilterShader.Get(), nullptr, 0);
     context->Dispatch((mips.width + PrefilterPixels - 1) / PrefilterPixels, (mips.height + PrefilterPixels - 1) / PrefilterPixels, 1);
@@ -199,7 +200,8 @@ bool failed() noexcept
 }
 
 void march(ID3D11DeviceContext* context, const Parameters& parameters, ID3D11Buffer* scene, ID3D11ShaderResourceView* depth,
-    ID3D11ShaderResourceView* normals, ID3D11ShaderResourceView* specular, std::array<Target, 2>& results, Target& edges)
+    ID3D11ShaderResourceView* normals, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* relief, std::array<Target, 2>& results,
+    Target& edges)
 {
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline()) throw std::runtime_error("The visibility bitmask march is unavailable.");
@@ -210,7 +212,7 @@ void march(ID3D11DeviceContext* context, const Parameters& parameters, ID3D11Buf
     ID3D11Buffer* buffers[]{parameterBuffer.Get(), scene};
     context->CSSetConstantBuffers(0, 2, buffers);
     performance::Timed timed(context, performance::Pass::OcclusionPrefilter);
-    prefilterDepths(context, depth, specular, distances);
+    prefilterDepths(context, depth, specular, relief, distances);
 
     timed.next(performance::Pass::OcclusionMarch);
     ID3D11ShaderResourceView* inputs[]{depth, normals, distances.view.Get()};
@@ -235,6 +237,6 @@ void prefilterDistances(ID3D11DeviceContext* context, const Parameters& paramete
     ID3D11Buffer* buffers[]{parameterBuffer.Get(), scene};
     context->CSSetConstantBuffers(0, 2, buffers);
     performance::Timed timed(context, performance::Pass::SsgiPrefilter); // Its only caller is VB-SSGI
-    prefilterDepths(context, depth, specular, mips);
+    prefilterDepths(context, depth, specular, nullptr, mips);
 }
 }

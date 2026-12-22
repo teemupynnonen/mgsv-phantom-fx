@@ -13,6 +13,9 @@ cbuffer Scene : register(b1)
 Texture2D<float> Depth : register(t0);     // Reversed-Z, 0 on the sky
 // The G-buffer's specular target, whose z is the material; unbound until a sun pass has bound it.
 Texture2D<float4> Specular : register(t1);
+// The relief's target (passes/relief_target.hpp): y the depth its stones were drawn at, w the mesh's own. Unbound, it reads 0 and
+// lifts nothing.
+Texture2D<float4> Relief : register(t2);
 RWTexture2D<float> OutDistance0 : register(u0);
 RWTexture2D<float> OutDistance1 : register(u1);
 RWTexture2D<float> OutDistance2 : register(u2);
@@ -31,6 +34,12 @@ float signedDistanceAt(uint2 pixel)
     pixel = min(pixel, Size - 1);
     float depth = Depth[pixel];
     float distance = depth > 0 ? Scene[21].z / (depth - Scene[21].w) : SkyDistance;
+    // The relief's stones where the terrain is still what was drawn there, as the sun pass tests it; the depth buffer holds
+    // the flat mesh beneath them.
+    const float4 relief = Relief[pixel];
+    // The depth buffer holds the mesh's flat depth (w) where the ground relief drew; stand on the stones' (y) instead.
+    if (depth > 0 && relief.y > 0 && relief.w > 0 && abs(relief.w - depth) <= max(depth * 1e-4, 2e-7))
+        distance = max(Scene[21].z / (relief.y - Scene[21].w), 0.01);
     return round(Specular[pixel].z * 255) == FoliageMaterial ? -distance : distance;
 }
 

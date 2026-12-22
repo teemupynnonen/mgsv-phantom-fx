@@ -1,8 +1,17 @@
 # The development tools (README.md here), in a dev build alone. Their files hook the system's file calls, patch Steam's
 # interfaces and run what they are told, as security software rightly dislikes, so none of this is in a release build.
-set(PHANTOM_FX_DEV_SOURCES src/dev/dev.cpp src/dev/devkit_link.cpp
+set(PHANTOM_FX_DEV_SOURCES src/hot_shader.cpp src/dev/dev.cpp src/dev/devkit_link.cpp
     src/dev/inspect_trace.cpp src/dev/game_shadow.cpp src/dev/held_camera.cpp src/dev/perf_record.cpp src/dev/remaster/tool.cpp src/dev/remaster/panel.cpp src/dev/remaster/marks.cpp
     src/dev/hot_kernels.cpp)
+
+# The clouds' shader is watched in this checkout and swapped in when saved.
+set_source_files_properties(src/features/clouds/clouds.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_CLOUDS_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/clouds/clouds.hlsl\";PHANTOM_FX_CLOUD_SHADOW_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/clouds/cloud_shadow.hlsl\"")
+
+# The ground relief's shaders likewise.
+set_source_files_properties(src/features/terrain_parallax/terrain_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_TERRAIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain.ps.hlsl\";PHANTOM_FX_TERRAIN_NEAR_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/terrain_parallax/shaders/terrain_near.ps.hlsl\"")
+
+# The building relief's shader likewise.
+set_source_files_properties(src/features/model_parallax/model_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MODEL_BLIN_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/blin.ps.hlsl\";PHANTOM_FX_MODEL_DECAL_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/decal.ps.hlsl\";PHANTOM_FX_MODEL_LAYER_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/layer.ps.hlsl\";PHANTOM_FX_MODEL_MODEL_DECAL_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/model_decal.ps.hlsl\";PHANTOM_FX_MODEL_DECAL_ORTHOGONAL_HLSL=\"${CMAKE_SOURCE_DIR}/src/features/model_parallax/shaders/decal_orthogonal.ps.hlsl\"")
 
 # The remastering tool saves into this checkout.
 set_source_files_properties(src/dev/remaster/tool.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_MATERIALS_FILE=\"${CMAKE_SOURCE_DIR}/src/remaster/materials.json\"")

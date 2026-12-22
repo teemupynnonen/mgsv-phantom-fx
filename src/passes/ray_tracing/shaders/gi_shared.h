@@ -11,6 +11,7 @@ namespace phantom_fx::gi
 {
 using uint = std::uint32_t;
 struct uint2 { uint x, y; };
+struct uint3 { uint x, y, z; };
 struct uint4 { uint x, y, z, w; };
 struct float3 { float x, y, z; };
 struct float4 { float x, y, z, w; };
@@ -118,6 +119,9 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 // The light's denoiser (gi_denoiser.cpp) takes pixels nearer than its range; the sky's view depth lies beyond.
 #define GI_LIGHT_DENOISING_RANGE 1e5f
 #define GI_LIGHT_SKY_VIEW_Z 1e6f
+// The sun shadow denoiser (shadow_denoiser.cpp) takes pixels nearer than its range; the sky's view depth lies beyond.
+#define GI_SHADOW_DENOISING_RANGE 1e5f
+#define GI_SHADOW_SKY_VIEW_Z 1e6f
 // The denoiser's material for the game's foliage (the other pixels' is 0), which it takes as strands
 // (gi_denoiser.cpp).
 #define GI_LIGHT_FOLIAGE_MATERIAL 1.0f
@@ -210,14 +214,19 @@ struct GIFrameConstants
     float4 hashSamples;       // x: most samples; y: chance a multibounce ray is not traced; z: most multibounce samples; w: tile cell ratio
     // The sun's ray-traced shadows (gi_shadow.hlsl).
     float4 shadowRange;  // The game's shadow map range (cPSLight): x: centre depth (c8.x); y: start distance (c8.y); z: fade rate (c6.x); w: 1 once known
-    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start
+    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start of the FidelityFX denoiser
+    // Scalability: rays a pixel from the menu's ray-count choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
+    // y: path tracing's reflection rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: lights path tracing's lamps pick
+    // (TraceLampLight, 1 to 4); w: unused.
+    uint4 rayCounts;
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
-    uint4 lightDiagnostics;  // z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
+    uint4 lightDiagnostics;  // x: sun stand-ins against lamp rays, 0 passed from a lamp within one (StandInHolds), 1 passed, 2 blocking (StopsShadowRay); z: the light's debug view into g_LightDebug (CompositeLight), GI_LIGHT_DEBUG_*; w: 1 for GI_GEOMETRY_STOOD_IN meshes blocking the sun
     // x: 1 while DLSS Ray Reconstruction denoises (ray_reconstruction.hpp): the light takes a sample a render
     // pixel and goes out without its denoiser (gi_light.hlsl, PerRenderPixel), the sun's and the lights' shadows
     // as their rays found them. y: 1 while path tracing: the hits have their materials (HitMaterialOf in
-    // gi_hit_light.hlsli). z: 1 once g_SkyCube holds the whole sky (sky_capture.hpp).
+    // gi_hit_light.hlsli). z: 1 once g_SkyCube holds the whole sky (sky_capture.hpp). w: 1 when a rough surface's
+    // reflection traces its hits' light, never the light cache's (reflections.hlsl, ReflectedLight).
     uint4 reconstruction;
     // The game's terrain (TerrainGrid in gi_scene.hlsl): a world point is (u, height, v) x scale +
     // offset, u and v its virtual heightmap coordinates; the page table's converter (the terrain
@@ -251,6 +260,9 @@ struct GIFrameConstants
     float4 emission;
     uint4 emitterCount;
     uint4 closestRayFlags; // x: what closest-hit rays add to their flags (TraceClosest)
+    // The clouds' shadow on the ground (g_CloudShadow, cloud_shadow.hlsl): xy the map's centre in the world's x and z; z its extent
+    // in metres, 0 with no map; w the height of the layer's base. The map is indexed by where a ray to the sun crosses that height.
+    float4 cloudShadow;
     GIEmitter emitters[GI_MAX_EMITTERS];
 };
 
@@ -309,7 +321,9 @@ struct GIGeometry
     uint layerMaskTexture; // 1 + its layer's mask's index (how much of it lies), 0 without
     float4 layerMapping;  // The layer's coordinates: (second coordinates + zw) x xy
     float texelsPerMetre; // With GI_GEOMETRY_ALPHA_TEXTURE: its texture's texels along a metre of its surface, on average
-    float3 unused;
+    // With GI_GEOMETRY_SUN_ONLY: the box around it in object space, in whole decimetres rounded outwards, 16-bit signed each:
+    // x the lowest corner's x | y << 16, y its z | the highest's x << 16, z the highest's y | z << 16 (StandInHolds)
+    uint3 standInBox;
 };
 
 // A cut-out mesh whose opacity micromap BakeMicromaps writes this frame, one thread group a triangle, into the scene's bake buffer

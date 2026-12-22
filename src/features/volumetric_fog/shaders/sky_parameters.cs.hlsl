@@ -39,14 +39,19 @@ void main()
     // light belong together.
     float3 towardsSun = SkySun ? normalize(SkyMaterial[3].xyz) : normalize(ToWorld(m_lightParams[0].xyz));
     float cameraHeight = max(m_eyepos.y * 0.001, 0.001);
-    // The game lights its sky with its own sun, about four times the sunlight it lights the ground
-    // with: the sky's sun above the air, exposed and at most 1000, as the game's sky takes it. Without
-    // a sky draw with the sun, the ground's: it reaches the camera through the air, and the game lights
-    // a surface with its albedo times it, where a physical one takes albedo / pi.
-    float3 transmittance = TransmittanceToTop(BottomRadius + cameraHeight, towardsSun.y);
+    // The sun above the air is the ground's sunlight taken back through it: the game lights a surface
+    // with its albedo times that light, where a physical one takes albedo / pi. Not the game's sky sun
+    // (logged for comparison): it is about four times the ground's at noon and grows as the sun sets,
+    // standing in for the air the atmosphere here already has, so it blew the sky out to white.
+    // Taken back along the way the ground's light came, the game's ground sun, not the sky's: the ACC's sky turns its sun to the
+    // horizon while the cabin keeps full daylight (2026-11-29: ground 2.8, the sky's sun 0.02 below the horizon), and over a
+    // transmittance of 0.01 the sky came out 50 times too bright to see out of the windows. In free roam the two agree above 26
+    // degrees.
+    float3 groundTowardsSun = normalize(ToWorld(m_lightParams[0].xyz));
+    float3 transmittance = TransmittanceToTop(BottomRadius + cameraHeight, groundTowardsSun.y);
     float groundSunlight = Luminance(m_lightParams[1].xyz * m_exposure.z);
     float skySunlight = min(SkyMaterial[3].w * m_exposure.z, 1000);
-    float sunlight = SkySun ? skySunlight : Pi * groundSunlight / max(Luminance(transmittance), 0.002);
+    float sunlight = Pi * groundSunlight / max(Luminance(transmittance), 0.002);
 
     // The game's weather draws a grey cloud deck over its sky (its sky draws' "cloudy" share: 0 on a
     // clear day, 1 in rain), and lights the ground under it with almost no sun. The deck takes that
@@ -78,7 +83,15 @@ void main()
     Output[uint2(SunTexel, 0)] = float4((sunlight * (1 - overcast)).xxx, cameraHeight);
     Output[uint2(DirectionTexel, 0)] = float4(towardsSun, 0);
     Output[uint2(FogTexel, 0)] = float4(albedo, fogExtinction);
-    Output[uint2(FogShapeTexel, 0)] = float4(fogScaleHeight, SchlickToG(FogMedium[2].w), m_eyepos.y, 0);
+    // The game's sky draws lift their rays by this to lower the horizon (sky_draw.ps.hlsl): the ACC's sits near the bottom of its
+    // windows. The clouds drawn there take the same lift, so the deck meets the sky's horizon and does not end halfway down.
+    float horizonLift = SkySun ? (SkyMaterial[2].w * m_eyepos.y - SkyMaterial[6].z) / max(SkyMaterial[2].y, 1e-3) : 0;
+    Output[uint2(FogShapeTexel, 0)] = float4(fogScaleHeight, SchlickToG(FogMedium[2].w), m_eyepos.y, horizonLift);
     Output[uint2(SourceTexel, 0)] = float4(groundSunlight, SkySun ? skySunlight : 0, Luminance(transmittance), gameExtinction);
     Output[uint2(OvercastTexel, 0)] = float4(deckLight * overcast, overcast);
+    // The clouds' sun: the same sunlight, through the air down to the deck's middle (2 km), so a cloud reddens with the sky at dusk.
+    // a is 1: the clouds tell this texture from an empty slot by it.
+    float3 deckTransmittance = TransmittanceToTop(BottomRadius + 2, towardsSun.y);
+    Output[uint2(CloudSunTexel, 0)] = float4(sunlight * (1 - overcast) * deckTransmittance, 1);
+    Output[uint2(GroundSunTexel, 0)] = float4(normalize(ToWorld(m_lightParams[0].xyz)), 0);
 }

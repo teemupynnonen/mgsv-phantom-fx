@@ -127,6 +127,9 @@ struct BoundShader
 };
 
 std::atomic<unsigned> outputWidth{}, outputHeight{};
+// The UI target showed unfilled frames (giveUp); cleared when the output size changes.
+std::atomic<bool> givenUp{};
+std::atomic<std::uint64_t> gammaReadCount{};
 
 // The game has 24 deferred contexts and the immediate one.
 std::array<BoundShader, 64> boundShaders;
@@ -147,9 +150,10 @@ std::shared_ptr<const InPlaceDepth> inPlaceDepth;
 std::shared_ptr<const CompositeSurfaces> compositeSurfaces;
 bool creationFailed{}, blurCreationFailed{}, depthFillFailed{};
 
+// Given up, the engine's targets count as the output's size: nothing is redirected, as in exclusive fullscreen.
 bool belowOutput(render_scale::Size render)
 {
-    return render.width && render.width < outputWidth && render.height < outputHeight;
+    return !givenUp && render.width && render.width < outputWidth && render.height < outputHeight;
 }
 
 // The engine renders below the output size, and `texture` has its render size.
@@ -816,6 +820,7 @@ void setOutputSize(unsigned width, unsigned height) noexcept
 
     outputWidth = width;
     outputHeight = height;
+    givenUp = false;
     // A set that could not be made at the old size may fit at the new one.
     std::lock_guard lock(mutex);
     creationFailed = blurCreationFailed = false;
@@ -977,6 +982,7 @@ bool drawGamma(ID3D11DeviceContext* context, const DrawCall& call) noexcept
         issue(context, call);
         context->PSSetShaderResources(0, 1, input.GetAddressOf());
         rememberScene(input.Get());
+        gammaReadCount.fetch_add(1, std::memory_order_relaxed);
 
         return true;
     }
@@ -997,14 +1003,14 @@ OutputSizeDraw::OutputSizeDraw(ID3D11DeviceContext* drawing, Surface target, std
         for (const auto& input : inputs)
             if (!sets.texture(input.surface)) return;
 
-        ID3D11RenderTargetView* bound[std::size(targets)]{};
+        ID3D11RenderTargetView* bound[RenderTargetCount]{};
         drawing->OMGetRenderTargets(static_cast<UINT>(std::size(bound)), bound, depth.GetAddressOf());
         for (std::size_t i = 0; i < std::size(bound); ++i) targets[i].Attach(bound[i]);
 
         const auto gameTarget = textureDesc(targets[0].Get());
         if (!gameTarget.Width || !gameTarget.Height) return;
 
-        viewportCount = rectCount = static_cast<UINT>(std::size(viewports));
+        viewportCount = rectCount = static_cast<UINT>(ViewportAndScissorCount);
         drawing->RSGetViewports(&viewportCount, viewports);
         drawing->RSGetScissorRects(&rectCount, rects);
         drawing->PSGetConstantBuffers(0, 1, system.GetAddressOf());
@@ -1016,8 +1022,8 @@ OutputSizeDraw::OutputSizeDraw(ID3D11DeviceContext* drawing, Surface target, std
         }
 
         const double scaleX = static_cast<double>(surface->width) / gameTarget.Width, scaleY = static_cast<double>(surface->height) / gameTarget.Height;
-        D3D11_VIEWPORT scaledViewports[std::size(viewports)]{};
-        D3D11_RECT scaledRects[std::size(rects)]{};
+        D3D11_VIEWPORT scaledViewports[ViewportAndScissorCount]{};
+        D3D11_RECT scaledRects[ViewportAndScissorCount]{};
         scale(viewports, scaledViewports, viewportCount, scaleX, scaleY);
         scale(rects, scaledRects, rectCount, scaleX, scaleY);
         if (target == Surface::Scene) rememberScene(targets[0].Get());
@@ -1039,8 +1045,8 @@ OutputSizeDraw::~OutputSizeDraw()
 {
     if (!context) return;
 
-    ID3D11RenderTargetView* bound[std::size(targets)]{};
-    for (std::size_t i = 0; i < std::size(targets); ++i) bound[i] = targets[i].Get();
+    ID3D11RenderTargetView* bound[RenderTargetCount]{};
+    for (std::size_t i = 0; i < RenderTargetCount; ++i) bound[i] = targets[i].Get();
     context->OMSetRenderTargetsAndUnorderedAccessViews(static_cast<UINT>(std::size(bound)), bound, depth.Get(), 0, D3D11_KEEP_UNORDERED_ACCESS_VIEWS,
         nullptr, nullptr);
     context->RSSetViewports(viewportCount, viewports);
@@ -1068,6 +1074,16 @@ SurfaceViews surfaceViews(Surface surface) noexcept
 bool isUpscaling() noexcept
 {
     return belowOutput(render_scale::current());
+}
+
+void giveUp() noexcept
+{
+    givenUp = true;
+}
+
+std::uint64_t gammaReads() noexcept
+{
+    return gammaReadCount.load(std::memory_order_relaxed);
 }
 
 bool renderSized(ID3D11View* view) noexcept

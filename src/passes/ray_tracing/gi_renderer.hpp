@@ -64,6 +64,8 @@ struct Textures
     // R16G16B16A16_FLOAT), and the sky from every side (sky_capture.hpp), null until captured.
     ID3D11Texture2D* materialSpecular{};
     ID3D11Texture2D* skyCube{};
+    // The clouds' shadow on the ground (clouds::shadowTexture, R8_UNORM), for the sun's rays; null while the clouds are off.
+    ID3D11Texture2D* cloudShadow{};
     // And glass and mirrors (forward_surfaces.hpp), which traceSurfaces traces: the nearest one's depth (R32_FLOAT) and normal with its
     // roughness (R16G16B16A16_FLOAT) at each pixel, what it reflects (R16G16B16A16_FLOAT); null while off.
     ID3D11Texture2D* surfaceDepth{};
@@ -132,6 +134,7 @@ struct Frame
     // Self-lit meshes' light: its scale from the game's units, and the most radiance one lights others with, so scaled;
     // what tunes each and a number that changes with it (scene_contents::GameScene).
     float emissionScale{}, emissionCap{};
+    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
     scene_description::SelfLightFilter selfLight{};
     std::uint64_t selfLightVersion{};
     // The game's shadow map range (cPSLight c8.x, c8.y, c6.x, and 1 once known) and the tangent of the sun's
@@ -143,9 +146,14 @@ struct Frame
     bool debugShadows{};
     bool shadowStarts{};     // The debug view: where the shadow rays leave each pixel (ShadowStartColor)
     bool twoSidedShadows{};  // Diagnostics: rays towards lights blocked by every surface from both sides, as until 2026-10-26
+    bool ffxShadowDenoiser{}; // Diagnostics: the old AMD FidelityFX shadow denoiser in place of NRD SIGMA
     bool mainViewCastsSun{}; // Diagnostics: main-view-only meshes with a sun stand-in block the sun (GI_GEOMETRY_STOOD_IN)
+    std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     LightDebugView lightDebugView{}; // Diagnostics, with textures.lightDebug
     std::uint32_t lightRays{2}; // The light's rays a light pixel, 1 to 4 (TraceLight)
+    std::uint32_t sunRays{1}; // The sun's shadow rays a pixel, 1 to 4 (TraceSunShadows)
+    std::uint32_t reflectionRays{1}; // Path tracing's reflection rays a pixel, 1 to 4 (TraceReflections, TraceSurfaceReflections)
+    std::uint32_t lampRays{2}; // Lights path tracing's lamps pick a pixel, 1 to 4 (TraceLampLight)
     bool usesShortLightRays{true}; // They look LightRayReach metres, not without end
     // The chosen lights, at most GI_MAX_LOCAL_LIGHTS, and the shadow rays a pixel they take.
     std::vector<LocalLight> localLights;

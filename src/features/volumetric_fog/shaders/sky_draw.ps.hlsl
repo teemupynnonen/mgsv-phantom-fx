@@ -16,12 +16,13 @@ cbuffer cPSSystem : register(b0)
 
 cbuffer cPSScene : register(b2)
 {
-    float4 m_scene[26]; // [25].y the fog's normalising factor
+    float4 m_scene[26]; // [20].y the eye's height, [25].y the fog's normalising factor
 };
 
 cbuffer cPSMaterial : register(b4)
 {
-    float4 m_materials[8]; // [1].xyz the TppTonemap curve
+    // [1].xyz the TppTonemap curve; [2].y, [2].w and [6].z the horizon's lift; [1].w, [5].w, [6].x and [6].y the fog's share
+    float4 m_materials[8];
 };
 
 SamplerState MoonSampler : register(s0);
@@ -45,8 +46,17 @@ float4 main(float4 position : SV_Position, float3 ray : TEXCOORD0, float4 moonPl
     float4 sun = SkyParameters.Load(int3(SunTexel, 0, 0));
     float3 towardsSun = SkyParameters.Load(int3(DirectionTexel, 0, 0)).xyz;
     float4 deck = SkyParameters.Load(int3(OvercastTexel, 0, 0));
+    // The game's sky draws lift the ray by (isNotFollowCam x the eye's height - offsetPosY) / dist (cPSMaterial c2.w, c6.z and
+    // c2.y), which lowers the horizon. The ACC sets them so its horizon sits near the bottom of the windows; left out, it sat at
+    // eye level with grey haze below it, and against the dark cabin's exposure the windows clipped to white.
+    float3 view = normalize(ray);
+    float lift = (m_materials[2].w * m_scene[20].y - m_materials[6].z) / max(m_materials[2].y, 1e-3);
+    view = normalize(view + float3(0, lift, 0));
+    // Below the horizon the game's sky keeps the horizon's colour (its zenith is clamped to 0): the air's own light below it is a
+    // white haze over a ground this sky does not draw, which showed as a white band under the ACC's horizon.
+    view = normalize(float3(view.x, max(view.y, 0), view.z));
     // The sun's share in sun.rgb is what the deck leaves of the sky.
-    float3 color = SkyLight(normalize(ray), towardsSun, sun.a) * sun.rgb + deck.rgb;
+    float3 color = SkyLight(view, towardsSun, sun.a) * sun.rgb + deck.rgb;
 
 #if MOON
     float4 moon = moonColor * MoonTexture.Sample(MoonSampler, moonPlace.zw);
@@ -57,7 +67,13 @@ float4 main(float4 position : SV_Position, float3 ray : TEXCOORD0, float4 moonPl
     float2 pixel = position.xy - 0.5;
     float2 clip = pixel / m_renderInfo.xy * float2(2, -2) + float2(-1, 1);
     float4 fog = GameFog.SampleLevel(LinearClamp, clip * float2(0.014648, 0.123047) + float2(0.015625, 0.125) + float2(0.96875, 0.75), 0);
-    color = fog.rgb * m_scene[25].y + color * fog.a;
+    // The game's sky takes only a share of the fog, its influenceOfFog: a fixed part (c1.w) and one that eases in towards the
+    // horizon (c5.w, over c6.y with the falloff c6.x), by the lifted ray's elevation. With all of it, the ACC's sky, under
+    // kilometres of sunlit fog at 1.2 km, went white towards its horizon.
+    float rise = saturate((view.y - 1) * m_materials[6].y);
+    float eased = rise * (1 + m_materials[6].x) / (1 + rise * m_materials[6].x);
+    float influence = m_materials[1].w + m_materials[5].w * eased;
+    color = fog.rgb * m_scene[25].y * influence + color * (1 - influence * (1 - fog.a));
 
 #if HDR_OUTPUT
     // Clamped to 1 as the game's sky draws stay with HDR output (hdr.cpp): above it the sun's sprite

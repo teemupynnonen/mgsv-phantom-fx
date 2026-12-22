@@ -6,6 +6,9 @@
 
 #include <d3d11.h>
 
+#include <array>
+#include <optional>
+
 // The game's sun light pass (docs/DEVELOPMENT.md, "Sun light and shadows"): the engine lights the sun
 // in one full-screen pass whose shaders sample the shadow map themselves. While a sun shadow effect
 // runs, the pass draws with replacement shaders that compute the same with the effect added:
@@ -30,6 +33,9 @@ void configure(const Configuration& configuration) noexcept;
 bool failed() noexcept;
 // For the budget: the soft shadows are a mode of the replacement shaders, and the ray-traced shadows
 // reach the sun through them.
+// Towards the sun, in the world, as the last sun pass carried it (as the ray tracing reads it); null before one ran. In the world,
+// not view space: each view drawing the terrain has its own view matrix, and the main camera's moves every frame.
+std::optional<std::array<float, 3>> sunDirectionWorld() noexcept;
 Health softShadowHealth();
 Health rayTracedShadowHealth();
 

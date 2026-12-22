@@ -1,4 +1,5 @@
 // The ray-traced scene's frame on Direct3D 11; ray_tracing.hpp describes the route.
+#include "features/clouds/clouds.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
 
 #include "camera.hpp"
@@ -66,8 +67,11 @@ struct Options
     bool withShadowMap{};
     bool usesMicromaps{}; // Read when the renderer starts: it needs another Direct3D 12 runtime
     int lightRays{4};   // The point and spot lights' shadow rays a pixel
+    int sunRays{1};     // The sun's shadow rays a pixel: 1, 2 or 4
     float sunSize{0.53f}; // The sun's angular diameter for the shadows and the light's hits, in degrees
     int lightPixelRays{2}; // The light's rays a light pixel (a 2 x 2 of render pixels): 1, 2 or 4
+    int reflectionRays{1}; // Path tracing's reflection rays a render pixel: 1, 2 or 4
+    int lampRays{2}; // Lights path tracing's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
     bool usesShortLightRays{true}; // The light's rays look LightRayReach metres (gi_renderer.cpp), not without end
     float lightCacheReach{4}; // Diagnostics: from how far a light ray's first hit takes its light from the cache, in cells (0: never)
     float hashMaxSamples{16};  // Diagnostics: the cache's samples a cell averages over
@@ -75,11 +79,14 @@ struct Options
     bool debugShadows{}; // Diagnostics: the shadow debug view and probe (shadowDebug, shadowProbe), with the shadows
     bool shadowStarts{}; // Diagnostics: the debug view shows where the shadow rays leave each pixel
     bool twoSidedShadows{}; // Diagnostics: every surface blocks rays towards lights from both sides, as until 2026-10-26
+    bool ffxShadowDenoiser{}; // Diagnostics: the old AMD FidelityFX shadow denoiser in place of NRD SIGMA
     bool mainViewCastsSun{}; // Diagnostics: a model's main-view-only meshes block the sun where it has a sun stand-in (GI_GEOMETRY_STOOD_IN)
+    std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     gi_renderer::LightDebugView lightDebugView{}; // Diagnostics: over the image (lightDebug)
 
     bool logOften{};   // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
     float emission{1}; // The menu's strength of self-lit meshes' light
+    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's
 };
 
 // MotionBlurCameraVelocity reads the game's velocity for its moving meshes here, right after the
@@ -789,6 +796,8 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
         textures.forwardShadow = surfaces.forwardShadow;
     }
 
+    frame.textures.cloudShadow = clouds::shadowTexture();
+
     frame.width = depthOut.width;
     frame.height = depthOut.height;
     const auto view = camera::viewOf(*sceneCamera);
@@ -832,6 +841,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     if (asked.asksRayReconstruction) guidesKick = kicks;
     frame.traces = traces;
     frame.emissionScale = traces.isPathTraced ? options.emission * SelfLitShare * LightScale : 0;
+    frame.tracesRoughHits = options.tracesRoughHits;
     frame.emissionCap = MostEmission * LightScale;
     frame.selfLight = remaster::tuneFileSelfLight;
     frame.selfLightVersion = remaster::rulesVersion();
@@ -846,9 +856,14 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.debugShadows = shadowDebug != nullptr;
     frame.shadowStarts = options.shadowStarts;
     frame.twoSidedShadows = options.twoSidedShadows;
+    frame.ffxShadowDenoiser = options.ffxShadowDenoiser;
     frame.mainViewCastsSun = options.mainViewCastsSun;
+    frame.standInLamps = options.standInLamps;
     frame.lightDebugView = options.lightDebugView;
     frame.lightRays = static_cast<std::uint32_t>(std::clamp(options.lightPixelRays, 1, 4));
+    frame.sunRays = static_cast<std::uint32_t>(std::clamp(options.sunRays, 1, 4));
+    frame.reflectionRays = static_cast<std::uint32_t>(std::clamp(options.reflectionRays, 1, 4));
+    frame.lampRays = static_cast<std::uint32_t>(std::clamp(options.lampRays, 1, 4));
     frame.usesShortLightRays = options.usesShortLightRays;
     frame.lightCacheReach = options.lightCacheReach;
     frame.hashMaxSamples = options.hashMaxSamples;
@@ -968,8 +983,11 @@ void configure(const Configuration& configuration) noexcept
         .withShadowMap = settings.rayTracedShadows.withGameShadows,
         .usesMicromaps = settings.globalIllumination.usesOpacityMicromaps,
         .lightRays = settings.rayTracedLights.shadowRaysPerPixel,
+        .sunRays = settings.rayTracedShadows.raysPerPixel,
         .sunSize = settings.sun.diameterDegrees,
         .lightPixelRays = settings.globalIllumination.raysPerLightPixel,
+        .reflectionRays = settings.pathTracing.reflectionRays,
+        .lampRays = settings.pathTracing.lampRays,
         .usesShortLightRays = settings.globalIllumination.usesShortRays,
         .lightCacheReach = diagnostics.lightCacheReach,
         .hashMaxSamples = diagnostics.hashMaxSamples,
@@ -977,12 +995,15 @@ void configure(const Configuration& configuration) noexcept
         .debugShadows = diagnostics.debugView == DebugView::ShadowRays || diagnostics.debugView == DebugView::ShadowStarts,
         .shadowStarts = diagnostics.debugView == DebugView::ShadowStarts,
         .twoSidedShadows = diagnostics.twoSidedShadows,
+        .ffxShadowDenoiser = diagnostics.ffxShadowDenoiser,
         .mainViewCastsSun = diagnostics.mainViewCastsSun,
+        .standInLamps = static_cast<std::uint32_t>(std::clamp(diagnostics.standInLamps, 0, 2)),
         .lightDebugView = diagnostics.debugView == DebugView::LightHistory      ? gi_renderer::LightDebugView::History
                           : diagnostics.debugView == DebugView::LightValidation ? gi_renderer::LightDebugView::Validation
                                                                                 : gi_renderer::LightDebugView::None,
         .logOften = diagnostics.logGlobalIlluminationOften,
         .emission = settings.pathTracing.emission,
+        .tracesRoughHits = settings.pathTracing.tracesRoughHits,
     };
 
     latch.set(options);

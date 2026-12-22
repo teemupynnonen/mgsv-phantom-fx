@@ -5,6 +5,7 @@ namespace phantom_fx
 namespace
 {
 constexpr PathTracing Defaults{};
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
 }
 
 void describe(PathTracing& pathTracing, SettingVisitor& visit)
@@ -25,11 +26,23 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
                    "sun's and the lights' rays are its own: it replaces the ray-traced sun and lamp shadows while on. Needs bounce light on "
                    "and DLSS Ray Reconstruction running.",
             .summary = "Traced reflections, sunlight and lamplight.",
-            .keywords = "PT path tracing reflections ray reconstruction lamps lights sun",
+            .keywords = "PT path tracing reflections ray reconstruction lamps lights sun rays reflection rays lamp rays shadow rays",
             .effect = Effect::PathTracing,
             .needs = Effect::GlobalIllumination,
             .needsRayReconstruction = true,
             .needsSupportedBuild = true});
+    visit.choice(pathTracing.reflectionRays,
+        {.iniKey = "path_traced_reflection_rays",
+            .label = "Reflection rays",
+            .choices = Counts,
+            .tip = "Reflection rays a render pixel, averaged. More rays leave less noise in reflections, especially on glossy and rough "
+                   "surfaces; the cost grows with them."});
+    visit.choice(pathTracing.lampRays,
+        {.iniKey = "path_traced_lamp_rays",
+            .label = "Lamp rays",
+            .choices = Counts,
+            .tip = "Lights a pixel picks and traces a shadow ray to, in proportion to how much light each gives it. More rays leave less "
+                   "noise where several lights overlap; the cost grows with them."});
     visit.slider(pathTracing.reflections,
         {.iniKey = "path_traced_reflections",
             .label = "Reflections",
@@ -43,5 +56,9 @@ void describe(PathTracing& pathTracing, SettingVisitor& visit)
             .standard = Defaults.emission,
             .tip = "How strongly glowing surfaces such as bulbs and signs light what is around them. At 1 a ceiling tube adds a third of "
                    "the light of the game's own lamp beside it; 0 leaves their light out."});
+    visit.toggle(pathTracing.tracesRoughHits,
+        {.iniKey = "path_traced_rough_reflections",
+            .label = "Steady rough reflections",
+            .tip = "Much more precise reflections, especially on rough materials, but it can be costly."});
 }
 }

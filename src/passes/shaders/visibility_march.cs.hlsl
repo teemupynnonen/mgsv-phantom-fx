@@ -35,10 +35,10 @@ static const uint StepCount = 8;
 static const uint DistanceMipCount = 5;
 static const float DistanceMipOffset = 3.3;
 
+// The prefiltered distance at full size, not the depth's own, so the receiver stands on the ground relief as its samples do.
 float distanceAt(int2 pixel)
 {
-    float depth = Depth[clamp(pixel, 0, int2(Size) - 1)];
-    return Scene[21].z / (depth - Scene[21].w);
+    return abs(Distances.Load(int3(clamp(pixel, 0, int2(Size) - 1), 0)));
 }
 
 // The distance at a sample `offset` pixels from the receiver, from a smaller copy the farther it

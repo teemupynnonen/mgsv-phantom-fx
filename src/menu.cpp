@@ -102,7 +102,7 @@ ItemStatus statusOf(const Hdr&)
     return {.automatic = hdr::peakNitsFor(0)};
 }
 
-// The settings that show in other features' items (SliderInfo::shownIn).
+// The settings that show in other features' items (SliderInfo::shownIn, ChoiceInfo::shownIn).
 class SharedControls final : public SettingVisitor
 {
 public:
@@ -111,7 +111,13 @@ public:
         if (!info.shownIn.empty()) sliders.push_back({&value, info});
     }
 
+    void choice(int& value, const ChoiceInfo& info) override
+    {
+        if (!info.shownIn.empty()) choices.push_back({&value, info});
+    }
+
     std::vector<std::pair<float*, SliderInfo>> sliders;
+    std::vector<std::pair<int*, ChoiceInfo>> choices;
 };
 
 // What each toggle and choice is by default, with a lighting step applied: what its reset gives back.
@@ -199,7 +205,10 @@ public:
 
     void choice(int& value, const ChoiceInfo& info) override
     {
-        if (info.visible && !info.isItemValue && value != standards.of(info.iniKey).value_or(value)) mark(itemOf(info.isRaySetting));
+        if (!info.visible || info.isItemValue || value == standards.of(info.iniKey).value_or(value)) return;
+
+        if (info.shownIn.empty()) mark(itemOf(info.isRaySetting));
+        else std::ranges::copy(info.shownIn, std::back_inserter(effects));
     }
 
     void slider(float& value, const SliderInfo& info) override
@@ -325,7 +334,7 @@ public:
 
     void choice(int& value, const ChoiceInfo& info) override
     {
-        if (info.isRaySetting) return;
+        if (info.isRaySetting || !info.shownIn.empty()) return;
 
         if (info.isItemValue)
         {
@@ -357,9 +366,23 @@ private:
             .keywords = info.keywords, .isChanged = changed.has(info.menuId, info.effect), .toggle = on, .state = state, .message = status.message});
         itemId = info.menuId;
         effect = info.effect;
+
+        // Ray counts shown in another feature's item come first, before its own settings.
+        for (auto& [value, choice] : shared.choices)
+        {
+            const bool isShownHere = choice.visible && effect && std::ranges::find(choice.shownIn, *effect) != choice.shownIn.end();
+            if (!isShownHere) continue;
+
+            if (isResetting())
+                if (const auto standard = frame.standards.of(choice.iniKey)) *value = *standard;
+            if (!isOpen() || std::ranges::find(sharedChoicesShown, value) != sharedChoicesShown.end()) continue;
+
+            choiceInItem(*value, choice, status.unsupported, frame.standards, false, true);
+            sharedChoicesShown.push_back(value);
+        }
     }
 
-    // Other features' settings shown in this item come last, each once a page: in the first of its
+    // Other features' sliders shown in this item come last, each once a page: in the first of its
     // items that is open. Then the reset of them all.
     void endItem()
     {
@@ -418,6 +441,7 @@ private:
     std::string_view itemId;
     std::optional<Effect> effect;
     std::vector<const float*> sharedShown;
+    std::vector<const int*> sharedChoicesShown;
 };
 
 // The section's features, in the menu's order: those `shows` takes, by default all.
@@ -751,7 +775,7 @@ void drawDiagnostics(const upscaler::Status& state)
     }
 
     if (const fxui::Item item({.id = "comparisons", .name = "Comparisons", .summary = "Each effect alone, or the game's own, to compare.",
-            .keywords = "jitter FXAA contact shadows GTVBAO VB-SSGI global illumination scene only"});
+            .keywords = "jitter FXAA contact shadows GTVBAO VB-SSGI global illumination scene only lamp shell stand-in"});
         item)
     {
         changed |= fxui::checkbox("Jitter off", options.noJitter, "The upscaler gets the same pixel positions every frame. Edges stay aliased.");
@@ -774,6 +798,23 @@ void drawDiagnostics(const upscaler::Status& state)
             "Ray-traced shadows of the sun and lamps: every surface in the scene blocks light, from both sides, as before. By default they take "
             "what the game's shadow maps hold: an opaque surface casts only from its back as the light sees it, and meshes the game shows in the "
             "main view only cast nothing, so windows let light through as the game's do.");
+        changed |= fxui::checkbox("FFX shadow denoiser (old)", options.ffxShadowDenoiser,
+            "With ray-traced shadows on: denoise the sun's shadow rays with AMD's FidelityFX Shadow Denoiser instead of NVIDIA's NRD SIGMA denoiser, "
+            "to compare the two live.");
+        constexpr Choice<int> standIns[]{{0, "From lamps inside it"}, {1, "Always (old)"}, {2, "Never"}};
+        changed |= fxui::combo("Lamps pass building shells", options.standInLamps, standIns,
+            "Ray-traced lamp shadows: a building's simplified shell, which the game casts the sun's shadows with, against the lamps' "
+            "rays. By default a lamp inside the building passes it and one outside does not. Passed always, a lamp outside lights a "
+            "room through its roof; never, a shell sitting in a room's wall can keep the room's own lamp off it. Switch to compare a room.");
+    }
+    if (const fxui::Item item({.id = "groundReliefView", .name = "Ground relief", .keywords = "parallax terrain heights offset repeat"}); item)
+    {
+        using enum TerrainView;
+        constexpr Choice<TerrainView> views[]{{Ground, "Ground"}, {Heights, "Heights"}, {Offset, "Offset"}, {Repeat, "Repeat"}};
+        changed |= fxui::combo("View", options.groundReliefView, views,
+            "With ground relief on, what the ground shows: its colour; the heights where the eye meets them, white the tops; or how far "
+            "the relief moved the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, "
+            "blue more.");
     }
     if (changed) core::applyDiagnostics(options);
 

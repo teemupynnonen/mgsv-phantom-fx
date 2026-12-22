@@ -17,6 +17,7 @@
 #include "passes/ray_tracing/gi_scene.hpp"
 #include "passes/ray_tracing/light_bins.hpp"
 #include "passes/ray_tracing/scene_contents.hpp"
+#include "features/clouds/clouds.hpp"
 #include "passes/ray_tracing/shaders/gi_shared.h"
 #include "passes/ray_tracing/trace.hpp"
 
@@ -81,7 +82,7 @@ using Shared = OpenedTexture;
 // Model 6.9 lets the kernels' RayQuery (6.5) meet opacity micromaps through a pipeline flag.
 constexpr UINT AgilitySdkVersion = 620;
 constexpr GUID AgilityConfiguration{0x7cda6aca, 0xa03e, 0x49c8, {0x94, 0x58, 0x03, 0x34, 0xd2, 0x0e, 0x07, 0xce}}; // CLSID_D3D12SDKConfiguration
-constexpr auto RayQueryAllowsMicromaps = static_cast<D3D12_PIPELINE_STATE_FLAGS>(0x80); // ..._RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
+constexpr UINT RayQueryAllowsMicromaps = 0x80; // D3D12_PIPELINE_STATE_FLAGS' ..._RAYQUERY_ALLOW_OPACITY_MICROMAPS_ON_PRE_SM69_SHADERS
 
 // A device of the Agility SDK runtime on Direct3D 11's GPU, for a GPU that can use micromaps; null, with the reason logged,
 // otherwise, and the rays stay with the system's runtime.
@@ -240,7 +241,7 @@ struct State
     std::array<bool, FramesInFlight> countersWritten{};
     D3D12_PLACED_SUBRESOURCE_FOOTPRINT statsFootprint{};
     std::uint64_t statsFence{}, lastStats{};
-    Shared depth, normal, albedo, output, shadow, shadowDebug, velocity, terrainPages, terrainHeights, lightDebug, materialSpecular, skyCube, guideNormals,
+    Shared depth, normal, albedo, output, shadow, shadowDebug, velocity, terrainPages, terrainHeights, lightDebug, materialSpecular, skyCube, cloudShadow, guideNormals,
         guideSpecular, reflection, reflectionDistance, reflectionMap, guideMaterial, guideLobe, specularTable, lampMasks, lampDiffuse, lampSpecular, surfaceDepth,
         surfaceNormal, surfaceReflection, forwardShadow;
 
@@ -324,7 +325,7 @@ void createPipelines(State& s)
         D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline{};
         pipeline.pRootSignature = s.rootSignature.Get();
         pipeline.CS = {Bytecode[kernel].data(), Bytecode[kernel].size()};
-        if (s.hasMicromapSupport) pipeline.Flags = RayQueryAllowsMicromaps;
+        if (s.hasMicromapSupport) pipeline.Flags = static_cast<D3D12_PIPELINE_STATE_FLAGS>(RayQueryAllowsMicromaps);
         check(s.device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&s.pipelines[kernel])), "Creating a kernel");
     }
 
@@ -452,6 +453,7 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
     constants.counts = {newGeometries, 0, 0, 0};
     constants.shadowRange = {frame.shadowRange[0], frame.shadowRange[1], frame.shadowRange[2], frame.shadowRange[3]};
     constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, ShadowRayLength, 0};
+    constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, 0};
     constants.rayCone = {2 * std::tan(frame.verticalFov / 2) / static_cast<float>(std::max(frame.height, 1u)), 0, 0, 0};
     constants.jitter = {frame.jitter[0], frame.jitter[1], frame.jitter[2], frame.jitter[3]};
 
@@ -488,9 +490,11 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
 
 // The camera for NRD: column-vector matrices stored by columns, the projections without the upscaler's
 // jitter and the jitter apart, the engine's x mirror moved from the projection into the view
-// (gi_denoiser::Camera). NRD requires the projections without the jitter: with it in, the denoiser
+// (nrd_common::Camera). NRD requires the projections without the jitter: with it in, the denoiser
 // followed each frame's jittered samples, and grass and fine detail shimmered (2026-10-25).
-gi_denoiser::Camera denoiserCamera(const Frame& frame)
+// `lightGrid` is the light's half render size: a light pixel's sample is one of its 2 x 2's render
+// pixels (PickOf in gi_light.hlsl), so the jitter is half a render pixel; the shadows are render pixels.
+gi_denoiser::Camera denoiserCamera(const Frame& frame, bool lightGrid)
 {
     const auto columns = [](const camera::Matrix& rows, bool mirrorColumn0, bool mirrorRow0) {
         std::array<float, 16> stored{};
@@ -504,10 +508,10 @@ gi_denoiser::Camera denoiserCamera(const Frame& frame)
         return stored;
     };
 
-    // A light pixel's sample is one of its 2 x 2's render pixels (PickOf in gi_light.hlsl): at its centre on
-    // average, moved the jitter back (x right, y down).
+    // Moved the jitter back (x right, y down), in the denoiser's pixels.
     const float width = static_cast<float>(frame.width), height = static_cast<float>(frame.height);
-    const auto sampleOffset = [&](float x, float y) { return std::array<float, 2>{-x * width / 4, y * height / 4}; };
+    const float scale = lightGrid ? 4.0f : 2.0f;
+    const auto sampleOffset = [&](float x, float y) { return std::array<float, 2>{-x * width / scale, y * height / scale}; };
 
     const auto current = unjitteredCamera(frame.projection, frame.view, frame.jitter[0], frame.jitter[1]);
     const auto previous = unjitteredCamera(frame.previousProjection, frame.previousView, frame.jitter[2], frame.jitter[3]);
@@ -976,7 +980,7 @@ Result render(Frame& frame)
             D3D12_COMPUTE_PIPELINE_STATE_DESC pipeline{};
             pipeline.pRootSignature = s.rootSignature.Get();
             pipeline.CS = {fresh.code.data(), fresh.code.size()};
-            if (s.hasMicromapSupport) pipeline.Flags = RayQueryAllowsMicromaps;
+            if (s.hasMicromapSupport) pipeline.Flags = static_cast<D3D12_PIPELINE_STATE_FLAGS>(RayQueryAllowsMicromaps);
             ComPtr<ID3D12PipelineState> made;
             if (FAILED(s.device->CreateComputePipelineState(&pipeline, IID_PPV_ARGS(&made))))
             {
@@ -1131,6 +1135,7 @@ Result render(Frame& frame)
             ? openShared(s, s.materialSpecular, frame.textures.materialSpecular, "Opening the materials' specular colours").Get()
             : nullptr;
         auto* skyCube = frame.textures.skyCube ? openShared(s, s.skyCube, frame.textures.skyCube, "Opening the sky's cube").Get() : nullptr;
+        auto* cloudShadow = frame.textures.cloudShadow ? openShared(s, s.cloudShadow, frame.textures.cloudShadow, "Opening the clouds' shadow").Get() : nullptr;
         auto* terrainPages = terrain ? openShared(s, s.terrainPages, frame.terrain->pages, "Opening the terrain's page table").Get() : nullptr;
         auto* terrainHeights = terrain ? openShared(s, s.terrainHeights, frame.terrain->heights, "Opening the terrain's heights").Get() : nullptr;
 
@@ -1188,13 +1193,17 @@ Result render(Frame& frame)
         if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
-        if (traces.tracesSun) s.shadows->fill(constants);
+        if (traces.tracesSun) s.shadows->fill(constants, frame.ffxShadowDenoiser);
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};
         const auto probePixel = frame.probePixel.value_or(std::array{frame.width / 2, frame.height / 2});
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
             std::min(probePixel[1], frame.height - 1)};
-        constants.lightDiagnostics = {0, 0, lightDebug ? static_cast<std::uint32_t>(frame.lightDebugView) : 0u, frame.mainViewCastsSun ? 1u : 0u};
-        constants.reconstruction = {traces.isForReconstruction ? 1u : 0u, materialSpecular ? 1u : 0u, skyCube ? 1u : 0u, 0};
+        constants.lightDiagnostics = {frame.standInLamps, 0, lightDebug ? static_cast<std::uint32_t>(frame.lightDebugView) : 0u, frame.mainViewCastsSun ? 1u : 0u};
+        constants.reconstruction = {traces.isForReconstruction ? 1u : 0u, materialSpecular ? 1u : 0u, skyCube ? 1u : 0u, frame.tracesRoughHits ? 1u : 0u};
+        // The map is centred on the eye snapped to a texel, as cloud_density.hlsli's CloudShadowCentre does.
+        const float cloudTexel = clouds::ShadowExtent / clouds::ShadowSize;
+        constants.cloudShadow = {cloudShadow ? std::floor(frame.eye[0] / cloudTexel) * cloudTexel : 0.0f,
+            cloudShadow ? std::floor(frame.eye[2] / cloudTexel) * cloudTexel : 0.0f, cloudShadow ? clouds::ShadowExtent : 0.0f, clouds::LayerBase};
         constants.emission = {frame.emissionScale, frame.emissionCap, 0, 0};
         constants.closestRayFlags = {s.hasMicromapSupport ? GI_RAY_FLAG_FORCE_OMM_2_STATE : 0u, 0, 0, 0};
         if (traces.isPathTraced)
@@ -1235,6 +1244,7 @@ Result render(Frame& frame)
         if (velocity) descriptors.texture(binding::ObjectVelocity, velocity, frame.textures.velocityFormat);
         if (materialSpecular) descriptors.texture(binding::MaterialSpecular, materialSpecular, DXGI_FORMAT_R16G16B16A16_FLOAT);
         if (skyCube) descriptors.cube(binding::SkyCube, skyCube, DXGI_FORMAT_R16G16B16A16_FLOAT);
+        if (cloudShadow) descriptors.texture(binding::CloudShadow, cloudShadow, DXGI_FORMAT_R8_UNORM);
         if (frame.debugShadows)
         {
             descriptors.outputBuffer(binding::ShadowProbe, s.probe.Get(), sizeof(GIShadowProbe), 1);
@@ -1243,7 +1253,7 @@ Result render(Frame& frame)
         if (lightDebug) descriptors.outputTexture(binding::LightDebug, lightDebug, DXGI_FORMAT_R8G8B8A8_UNORM);
         if (traces.tracesReflections || traces.tracesLampLight) path_tracing_rays::describe(descriptors, traced);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
-        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow);
+        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
         trace::TraceBindings bindings{constants, descriptors, tracesTextures};
         for (auto* each : trace::inOrder())
             if (each->runsIn(traces)) each->bind(traceFrame, bindings);
@@ -1322,18 +1332,26 @@ Result render(Frame& frame)
         const bool isAlongsideLight = traces.tracesLight && traces.isForReconstruction && !frame.showScene && !frame.debugShadows;
         const auto alongsideLight = [&] {
             if (traces.tracesLampLight) path_tracing_rays::dispatchLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder);
+            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.ffxShadowDenoiser);
         };
         if (!isAlongsideLight)
         {
             if (traces.tracesLampLight) path_tracing_rays::recordLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->record(recorder, traces.isForReconstruction);
+            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.ffxShadowDenoiser);
         }
         if (frame.debugShadows)
         {
             recorder.mark("debug view and probe");
-            recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
-            recorder.dispatch(Kernel::ProbeShadows, 1, 1);
+            if (frame.ffxShadowDenoiser)
+            {
+                recorder.dispatch(Kernel::DebugShadowsFFX, groups(frame.width, 8), groups(frame.height, 8));
+                recorder.dispatch(Kernel::ProbeShadowsFFX, 1, 1);
+            }
+            else
+            {
+                recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
+                recorder.dispatch(Kernel::ProbeShadows, 1, 1);
+            }
             recorder.barrier();
             recorder.transition(s.probe.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             list.CopyBufferRegion(s.probeReadback[slot].Get(), 0, s.probe.Get(), 0, sizeof(GIShadowProbe));
@@ -1347,7 +1365,7 @@ Result render(Frame& frame)
             recorder.dispatch(Kernel::DebugScene, groups(frame.width, 8), groups(frame.height, 8));
         }
         else if (traces.tracesLight)
-            s.light->record(recorder, parity, denoiserCamera(frame), slot, lightDebug && frame.lightDebugView == LightDebugView::Validation,
+            s.light->record(recorder, parity, denoiserCamera(frame, true), slot, lightDebug && frame.lightDebugView == LightDebugView::Validation,
                 isAlongsideLight ? std::function<void()>{alongsideLight} : std::function<void()>{});
 
         if (traces.tracesReflections) path_tracing_rays::recordReflections(recorder, frame.width, frame.height);

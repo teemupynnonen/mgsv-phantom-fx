@@ -23,6 +23,20 @@ struct HandleCloser
     void operator()(HANDLE handle) const { CloseHandle(handle); }
 };
 
+// Why Direct3D and DXGI say the GPU device was lost, for the log.
+inline std::string_view deviceRemovalReason(HRESULT reason)
+{
+    switch (reason)
+    {
+    case DXGI_ERROR_DEVICE_HUNG: return "the GPU stopped responding (DXGI_ERROR_DEVICE_HUNG)";
+    case DXGI_ERROR_DEVICE_REMOVED: return "the GPU was removed or its driver updated (DXGI_ERROR_DEVICE_REMOVED)";
+    case DXGI_ERROR_DEVICE_RESET: return "a bad command reset the GPU (DXGI_ERROR_DEVICE_RESET)";
+    case DXGI_ERROR_DRIVER_INTERNAL_ERROR: return "the driver failed (DXGI_ERROR_DRIVER_INTERNAL_ERROR)";
+    case DXGI_ERROR_INVALID_CALL: return "the application made an invalid call (DXGI_ERROR_INVALID_CALL)";
+    default: return "an unknown reason";
+    }
+}
+
 inline D3D12_RESOURCE_BARRIER transition(ID3D12Resource* resource, D3D12_RESOURCE_STATES before, D3D12_RESOURCE_STATES after)
 {
     D3D12_RESOURCE_BARRIER barrier{};

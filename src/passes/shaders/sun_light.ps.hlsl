@@ -6,6 +6,8 @@
 // t6 takes the place of the game's. With all off they give the game's output bit for bit (checked on
 // WARP with random inputs). For path tracing (PATH_TRACED 1, path_tracing.hpp), the rays' shadow alone,
 // and the clouds' inside the shadow range (CLOUD_SHADOW 1). Split into literals, as MSVC limits each to 16 KB.
+#include "../../shaders/relief.hlsli"
+
 cbuffer cPSScene : register(b2)
 {
     float4x4 m_projectionView;
@@ -40,7 +42,9 @@ cbuffer cSunShadows : register(b6) // The add-on's options
     float g_frame;              // Turns the soft shadows' samples: the frame modulo 64 while DLSS accumulates frames, else 0
     float g_screenSpaceShadows; // 1: the screen-space shadow in t7 multiplies the sun's shadow
     float g_rayTraced;          // 1: the ray-traced shadow in t6 is the sun's shadow (see SunShadow)
-    float3 g_padding;
+    float g_ownCloudShadow;     // 1: the ray-traced shadow already has the add-on's cloud shadow, so the game's cloud texture is left out
+    float g_reliefShadow;       // 1: the ground relief's stones' shadow in t13 takes from the sun where the terrain drew it
+    float g_padding;
 };
 
 // The sea's sparkles: their brightness, and the metres from the camera where they start and reach full strength.
@@ -59,6 +63,7 @@ Texture2D<float> g_ShadowTexture : register(t3);
 Texture2D<float4> g_CloudTexture : register(t4);
 Texture2D<float> g_RayTracedShadow : register(t6);
 Texture2D<float> g_ScreenSpaceShadow : register(t7);
+Texture2D<float4> g_ReliefShadow : register(t13); // passes/relief_target.hpp: x how much of the sun the stones take
 Texture3D<float4> g_lut2 : register(t8);
 Texture2D<float4> g_lut1 : register(t9);
 Texture2D<float4> g_MaterialTexture : register(t10);
@@ -242,11 +247,15 @@ float SunShadow(float3 viewPosition, float2 pixel, float3 tangentX, float3 tange
         shadow = (1 - shadow) * inViewRange + shadow;
     shadow = saturate(shadow - m_lightParams[6].w);
 
-    float2 cloudPosition = float2(dot(m_objectParams[9], position), dot(m_objectParams[10], position));
-    float cloud = g_CloudTexture.Sample(g_samplerLinear_Wrap, cloudPosition).x;
-    float cloudAmount = saturate((1 / (m_objectParams[12].z - 0)) * (cloud - 0));
-    cloudAmount = cloudAmount * cloudAmount * (cloudAmount * -2 + 3);
-    shadow = saturate(m_objectParams[12].w * cloudAmount) * shadow;
+    // The game's clouds' shadow, from its own cloud texture: left out when the rays carry the add-on's clouds' shadow instead.
+    [branch] if (g_ownCloudShadow == 0)
+    {
+        float2 cloudPosition = float2(dot(m_objectParams[9], position), dot(m_objectParams[10], position));
+        float cloud = g_CloudTexture.Sample(g_samplerLinear_Wrap, cloudPosition).x;
+        float cloudAmount = saturate((1 / (m_objectParams[12].z - 0)) * (cloud - 0));
+        cloudAmount = cloudAmount * cloudAmount * (cloudAmount * -2 + 3);
+        shadow = saturate(m_objectParams[12].w * cloudAmount) * shadow;
+    }
 
     float heightFade = 1 - saturate((viewPosition.z - m_objectParams[11].x) * m_objectParams[11].y);
     return heightFade * heightFade * shadow;
@@ -274,11 +283,15 @@ float PathTracedShadow(float3 viewPosition, float rayTraced)
     float shadow = rayTraced;
 #if CLOUD_SHADOW
     float4 position = float4(viewPosition, 1);
-    float2 cloudPosition = float2(dot(m_objectParams[9], position), dot(m_objectParams[10], position));
-    float cloud = g_CloudTexture.Sample(g_samplerLinear_Wrap, cloudPosition).x;
-    float cloudAmount = saturate((1 / (m_objectParams[12].z - 0)) * (cloud - 0));
-    cloudAmount = cloudAmount * cloudAmount * (cloudAmount * -2 + 3);
-    shadow = saturate(m_objectParams[12].w * cloudAmount) * shadow;
+    // The game's clouds' shadow, from its own cloud texture: left out when the rays carry the add-on's clouds' shadow instead.
+    [branch] if (g_ownCloudShadow == 0)
+    {
+        float2 cloudPosition = float2(dot(m_objectParams[9], position), dot(m_objectParams[10], position));
+        float cloud = g_CloudTexture.Sample(g_samplerLinear_Wrap, cloudPosition).x;
+        float cloudAmount = saturate((1 / (m_objectParams[12].z - 0)) * (cloud - 0));
+        cloudAmount = cloudAmount * cloudAmount * (cloudAmount * -2 + 3);
+        shadow = saturate(m_objectParams[12].w * cloudAmount) * shadow;
+    }
 
     float heightFade = 1 - saturate((viewPosition.z - m_objectParams[11].x) * m_objectParams[11].y);
     shadow *= heightFade * heightFade;
@@ -352,6 +365,17 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     shadow = PathTracedShadow(viewPosition, rayTraced);
     specularShadow = shadow;
 #endif
+    [branch] if (g_reliefShadow)
+    {
+        // The ground relief's stones take the sun alone, so the sky still lights their shadows and the game's own shadow is not
+        // shadowed again. Only where the terrain is what the G-buffer holds: the depth it drew its shadow at is this pixel's.
+        const float4 relief = g_ReliefShadow.Load(int3(position.xy, 0));
+        if (IsRelief(relief, depth))
+        {
+            shadow *= 1 - relief.x;
+            specularShadow *= 1 - relief.x;
+        }
+    }
 
     // The sun as a disc: the light direction moves towards the reflection by its angular size.
     float LN = dot(lightDirection, normal);

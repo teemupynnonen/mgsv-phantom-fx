@@ -6,6 +6,7 @@
 #include "log.hpp"
 #include "passes/indirect_light_pass.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
+#include "passes/relief_target.hpp"
 #include "performance.hpp"
 
 #include <wrl/client.h>
@@ -48,6 +49,8 @@ std::uint64_t lastCombine{};
 std::atomic<std::uint64_t> presents{};
 // A combine older than this many presents is not this frame's.
 constexpr std::uint64_t AmbientFrames = 2;
+// The combine's inputs: the four lights, and the relief with the depth to find its pixels by.
+constexpr ComputeSlots CombineSlots{.buffers = 1, .views = 6, .accesses = 2};
 
 // Makes the shader once from its precompiled bytecode (compiled from source in a dev build); call with resourceMutex held. Returns false when it is unavailable.
 bool ensurePipeline()
@@ -141,30 +144,35 @@ Health health()
     return progress.health(pipelineFailed || indirect_light_pass::failed());
 }
 
-bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID3D11ShaderResourceView* light, std::pair<UINT, UINT> size,
-    visibility_bitmask::Target& lit)
+bool combine(ID3D11DeviceContext* context, ID3D11ShaderResourceView* diffuse, ID3D11ShaderResourceView* specular, ID3D11ShaderResourceView* light,
+    ID3D11ShaderResourceView* depth, std::pair<UINT, UINT> size, bool dimsSpecular, visibility_bitmask::Target& lit,
+    visibility_bitmask::Target& occludedSpecular)
 {
     const auto settings = latch.frame();
 
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline()) return false;
-    if (!light || !size.first || sizeOf(diffuse) != size) return progress.wait("the lighting textures differ in size");
+    if (!light || !size.first || sizeOf(diffuse) != size || sizeOf(specular) != size) return progress.wait("the lighting textures differ in size");
 
     const auto [width, height] = size;
     visibility_bitmask::ensureTarget(device.Get(), lit, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the lit diffuse light");
+    visibility_bitmask::ensureTarget(device.Get(), occludedSpecular, width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the occluded specular light");
     // Before the first upscale at this size, nothing is taken out.
     const bool hasProbeLight = gameProbeLight.width == width && gameProbeLight.height == height;
     const visibility_bitmask::Parameters parameters{{width, height}, 0, visibility_bitmask::MaxRadiusShare * static_cast<float>(height), 1,
-        settings.strength, settings.shownAlone ? 0.0f : 1.0f, 0};
+        settings.strength, settings.shownAlone ? 0.0f : 1.0f, dimsSpecular ? 1.0f : 0.0f};
     check(write(context, parameterBuffer.Get(), parameters), "Writing the combine constants");
 
+    // The relief's sky (passes/relief_target.hpp), with the depth to find its pixels by; none leaves the traced light whole.
+    const auto relief = depth ? relief_target::drawn(width, height) : nullptr;
+
     const performance::Timed timed(context, performance::Pass::GiCombine);
-    const SavedComputeState saved(context, visibility_bitmask::PassSlots);
+    const SavedComputeState saved(context, CombineSlots);
     context->CSSetConstantBuffers(0, 1, parameterBuffer.GetAddressOf());
-    ID3D11ShaderResourceView* inputs[]{diffuse, light, hasProbeLight ? gameProbeLight.view.Get() : nullptr};
-    auto* output = lit.access.Get();
-    context->CSSetShaderResources(0, 3, inputs);
-    context->CSSetUnorderedAccessViews(0, 1, &output, nullptr);
+    ID3D11ShaderResourceView* inputs[]{diffuse, light, hasProbeLight ? gameProbeLight.view.Get() : nullptr, specular, relief.Get(), relief ? depth : nullptr};
+    ID3D11UnorderedAccessView* outputs[]{lit.access.Get(), occludedSpecular.access.Get()};
+    context->CSSetShaderResources(0, static_cast<UINT>(std::size(inputs)), inputs);
+    context->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
     context->CSSetShader(addLightShader.Get(), nullptr, 0);
     context->Dispatch(groups(width), groups(height), 1);
     progress.ran();

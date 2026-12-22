@@ -2,66 +2,91 @@
 
 ## Unreleased
 
+- **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
+  patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
+  end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
+  volumes hold still everywhere, and the lamps' bounds are worked out without it as before.
+- **Ray-traced shadows no longer draw stray dark triangles on Intel Arc.** Some ray hits there named the wrong
+  triangle, so a rock face or a patch of road took its shadow from somewhere else; those pixels now trace their
+  shadow from the surface the game drew.
+- **Ray-traced sun shadows now use NVIDIA's NRD shadow denoiser.** The sun's shadow rays go through NRD's SIGMA
+  denoiser, the same library the bounced light uses, instead of AMD's FidelityFX denoiser, so one denoiser library
+  handles both the bounced light and the sun's shadows.
+- **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
+  ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
+  are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
+  sinks into the floor rather than standing out of it, so the carpets laid on them are no longer pierced by the stones.
+- **PhantomFX.log says more when the game freezes or crashes.** It now names your GPU, its driver and the upscaler
+  configured, logs each step of FSR's start, and records when the graphics driver loses the GPU and why, so a bug
+  report's log shows where things stopped.
+- **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
+  missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
+- **Ray counts are now named for what they count and come first.** **Bounce light** shows **Ray count**, **Lamp
+  shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
+  **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
+  GPUs.
+
+## 2.1.0
+
 ### New
 
-- **Bounce light is now VB-SSGI, a visibility-bitmask gather.** It replaces SSILVB's gather (ported from the RenoDX
-  MGSV add-on's indirect lighting, `renodx-mgsv` `src/games/mgsv/il`): a few slices through each pixel are marched
-  over the prefiltered depth, each keeping a 32-sector occlusion bitmask, and the bounce takes light only from the
-  sectors a surface uncovers first, so occluders stop the light and thin ones hide only what lies behind them. Its
-  temporal accumulation (against the game's velocity buffer, which is forced on while it runs), a-trous denoiser and
-  joint-bilateral resolve ghost and shimmer less, and the sampling noise is spread evenly over pixels and frames. The
-  bounce is the light the hemisphere receives, so **Strength** now defaults to 3 (up to 6). **Samples** sets the slices
-  (one per four) and the new **Visibility** the march steps along each side of one (2 to 8, 5 by default, so the
-  occlusion test cannot be switched off). More new settings: **Resolution** (full, half or quarter; below full, each
-  frame reads a different pixel of every block), **Denoise passes**, **History** and a **Debug view**. **Radius** is now
-  a distance in metres (2.5 m by default, 0.25 to 8 m), the same around near and far surfaces; an old
-  `indirect_light_radius` value, a share of the screen's height, now reads as that many metres, so check it in the menu.
-  The `indirect_light` switch and the strength key are unchanged.
-
-- **Bushes and grass move with the wind in the ray-traced scene.** Their traced shadows, bounce light and reflections
-  move with them. The clone plugin's rocks and props stay put.
-
-- **DevKit: a developer toolkit of its own, for any MGSV add-on.** It runs beside Phantom FX with shader lookup, a frame
-  recorder, keyboard-free automation of a game copy, and an MCP server; `--preset tools` builds it without Phantom FX's
-  changes to the frame. It is built from source and is not in the download.
-
-- **Photo mode: no near clip plane.** The **No near clip plane** switch under Photo mode moves the free camera's near
-  clip plane from 7 cm to 1 mm, so what the camera nearly touches no longer vanishes. Off by default.
+- **Parallax Occlusion Mapping** (off by default): stones, bricks and cracks stand out of the surface and shift as you
+  move, instead of looking painted on.
+  - It covers the terrain in Afghanistan and Africa, brick walls, roads, the patches and stones modelled into the world,
+    and the paths, patches and mud pools laid over the ground. It fades out with distance and leaves the game's distance
+    rendering alone.
+  - **Depth** (1 by default) sets how deep it goes; **Distance** sets how far it reaches before it fades out.
+  - It shades like real geometry: the sun casts short shadows inside it that lengthen as it lowers, the cracks darken
+    under the ray-traced light and **Ambient occlusion (GTVBAO)**, and the ground's stones hide a character's feet.
+  - Only the surfaces that have a height map get it; any other looks as the game draws it. The height maps come with the
+    add-on, in `PhantomFX/assets/height-maps`.
+- **Clouds** (off by default): volumetric clouds, shaped from Perlin-Worley and Worley noise adapted from
+  [kotivas/skygl](https://github.com/kotivas/skygl) (MIT).
+  - They follow the weather: a few separate cumulus on a fair day, large banks when it is cloudy, and a soft dark grey
+    deck in rain. They stay at night.
+  - Each billow shades the ones behind it, and with a ray-traced **Lighting Mode** the clouds cast shadows on the
+    ground. They drift with the weather's wind and the game's clock, follow the curve of the Earth and fade into the
+    horizon under the game's fog; with Physical sky they take the air's haze and the sun's colour at dusk.
+  - They show from the ACC's windows too.
+  - **Coverage**, **Size**, **Ground shadow** and **Quality**. **Full resolution** draws them at the render size instead
+    of half of it: sharper, for about four times the cost. They have their own line in the Budget.
+- **Bounce light is now VB-SSGI**, replacing SSILVB: a visibility-bitmask gather ported from the RenoDX MGSV add-on's
+  indirect lighting, where occluders stop the light and thin ones hide only what lies behind them. It ghosts and
+  shimmers less.
+  - New settings: **Visibility**, **Resolution**, **Denoise passes**, **History** and a **Debug view**.
+  - **Strength** now defaults to 3 (up to 6). **Radius** is now a distance in metres, 2.5 m by default; an old
+    `indirect_light_radius` value now reads as that many metres, so check it in the menu.
+- **Grass and bushes sway with the wind in the ray-traced scene**, each with its own material's wind as the game moves
+  it, so their traced shadows, bounce light and reflections move with them. The clone plugin's rocks and props stay put.
+- **Photo mode: No near clip plane**: moves the free camera's near clip plane from 7 cm to 1 mm, so what the camera
+  nearly touches no longer vanishes. Off by default.
+- **DevKit**: a developer toolkit for any MGSV add-on, with shader lookup, a frame recorder, automation of a game copy and
+  an MCP server. It is built from source and is not in the download.
 
 ### Changed
 
-- **Volumetric fog is now two switches: Light shafts and Physical sky.** Volumetric fog used to shadow the sun in the
-  fog and, with its Look set to Physical, also replace the game's sky and haze, so one switch did two unrelated things.
-  **Light shafts** (the `volumetric_fog` key) only shadows the sun in the fog. **Physical sky** (`physical_sky`, with
-  **Haze**) only replaces the sky and the air, and now works without the light shafts. A settings file with the old
-  Physical look turns both on, so nothing changes on screen.
-
-- **The Sea looks like the game's again, with the add-on's waves and reflections.** The water is the game's darker
-  teal, with its turquoise wash in the upper sea, and the sun sparkles on the waves out to the horizon as the game's
-  does. The sparkles hold still under Ray Reconstruction instead of smearing with the wind, are dim under the moon,
-  and the sea stops moving while the game is paused or in photo mode.
+- **Volumetric fog is now two switches: Light shafts and Physical sky.** **Light shafts** (`volumetric_fog`) only
+  shadows the sun in the fog; **Physical sky** (`physical_sky`, with **Haze**) only replaces the sky and the air, and no
+  longer needs the light shafts. A settings file with the old Physical look turns both on, so nothing changes on screen.
+  A new install starts Haze at 10%, so the far hills fade instead of standing razor-sharp.
+- **The Sea is re-tuned to look closer to the game's own.** Its colour and the sun's sparkles on the waves follow the
+  game's sea; the add-on's waves and reflections are unchanged.
 
 ### Performance
 
-- **Path tracing's rays wait less for each other.** With Ray Reconstruction, the lamps' light and the sun's rays now
-  run alongside the global illumination's rays instead of each waiting for the last to finish, so the GPU stays busy
-  through each trace's slowest rays. The image is the same. The budget counts their time in Global illumination's line.
-
-- **Path tracing's distant hits read the light cache.** What a global illumination ray finds 10 metres or more away
-  now takes its light from the light cache instead of tracing its own shadow and bounce rays. At DLAA in Africa that
-  saves about 0.3 ms in most places, and about 3 ms of a 58 ms frame (night) in the heaviest areas of Africa. The image holds in the scenes
-   checked. The Developer page's Light cache has the distance and a button that measures what the cache saves where you
-   stand.
-
-- **Path tracing's light costs several milliseconds less with Ray Reconstruction.** A ray's hit takes the light cache's
-  light whenever it is a few cache cells away, not only past 10 metres, and a hit it still lights traces one shadow
-  ray to a lamp or a glowing mesh, picked by how much light each gives there, instead of one to each; the sun keeps its
-  own ray. At Africa's spawn at night (1440x810, Ray Reconstruction) the cache change alone took the global
-  illumination's rays from about 21 to about 16.5 ms. The image looks the same.
-
-- **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights traced, that
-  was 128 dispatches a frame, about 3.3 ms: roughly 16% of a 1080p frame and 6-8% at 4K. A light undrawn for 60 frames
-  is measured again, so a new map keeps none of the old one's boxes.
+- **Path tracing costs less.**
+  - With Ray Reconstruction, the lamps' and the sun's rays run alongside the global illumination's rays instead of
+    waiting for them.
+  - With Ray Reconstruction, a ray's hit a few light-cache cells away takes the cache's light instead of tracing its
+    own: at Africa's spawn at night, the global illumination's rays went from about 21 to 16.5 ms.
+  - Reflections on rough surfaces look only as far as the bounce light's rays and show the sky past that: 0.54 to
+    0.49 ms at Mother Base's helipad.
+  - No sun ray for a surface turned away from the sun, which is often a large share of the screen with the sun low.
+- **Steady rough reflections**, a scalability setting under Reflections and light (Ray traced: Ultra), off by default.
+  Off, rough surfaces take their reflections' light from the light cache, which is cheaper. On, they trace it: steadier
+  under Ray Reconstruction, with no crawling squares, for about 2 ms more in the prologue hospital (5.6 to 7.7 ms).
+- **Ray-traced lights measure their volume once, not every frame.** At Mother Base at night with 128 lights, that was
+  about 3.3 ms a frame.
 
 - **The ray-traced scene's top level is built for tracing speed.** Every ray of global illumination, shadows and
   reflections starts its search there, so a better-built top level should speed all of them up for a little more
@@ -69,39 +94,31 @@
 
 ### Fixed
 
-- **The light cache no longer makes fireflies in dark rooms.** A ray's distant hit took a cell's light as soon as it
-  had one sample, and from a coarser cell area when it had few, which in an unlit interior divided one bright sample by
-  a small weight, or averaged in a sunlit wall beyond the room. It now takes only the hit's own cell once a full cell's
-  samples and some bounce light are in; a less-lit cell traces its own rays as before.
-
+- **Lamps no longer shine through the walls and roofs of buildings.** A lamp outside a cabin no longer lights its floor
+  from above; rooms keep only the light that comes in through their doors and windows.
+- **Dark rooms no longer shine with the game's own specular under Ray traced.** Shelves, crates and floors the rays
+  leave dark no longer keep the game's full sheen of the sky. Ray traced: Ultra is unchanged.
 - **Glass reflections and shadows are right again.** Panes reflect sharply and their inner face keeps the sun's glow;
-  the cheaper glass tracing of 2.0.0 is undone.
-
-- **Textures stay sharper in the lower upscaling modes.** Ultra Performance looked muddy even at 4K because the
-  texture bias only matched the render size. It now sharpens one more step, as AMD advises, and applies by itself:
-  the **Texture detail bias** slider is gone.
-
+  2.0.0's cheaper glass tracing is undone.
+- **Textures stay sharper in the lower upscaling modes.** Ultra Performance looked muddy even at 4K; the texture bias
+  now sharpens one more step, as AMD advises, and sets itself, so the **Texture detail bias** slider is gone.
+- **Wall lamps no longer flicker.** Neither with the upscaler while the camera holds still, nor when the game draws a
+  lamp as two spots, nor by swapping their light between frames while you move.
+- **Physical sky is no longer blown out to white at dusk.** It is lit with the ground's sunlight instead of the game's
+  far brighter sky sun, so the sky and the sea keep their colour from noon to sunset.
+- **The ACC's windows no longer show a white glare with Physical sky, or a dark band with Sea.** The sky keeps the
+  game's lowered horizon and share of fog, and the add-on's sea no longer draws in the ACC.
 - **The Mother Base emblem shows again in Sortie Prep.** It was a black square in front of Snake, the horse and the
-  helicopter; it now keeps its texture and place, with a steady edge along a character.
-
-- **Wall lamps no longer flicker with the upscaler, however still the camera.** The upscaler's jitter no longer reaches
-  the depth their volumes test against. At Africa's villa lamps, 0.24% of the pixels flickered; now 0.000%.
-
-- **A lamp drawn as two spots no longer makes its wall flicker.** Lights at one place are chosen together, so the wall
-  no longer jumps between the rays and the game's unshadowed draw. At the villa's lamps its brightness swung
-  `0.23 -> 0.79`; it now stays within `0.25 -> 0.28`.
-
-- **Wall lamps no longer swap their light between frames while you move.** A spot's direction is now part of its
-  identity, and the traced lights no longer change with the upscaler's jitter.
-
-- Ray-traced light where things touch the ground: no pale glow under Snake's arm when he lies prone, and no black
-  patches by a boot or a knee on a slope.
-- The ray-traced ground is the game's own terrain as it draws it, near and far, so shadows, bounce light and
-  reflections meet the ground where it really is.
-- Ray-traced bounce light and reflections no longer leak in from outside: no orange glow or pale lines along pipes,
-  frames and furniture standing close to a room's wall.
-- Ray-traced shadows: opaque surfaces facing away from the sun no longer get sunlight through their own back, so shaded
-  walls no longer show bright specular dots.
+  helicopter.
+- **The HUD no longer sits over a black screen** in a window larger than the game's resolution: if the game's image
+  goes missing under the HUD for a few frames, the game now draws the HUD itself. The cause of the report (#188) is not
+  known, so this may not cover every case.
+- **Ray-traced light is right where things touch the ground.** No pale glow under Snake's arm when he lies prone, and
+  no black patches by a boot or a knee on a slope. The ray-traced ground is the game's own terrain, near and far.
+- **Ray-traced bounce light and reflections no longer leak in from outside.** No orange glow or pale lines along
+  pipes, frames and furniture standing close to a room's wall.
+- **Shaded walls no longer show bright specular dots under ray-traced shadows.** Opaque surfaces facing away from the
+  sun no longer get sunlight through their own back.
 
 ## 2.0.0
 

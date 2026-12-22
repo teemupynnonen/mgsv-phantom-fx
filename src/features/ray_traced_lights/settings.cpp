@@ -5,7 +5,7 @@ namespace phantom_fx
 namespace
 {
 constexpr RayTracedLights Defaults{};
-constexpr SettingChoice Qualities[]{{1, "Low 1"}, {2, "Medium 2"}, {4, "High 4"}, {8, "Ultra 8"}};
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}, {8, "8"}};
 // Ray traced: Ultra (path tracing) lights the flashlights too.
 constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::PathTracing};
 }
@@ -24,14 +24,14 @@ void describe(RayTracedLights& lights, SettingVisitor& visit)
                    "Lights without specular get the game's own. With bounce light on, their light bounces too. Needs a GPU that traces "
                    "rays (DXR 1.1).",
             .summary = "Lamps and flashlights cast real shadows and stop at walls.",
-            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness",
+            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness shadow rays ray count rays",
             .effect = Effect::RayTracedLights,
             .replacedBy = Effect::PathTracing,
             .needsSupportedBuild = true});
     visit.choice(lights.shadowRaysPerPixel,
         {.iniKey = "ray_quality",
-            .label = "Ray quality",
-            .choices = Qualities,
+            .label = "Shadow rays",
+            .choices = Counts,
             .tip = "Shadow rays a pixel for the lights' soft shadows, shared over the lights that reach it. More rays leave less noise for the "
                    "filter to smooth; the cost grows with them where lamps light the screen."});
     visit.slider(lights.flashlightBrightness,

@@ -122,13 +122,16 @@ constexpr float CutOutThreshold = 0.5f;
 //   towards a light. One the main view draws too is dropped (no ray would meet it). A cut-out stand-in
 //   stays in for every ray towards a light (a pylon's lattice casts through one), and other rays pass it:
 //   a tree's canopy card, a flat 22 m sheet the camera never sees, sealed the forest floor from the sky.
+//   The main view's cut-out meshes it stands in for are dropped (a tree fern's fronds), but for one it copies,
+//   whole or one side of it: a hut's roof sheets, whose copy lay 0.2 m above the roof the rays then started
+//   on and shaded it all (2026-12-13).
 //   Should the sun-only rule mislead too, the game's per-draw pass masks say which shadow maps each mesh
 //   is drawn into (docs/DEVELOPMENT.md, "Ray-traced shadows").
 // - The object brush's bushes and grass cast no shadow in the game: their meshes are taken as leaves
 //   all the same, for the rays' shadows; the brush's props are solid.
 // - A self-lit mesh is taken for its light, whatever else it is, but for an additive glow card, which is no surface.
 std::optional<MeshRole> roleOf(std::uint8_t alpha, std::uint8_t shadow, bool isCharacter, bool isVegetation, bool areMainViewCutOutsDropped,
-    bool hasSolidStandIn, bool isSelfLit,
+    bool hasSolidStandIn, bool hasCutOutCopy, bool isSelfLit,
     std::optional<MeshRole> materialRole)
 {
     if (isSelfLit && !(alpha & AdditiveAlpha)) return MeshRole::Emissive;
@@ -151,7 +154,7 @@ std::optional<MeshRole> roleOf(std::uint8_t alpha, std::uint8_t shadow, bool isC
     }
 
     if (isSeeThrough) return std::nullopt;
-    if (isCutOut && isMainViewOnly) return hasSolidStandIn ? std::optional(MeshRole::MainViewCutOut) : std::nullopt;
+    if (isCutOut && isMainViewOnly) return (hasSolidStandIn || hasCutOutCopy) ? std::optional(MeshRole::MainViewCutOut) : std::nullopt;
     if (isCutOut) return isVegetation ? MeshRole::Leaf : isStandIn ? MeshRole::CutOutStandIn : MeshRole::CutOut;
     if (isStandIn)
     {
@@ -516,16 +519,41 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
     const auto meshGroups = meshGroupsOf(file, *layout);
     if (!meshGroups) return nullptr;
 
-    // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf).
+    const auto indexCountOf = [&](std::uint32_t mesh) {
+        std::uint64_t faceInfo{};
+        std::uint32_t count{};
+        const bool isRead = file.at(b[Meshes].offset + 48ull * mesh + 24, faceInfo) && faceInfo < b[FaceInfos].count
+            && file.at(b[FaceInfos].offset + 8 * faceInfo + 4, count);
+        return isRead ? count : 0u;
+    };
+
+    // What a mesh's material decides of its role, whatever its bytes (roleOf): whether it is self-lit, and glass or a mirror.
+    const auto materialOverridesOf = [&](std::uint16_t materialInstance) {
+        const bool isSelfLit = selfLightOf(file, *layout, materialInstance).has_value();
+        std::optional<MeshRole> materialRole;
+        if (techniqueOf(file, *layout, materialInstance) == MirrorTechnique) materialRole = MeshRole::Mirror;
+        else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
+        return std::pair{isSelfLit, materialRole};
+    };
+
+    // Whether the main view shows cut-out meshes the scene drops: the solid stand-ins are then kept (roleOf). And the
+    // sizes of the cut-out stand-ins, for the main-view cut-out meshes they copy: only what roleOf takes as one, which
+    // the rest of the model's meshes leave as it is.
     const bool isVegetation = source == Source::ObjectBrush;
     bool areMainViewCutOutsDropped{}, hasSolidStandIn{};
+    std::vector<std::uint32_t> cutOutStandInSizes;
     for (std::uint32_t mesh = 0; mesh < b[Meshes].count && !isVegetation; ++mesh)
     {
         std::uint8_t alpha{}, shadow{};
-        if (file.at(b[Meshes].offset + 48ull * mesh, alpha) && file.at(b[Meshes].offset + 48ull * mesh + 1, shadow))
+        std::uint16_t materialInstance{};
+        if (file.at(b[Meshes].offset + 48ull * mesh, alpha) && file.at(b[Meshes].offset + 48ull * mesh + 1, shadow)
+            && file.at(b[Meshes].offset + 48ull * mesh + 4, materialInstance))
         {
             areMainViewCutOutsDropped |= (shadow & CastsNoShadow) && (alpha & (CutOutAlpha | DecalAlpha));
             hasSolidStandIn |= (shadow & ShadowMapsOnly) && !(shadow & CastsNoShadow) && !(alpha & (CutOutAlpha | DecalAlpha | TranslucentAlpha));
+            const auto [isSelfLit, materialRole] = materialOverridesOf(materialInstance);
+            if (roleOf(alpha, shadow, model->bones != 0, isVegetation, false, false, false, isSelfLit, materialRole) == MeshRole::CutOutStandIn)
+                cutOutStandInSizes.push_back(indexCountOf(mesh));
         }
     }
 
@@ -540,13 +568,15 @@ std::shared_ptr<const Model> describeModel(std::uint64_t hash, std::span<const s
             || !file.at(meshAt + 16, firstFace) || !file.at(meshAt + 24, firstFaceInfo))
             return nullptr;
 
-        const bool isSelfLit = selfLightOf(file, *layout, materialInstance).has_value();
         const auto technique = techniqueOf(file, *layout, materialInstance);
-        std::optional<MeshRole> materialRole;
-        if (technique == MirrorTechnique) materialRole = MeshRole::Mirror;
-        else if (vectorOf(file, *layout, materialInstance, GlassColorParameter)) materialRole = MeshRole::Glass;
+        const auto [isSelfLit, materialRole] = materialOverridesOf(materialInstance);
 
-        auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, isSelfLit, materialRole);
+        const auto indexCount = indexCountOf(mesh);
+        // Copied whole, or one side of a two-sided sheet: a canopy card has a hundredth of its fronds' triangles.
+        const bool hasCutOutCopy = indexCount
+            && std::ranges::any_of(cutOutStandInSizes, [&](std::uint32_t size) { return size <= indexCount && 2 * size >= indexCount; });
+        auto role = roleOf(alpha, shadow, model->bones != 0, isVegetation, areMainViewCutOutsDropped, hasSolidStandIn, hasCutOutCopy, isSelfLit,
+            materialRole);
         const bool isDropped = !role;
         if (isDropped)
         {
@@ -707,10 +737,33 @@ float uvPerMetreOf(const ModelPart& part)
 }
 }
 
+std::array<std::uint32_t, 3> standInBoxOf(std::span<const Vertex> vertices)
+{
+    if (vertices.empty()) return {};
+
+    Vertex low = vertices.front(), high = vertices.front();
+    for (const auto& vertex : vertices)
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            low[axis] = std::min(low[axis], vertex[axis]);
+            high[axis] = std::max(high[axis], vertex[axis]);
+        }
+
+    // Whole decimetres, outwards, so the box holds the mesh whole.
+    const auto decimetres = [](float metres, bool isHigh) {
+        const float tenths = isHigh ? std::ceil(metres * 10) : std::floor(metres * 10);
+        return static_cast<std::uint32_t>(static_cast<std::int32_t>(std::clamp(tenths, -32768.0f, 32767.0f))) & 0xFFFFu;
+    };
+    return {decimetres(low[0], false) | decimetres(low[1], false) << 16, decimetres(low[2], false) | decimetres(high[0], true) << 16,
+        decimetres(high[1], true) | decimetres(high[2], true) << 16};
+}
+
 Material materialOf(const ModelPart& part, const MaterialTextures& textures, SelfLightFilter selfLight)
 {
     Material material{.flags = flagsOf(part.role) | (part.uvs.empty() ? 0u : GI_GEOMETRY_UV) | (part.isStoodIn ? GI_GEOMETRY_STOOD_IN : 0u),
         .materialIndex = part.materialIndex, .emission = part.emission};
+    // A lamp's rays pass a building's stand-in only from a lamp within it (StopsShadowRay).
+    if (material.flags & GI_GEOMETRY_SUN_ONLY) material.standInBox = standInBoxOf(part.vertices);
     if (part.selfLight && selfLight)
     {
         auto [name, color, intensity] = *part.selfLight;
@@ -760,5 +813,25 @@ Transform leanedByWind(Transform placement, float leanX, float leanZ)
     placement[11] -= leanZ * base;
 
     return placement;
+}
+
+std::array<float, 3> windOffset(const MaterialWind& wind, float clumpPhase)
+{
+    const auto& d = wind.direction;
+    const float length = std::sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]);
+    const float sway = wind.amplitude * std::sin(clumpPhase + wind.phase) + wind.base;
+    std::array<float, 3> offset{};
+    for (std::size_t i = 0; i < 3; ++i) offset[i] = (length > 0 ? d[i] / length : d[i]) * sway + wind.push[i] * wind.amplitude;
+
+    return offset;
+}
+
+Transform swayedByWind(const Transform& placement, const std::array<float, 3>& offset, float top)
+{
+    // How far the top stands above the feet in the world: the placement's world y for the model's object-space top.
+    const float height = placement[5] * top;
+    if (!(height > 1e-3f)) return placement;
+
+    return leanedByWind(placement, offset[0] / height, offset[2] / height);
 }
 }

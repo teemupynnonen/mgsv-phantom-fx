@@ -8,6 +8,6 @@ cbuffer Parameters : register(b0)
     float OcclusionStrength; // GTVBAO: exponent on the visibility
     float LightStrength;     // The combine: multiplies the light
     float DiffuseScale;      // The combine: 0 leaves the game's diffuse light out, for the diagnostics
-    float Padding;
+    float SpecularOcclusion; // The combine: 1 dims the game's specular light with the traced light, 0 leaves it as it is
 };
 

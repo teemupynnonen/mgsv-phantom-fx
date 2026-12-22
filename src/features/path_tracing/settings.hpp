@@ -11,6 +11,9 @@ struct PathTracing
     bool on{};
     float reflections{1};
     float emission{1};
+    int reflectionRays{1}; // Reflection rays a render pixel
+    int lampRays{2};      // Lights a render pixel picks, each with a shadow ray
+    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the light cache's
 
     bool operator==(const PathTracing&) const = default;
 };

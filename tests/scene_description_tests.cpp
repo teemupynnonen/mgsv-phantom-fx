@@ -56,6 +56,8 @@ struct TestMesh
     std::uint64_t layerTechnique{};
     bool hasSecondUvs = true;
     bool hasThirdUvs{}, hasFourthUvs{};
+    // How many indices its draw takes: past its own triangle's three, the meshes' after it (not for the last mesh).
+    std::uint32_t indices = 3;
 };
 
 // A test file's vertices' coordinates: the first, (1, 1) as halves, and the bytes a rigid mesh's further ones share with the
@@ -186,7 +188,7 @@ std::vector<std::uint8_t> modelFile(const std::vector<TestMesh>& meshes, bool is
         putAt<std::uint16_t>(textures, 4 * i + 2, i);
         putAt<std::uint16_t>(parameters, 4 * i, i);
         putAt<std::uint16_t>(parameters, 4 * i + 2, i);
-        putAt<std::uint32_t>(faceInfos, 8 * i + 4, 3);
+        putAt<std::uint32_t>(faceInfos, 8 * i + 4, mesh.indices);
         putAt<std::uint64_t>(paths, 8 * i, TexturePath + i);
         putAt<std::uint64_t>(names, 8 * i, mesh.textureParameter);
         putAt<std::uint64_t>(names, 8 * (meshes.size() + 11 + i), mesh.layerTechnique);
@@ -338,9 +340,41 @@ void solidStandInsCastTheSunAlone()
     expect(rigid({{0, 2}, {16, 5}}) == Roles{MeshRole::SunShadowOnly, Dropped}, "Beside glass, a stand-in casts the sun alone, not a lamp.");
 }
 
+// A building's stand-in keeps the box a lamp is tested against (StandInHolds): whole decimetres, rounded outwards.
+void standInBoxRoundsOutwards()
+{
+    const std::vector<Vertex> shell{{-3.04f, 0.0f, -2.0f}, {3.01f, 4.15f, 2.0f}, {0.5f, -0.05f, 1.0f}};
+    const auto box = standInBoxOf(shell);
+    const auto low = [](std::uint32_t word) { return static_cast<int>(static_cast<std::int16_t>(word & 0xFFFFu)); };
+    const auto high = [](std::uint32_t word) { return static_cast<int>(static_cast<std::int16_t>(word >> 16)); };
+    expect(low(box[0]) == -31 && high(box[0]) == -1 && low(box[1]) == -20, "The lowest corner rounds down: -3.1, -0.1, -2.0 m.");
+    expect(high(box[1]) == 31 && low(box[2]) == 42 && high(box[2]) == 20, "The highest corner rounds up: 3.1, 4.2, 2.0 m.");
+    expect(standInBoxOf({}) == std::array<std::uint32_t, 3>{}, "No vertices, no box.");
+}
+
 void pylonLattice()
 {
-    expect(rigid({{32, 1}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn}, "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 9}, {128, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+        "A pylon's lattice is dropped; its cut-out stand-in casts for light rays alone.");
+}
+
+// A hut's corrugated roof sheets in Africa (model 84a27e67b9d55369, 2026-12-13): the main view alone shows them (alpha 0x80
+// shadow 0x41, 94 triangles each), and their cut-out stand-in (alpha 0xa0 shadow 0x42, 94 triangles) lies 0.2 m above the
+// roof under them. Dropped, the sheets left the rays to start on that roof, and the stand-in shaded 14.8% of the frame.
+// Other huts' sheets are two-sided, their stand-in one side of them (84a2337a5207b6a4: 216 triangles and 108).
+void roofSheetsKeptBesideTheirCopy()
+{
+    expect(rigid({{128, 65}, {128, 65}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Main-view cut-out meshes a cut-out stand-in copies triangle for triangle are kept.");
+    expect(rigid({{.alpha = 128, .shadow = 65, .indices = 6}, {160, 66}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Two-sided sheets are kept beside a stand-in of one side.");
+    expect(rigid({{.alpha = 32, .shadow = 1, .indices = 6}, {32, 2}}) == Roles{MeshRole::MainViewCutOut, MeshRole::CutOutStandIn},
+        "Cut-out sheets are kept beside their copy as decal ones are (84a13ef212224ab2: 64 triangles and 61).");
+    expect(rigid({{128, 65}, {224, 2}}) == Roles{Dropped, Dropped}, "A translucent stand-in, which the scene drops, keeps no sheet.");
+    expect(rigid({{128, 65}, {.alpha = 160, .shadow = 66, .isGlass = true}}) == Roles{Dropped, MeshRole::Glass},
+        "Nor does a stand-in its material makes glass.");
+    expect(rigid({{.alpha = 128, .shadow = 1, .indices = 9}, {160, 66}}) == Roles{Dropped, MeshRole::CutOutStandIn},
+        "A tree fern's fronds stay dropped beside a canopy card of other triangles.");
 }
 
 // Alpha bit 4 is no glass: it marks a mesh drawn forward, after the G-buffer, most of them fox3DFW_ConstantSRGB (the game's
@@ -468,6 +502,18 @@ void windLeansGrassFromItsBase()
     const auto leaned = leanedByWind(placement, 0.1f, -0.2f);
     expect(close(worldOf(leaned, {0, 0, 0}), {2, 3, -4}), "A grass clump's feet stay on the ground.");
     expect(close(worldOf(leaned, {0, 1, 0}), {2.1f, 4, -4.2f}), "Its top leans along the wind by the lean times its height.");
+
+    // A material's wave as a grass draw had it (2026-11-29): its top moves by metres, whatever the clump's height.
+    const MaterialWind wind{{0, 0, 2}, 0.01f, 0.5f, 0.04f, {0, 0, 0.002f}};
+    const auto offset = windOffset(wind, 1.0f);
+    const float expectedZ = 0.04f * std::sin(1.5f) + 0.01f + 0.002f * 0.04f;
+    expect(std::abs(offset[0]) < 1e-6f && std::abs(offset[2] - expectedZ) < 1e-6f, "The wave pushes along its normalized direction by its amplitude's sine, its base and its push.");
+
+    const Transform tall{2, 0, 0, 2, 0, 2, 0, 3, 0, 0, 2, -4}; // Twice its size: its top, 1.5 m up in its own space, is 3 m up.
+    const auto swayed = swayedByWind(tall, offset, 1.5f);
+    expect(close(worldOf(swayed, {0, 0, 0}), {2, 3, -4}), "A swayed clump's feet stay on the ground.");
+    expect(close(worldOf(swayed, {0, 1.5f, 0}), {2, 6, -4 + expectedZ}), "Its top moves by the wave's offset, not by its height times it.");
+    expect(swayedByWind(tall, offset, 0) == tall, "A model without height stays as it was.");
 }
 
 void sameFileDependsOnSource()
@@ -704,7 +750,9 @@ int main()
         aCutOutMeshKnowsItsTexelsAMetre();
         tarpSheetsCastThroughStandIn();
         solidStandInsCastTheSunAlone();
+        standInBoxRoundsOutwards();
         pylonLattice();
+        roofSheetsKeptBesideTheirCopy();
         forwardMeshesWithoutGlassMaterial();
         glassIsItsMaterial();
         mirrorsAreGlass();

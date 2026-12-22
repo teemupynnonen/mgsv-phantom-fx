@@ -10,6 +10,7 @@
 #include "game_code.hpp"
 #include "game_constants.hpp"
 #include "log.hpp"
+#include "mission.hpp"
 #include "passes/ray_tracing/shaders/gi_shared.h"
 #include "performance.hpp"
 #include "weather.hpp"
@@ -63,23 +64,6 @@ constexpr float WindOf(weather::Type type)
     case weather::Type::Foggy: return 4;
     default: return 6;
     }
-}
-
-// The game's pause manager (docs/DEVELOPMENT.md, "Photo mode"), a global with its vtable first: each frame start ORs
-// its active requests' pause bits into + 8, and game time steps by zero while any is set. The sea stops with it: a
-// pause menu, photo mode, a frozen frame.
-constexpr std::uintptr_t PauseManagerRva = 0x2B65D40, PauseVtableRva = 0x20C56C0;
-constexpr std::size_t PauseBits = 8;
-
-bool isGamePaused() noexcept
-{
-    static const std::uint8_t* const manager = [] {
-        auto* base = game_code::image();
-        return isSupportedGameBuild() && *reinterpret_cast<std::uint8_t* const*>(base + PauseManagerRva) == base + PauseVtableRva
-            ? base + PauseManagerRva
-            : nullptr;
-    }();
-    return manager && *reinterpret_cast<const volatile std::uint32_t*>(manager + PauseBits) != 0;
 }
 
 // The wind turns towards the weather's over about 20 seconds; foam fades over about 2.5.
@@ -891,7 +875,7 @@ void present() noexcept
     notes.present();
 
     const auto ticks = clock::ticksNow();
-    const double elapsed = lastPresent && !isGamePaused() ? std::clamp(clock::millisecondsOf(ticks - lastPresent) / 1000, 0.0, 0.1) : 0;
+    const double elapsed = lastPresent && !weather::isGamePaused() ? std::clamp(clock::millisecondsOf(ticks - lastPresent) / 1000, 0.0, 0.1) : 0;
     lastPresent = ticks;
 
     {
@@ -908,7 +892,9 @@ void present() noexcept
             const auto gameSea = lastGameSea.load();
             const bool isGameSeaShown = gameSea && now - gameSea < ShownForMilliseconds;
             frameConstants = constantsAfter(elapsed, settings.sea);
-            isDrawing = isGameSeaShown && hasGameSeaCopy && surfacePixel && !hasDrawFailed;
+            // Not in the ACC: its sea lies 1.2 km under a sky that lowers its horizon to the bottom of the windows, and drawn
+            // there it showed as a dark band below that horizon. The game's own sea fades into the sky there.
+            isDrawing = isGameSeaShown && hasGameSeaCopy && surfacePixel && !hasDrawFailed && !mission::inHelicopter();
             if (isDrawing) readBackLevel();
         }
         else

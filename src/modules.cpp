@@ -1,6 +1,7 @@
 #include "modules.hpp"
 
 #include "features/ambient_occlusion/gtvbao.hpp"
+#include "features/clouds/clouds.hpp"
 #include "features/frame_rate/frame_rate.hpp"
 #include "features/global_illumination/light_combine.hpp"
 #include "features/global_illumination/river_light.hpp"
@@ -19,6 +20,9 @@
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
+#include "features/terrain_parallax/terrain_parallax.hpp"
+#include "features/model_parallax/model_parallax.hpp"
+#include "passes/relief_target.hpp"
 #include "features/water_caustics/water_caustics.hpp"
 #include "passes/contact_shadow_trace.hpp"
 #include "passes/indirect_light_pass.hpp"
@@ -72,8 +76,12 @@ constexpr Module Modules[]{
     {.attach = ray_tracing::attach, .configure = ray_tracing::configure, .present = ray_tracing::present, .detach = ray_tracing::detach},
     {.attach = local_lights::attach, .configure = local_lights::configure, .present = local_lights::present, .detach = local_lights::detach},
     {.attach = atmosphere::attach, .configure = atmosphere::configure, .present = atmosphere::present, .detach = atmosphere::detach},
+    {.attach = withDevice<clouds::attach>, .configure = clouds::configure, .detach = clouds::detach},
     {.attach = sea::attach, .configure = sea::configure, .present = sea::present, .detach = sea::detach},
     {.attach = withDevice<water_caustics::attach>, .configure = water_caustics::configure, .present = water_caustics::present, .detach = water_caustics::detach},
+    {.attach = withDevice<terrain_parallax::attach>, .configure = terrain_parallax::configure, .present = terrain_parallax::present, .detach = terrain_parallax::detach},
+    {.attach = withDevice<model_parallax::attach>, .configure = model_parallax::configure, .present = model_parallax::present, .detach = model_parallax::detach},
+    {.present = relief_target::present, .detach = relief_target::detach},
 
     {.attach = withDevice<depth_of_field::attach>, .configure = depth_of_field::configure, .present = depth_of_field::present, .detach = depth_of_field::detach},
     {.configure = motion_blur::configure},

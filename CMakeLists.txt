@@ -1,5 +1,17 @@
 cmake_minimum_required(VERSION 3.25)
-project(PhantomFX VERSION 2.0.0 LANGUAGES C CXX)
+project(PhantomFX VERSION 2.1.1 LANGUAGES C CXX)
+
+# The commit the build was configured from, for the Developer page. Not in a checkout, it stays "unknown". The source
+# tree must hold its own .git (a directory, or a file in a worktree): rev-parse alone would take a parent repository's.
+set(PHANTOM_FX_COMMIT "unknown")
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/.git")
+    execute_process(COMMAND "${GIT_EXECUTABLE}" rev-parse --short=10 HEAD WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        OUTPUT_VARIABLE git_commit OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET RESULT_VARIABLE git_result)
+    if(git_result EQUAL 0 AND git_commit)
+        set(PHANTOM_FX_COMMIT "${git_commit}")
+    endif()
+endif()
 
 if(NOT WIN32 OR NOT MSVC)
     message(FATAL_ERROR "Phantom FX requires Windows and MSVC.")
@@ -38,7 +50,7 @@ FetchContent_Declare(minhook
 set(CMAKE_MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>")
 FetchContent_MakeAvailable(minhook)
 
-# NVIDIA Real-Time Denoisers v4.18.0 for the global illumination (gi_denoiser.cpp): a static library
+# NVIDIA Real-Time Denoisers v4.18.0 for the global illumination and the sun's shadows (gi_denoiser.cpp, shadow_denoiser.cpp): a static library
 # with its compute shaders embedded as DXIL, which its build compiles with the Windows SDK's DXC
 # through NVIDIA's ShaderMake (both it and MathLib are fetched by NRD's own build).
 FetchContent_Declare(nrd
@@ -51,7 +63,25 @@ set(NRD_EMBEDS_DXBC_SHADERS OFF)
 set(NRD_EMBEDS_SPIRV_SHADERS OFF)
 set(NRD_NORMAL_ENCODING 2) # R10G10B10A2_UNORM, as gi_light.hlsl packs it
 set(NRD_ROUGHNESS_ENCODING 1) # Linear
+if(CMAKE_CROSSCOMPILING)
+    # The Linux cross-build (tools/cross) prebuilds ShaderMake for the host; NRD would otherwise build it with the
+    # cross toolchain (a Windows .exe it cannot run at build time).
+    set(PHANTOM_SHADERMAKE "/sdk/bin/ShaderMake" CACHE FILEPATH "Host ShaderMake for the cross-build")
+    if(NOT EXISTS "${PHANTOM_SHADERMAKE}")
+        message(FATAL_ERROR "Host ShaderMake not found at ${PHANTOM_SHADERMAKE}; run tools/cross/run.sh setup.")
+    endif()
+    # ShaderBlob.h/.cpp come from the same ShaderMake sources; NRD's reflection (ShaderBlob.cpp) is a target object.
+    set(PHANTOM_SHADERMAKE_DIR "/sdk/shadermake" CACHE PATH "ShaderMake sources for the cross-build")
+    add_library(ShaderMakeBlob STATIC "${PHANTOM_SHADERMAKE_DIR}/ShaderMake/ShaderBlob.cpp")
+    target_include_directories(ShaderMakeBlob PUBLIC "${PHANTOM_SHADERMAKE_DIR}")
+    add_custom_target(ShaderMake)
+    set(SHADERMAKE_PATH "${PHANTOM_SHADERMAKE}" CACHE FILEPATH "" FORCE)
+endif()
 FetchContent_MakeAvailable(nrd)
+if(CMAKE_CROSSCOMPILING AND EXISTS "${nrd_SOURCE_DIR}/Resources/Version.h")
+    # NRD.rc includes "version.h": case-insensitive on Windows, not for llvm-rc on Linux.
+    file(CREATE_LINK "Version.h" "${nrd_SOURCE_DIR}/Resources/version.h" SYMBOLIC)
+endif()
 
 # Downloads `source|path|sha256` entries from raw.githubusercontent.com into `directory`.
 function(download_pinned directory)
@@ -200,7 +230,8 @@ list(SORT DXC_SDK_DIRS COMPARE NATURAL ORDER DESCENDING)
 find_program(DXC_EXECUTABLE dxc HINTS "$ENV{WindowsSdkVerBinPath}x64" ${DXC_SDK_DIRS} REQUIRED)
 set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
-set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
+set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
+    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_shadow_ffx.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
     "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_filter.h"
     "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_tileclassification.h"
     "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_util.h" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli")
@@ -229,8 +260,9 @@ file(MAKE_DIRECTORY "${GI_SHADER_DIR}")
 add_gi_kernels(passes/ray_tracing/shaders/gi_scene.hlsl ClearNewGeometries DebugScene TerrainGrid TerrainPatches Skin BakeMicromaps)
 add_gi_kernels(features/global_illumination/shaders/gi_light.hlsl ClearCounters GenerateDispatch PrepareGuides TraceLight LearnAlbedo PurgeTiles PopulateMultibounceCells PopulateCells
     UpdateTiles UpdateMultibounceCells ResolveLight UpdateFoliageMemory CompositeLight)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows ClassifyShadowTiles DebugShadows ProbeShadows)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadows)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows UnpackShadow DebugShadows ProbeShadows)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_ffx.hlsl TraceSunShadowsFFX ClassifyShadowTilesFFX DebugShadowsFFX ProbeShadowsFFX)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadowsFFX)
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
 add_gi_kernels(features/path_tracing/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
 add_gi_kernels(features/path_tracing/shaders/direct_light.hlsl TraceLampLight)
@@ -254,23 +286,41 @@ if(PHANTOM_FX_DEV_TOOLS)
     file(CONFIGURE OUTPUT "${GI_SHADER_DIR}/gi_hot_kernels.h" CONTENT "${hot_kernels}" @ONLY)
 endif()
 
-add_executable(kernel_bindings tools/kernel_bindings/main.cpp tools/kernel_bindings/kernel_table.cpp)
-target_compile_features(kernel_bindings PRIVATE cxx_std_20)
-target_compile_definitions(kernel_bindings PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
-target_compile_options(kernel_bindings PRIVATE /W4 /WX /permissive- /utf-8)
-get_filename_component(DXC_FOLDER "${DXC_EXECUTABLE}" DIRECTORY)
 set(GI_GENERATED_HEADERS "${GI_SHADER_DIR}/gi_bindings.h" "${GI_SHADER_DIR}/gi_kernel_list.h" "${GI_SHADER_DIR}/gi_kernel_bytecode.h")
-add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
-    COMMAND kernel_bindings "${DXC_FOLDER}/dxcompiler.dll" "${GI_SHADER_DIR}" ${GI_KERNELS}
-    DEPENDS kernel_bindings ${GI_SHADER_HEADERS}
-    COMMENT "The kernels' slots and list")
+if(CMAKE_CROSSCOMPILING)
+    # A Linux cross-build (tools/cross): kernel_bindings runs on the host against the Linux DXC's libdxcompiler,
+    # with tools/cross/kernel_bindings_linux.cpp standing in for its Windows reflection loader.
+    set(KERNEL_BINDINGS_HOST "${CMAKE_BINARY_DIR}/kernel_bindings_host")
+    add_custom_command(OUTPUT "${KERNEL_BINDINGS_HOST}"
+        COMMAND "${PHANTOM_HOST_CXX}" -std=c++20 -O2 -I "${CMAKE_SOURCE_DIR}/tools/kernel_bindings" -I "${CMAKE_SOURCE_DIR}/tools/cross/shim"
+                -I "${PHANTOM_DXC_INCLUDE}" "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.cpp"
+                "${CMAKE_SOURCE_DIR}/tools/cross/kernel_bindings_linux.cpp"
+                -L "${PHANTOM_DXC_LIB}" -ldxcompiler "-Wl,-rpath,${PHANTOM_DXC_LIB}" -ldl -o "${KERNEL_BINDINGS_HOST}"
+        DEPENDS "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.cpp" "${CMAKE_SOURCE_DIR}/tools/kernel_bindings/kernel_table.hpp"
+                "${CMAKE_SOURCE_DIR}/tools/cross/kernel_bindings_linux.cpp" "${CMAKE_SOURCE_DIR}/tools/cross/shim/d3dcommon.h"
+        COMMENT "Building the host kernel_bindings")
+    add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
+        COMMAND "${KERNEL_BINDINGS_HOST}" "${GI_SHADER_DIR}" ${GI_KERNELS}
+        DEPENDS "${KERNEL_BINDINGS_HOST}" ${GI_SHADER_HEADERS}
+        COMMENT "The kernels' slots and list")
+else()
+    add_executable(kernel_bindings tools/kernel_bindings/main.cpp tools/kernel_bindings/kernel_table.cpp)
+    target_compile_features(kernel_bindings PRIVATE cxx_std_20)
+    target_compile_definitions(kernel_bindings PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(kernel_bindings PRIVATE /W4 /WX /permissive- /utf-8)
+    get_filename_component(DXC_FOLDER "${DXC_EXECUTABLE}" DIRECTORY)
+    add_custom_command(OUTPUT ${GI_GENERATED_HEADERS}
+        COMMAND kernel_bindings "${DXC_FOLDER}/dxcompiler.dll" "${GI_SHADER_DIR}" ${GI_KERNELS}
+        DEPENDS kernel_bindings ${GI_SHADER_HEADERS}
+        COMMENT "The kernels' slots and list")
+endif()
 add_custom_target(gi_kernels DEPENDS ${GI_SHADER_HEADERS} ${GI_GENERATED_HEADERS})
 
 # Each feature's settings and their description (src/features/).
 set(PHANTOM_FX_FEATURES src/features/upscaling/settings.cpp src/features/frame_generation/settings.cpp src/features/sun/settings.cpp src/features/ray_traced_shadows/settings.cpp src/features/soft_shadows/settings.cpp
     src/features/ray_traced_lights/settings.cpp
     src/features/contact_shadows/settings.cpp src/features/global_illumination/settings.cpp src/features/ambient_occlusion/settings.cpp
-    src/features/indirect_light/settings.cpp src/features/path_tracing/settings.cpp src/features/volumetric_fog/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
+    src/features/indirect_light/settings.cpp src/features/path_tracing/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
     src/features/motion_blur/settings.cpp src/features/depth_of_field/settings.cpp)
 
 # The parts every add-on links: its own CMake project, so a second add-on builds it too.
@@ -279,16 +329,24 @@ add_subdirectory(src/core)
 include("${PHANTOM_FX_CORE_CMAKE_DIR}/phantom_shaders.cmake")
 
 # The add-on uses ReShade's ImGui through the overlay function table, so none is linked.
-add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/features/upscaling/upscaler.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/menu.cpp src/menu_budget.cpp src/fxui/fxui.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
+add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/features/upscaling/upscaler.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/features/upscaling/ui_fill_watch.cpp src/menu.cpp src/menu_budget.cpp src/fxui/fxui.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
     src/features/motion_blur/motion_blur.cpp src/features/upscaling/fxaa.cpp src/features/frame_rate/frame_rate.cpp src/render_scale.cpp src/ui_redirect.cpp src/resource_dump.cpp
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
-    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/features/volumetric_fog/atmosphere.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
+    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
     src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/path_tracing/path_tracing.cpp src/features/path_tracing/forward_surfaces.cpp src/features/path_tracing/glass.cpp src/features/path_tracing/water.cpp src/features/path_tracing/path_tracing_rays.cpp src/features/path_tracing/sky_capture.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
-    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp
+    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
 add_dependencies(phantom_fx gi_kernels)
+
+# Shaders in their own .hlsl files are compiled by fxc at build time into a header; a dev build also watches the file
+# (src/hot_shader.hpp) and swaps in the recompiled shader when it is saved.
+phantom_precompile_shader(phantom_fx SOURCE src/features/clouds/clouds.hlsl PROFILE ps_5_0 VARIABLE g_cloudsPixelShader INCLUDES src/features/clouds/cloud_density.hlsli)
+phantom_precompile_shader(phantom_fx SOURCE src/features/clouds/cloud_shadow.hlsl PROFILE ps_5_0 VARIABLE g_cloudShadowPixelShader INCLUDES src/features/clouds/cloud_density.hlsli)
+phantom_precompile_shader(phantom_fx SOURCE src/features/clouds/clouds_vs.hlsl PROFILE vs_5_0 VARIABLE g_cloudsVertexShader)
+phantom_precompile_shader(phantom_fx SOURCE src/features/clouds/clouds_composite.hlsl PROFILE ps_5_0 VARIABLE g_cloudsCompositePixelShader)
+phantom_precompile_shader(phantom_fx SOURCE src/features/clouds/clouds_resolve.hlsl PROFILE ps_5_0 VARIABLE g_cloudsResolvePixelShader)
 if(PHANTOM_FX_DEV_TOOLS)
     target_link_libraries(phantom_fx PRIVATE devkit)
 endif()
@@ -298,6 +356,7 @@ target_include_directories(phantom_fx SYSTEM PRIVATE "${RESHADE_DIR}/include" "$
 target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD d3d11 d3d12 dxgi d3dcompiler)
 target_compile_features(phantom_fx PRIVATE cxx_std_20)
 target_compile_definitions(phantom_fx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX ImTextureID=ImU64 PHANTOM_FX_VERSION="${PROJECT_VERSION}"
+    PHANTOM_FX_COMMIT="${PHANTOM_FX_COMMIT}"
     PHANTOM_FX_DIAGNOSTIC_LOG=$<BOOL:${PHANTOM_FX_DIAGNOSTIC_LOG}> PHANTOM_FX_DEV_TOOLS=$<BOOL:${PHANTOM_FX_DEV_TOOLS}>
     PHANTOM_FX_TOOLS_ONLY=$<BOOL:${PHANTOM_FX_TOOLS_ONLY}>)
 target_compile_options(phantom_fx PRIVATE /W4 /WX /permissive- /utf-8)
@@ -344,6 +403,13 @@ set(PHANTOM_FX_SHADERS
     ssgi_filter|src/features/indirect_light/shaders/ssgi_filter.cs.hlsl|cs_5_0
     ssgi_resolve|src/features/indirect_light/shaders/ssgi_resolve.cs.hlsl|cs_5_0
     water_caustics|src/features/water_caustics/shaders/caustics.ps.hlsl|ps_5_0
+    terrain_parallax|src/features/terrain_parallax/shaders/terrain.ps.hlsl|ps_5_0
+    terrain_parallax_near|src/features/terrain_parallax/shaders/terrain_near.ps.hlsl|ps_5_0
+    model_parallax_blin|src/features/model_parallax/shaders/blin.ps.hlsl|ps_5_0
+    model_parallax_decal|src/features/model_parallax/shaders/decal.ps.hlsl|ps_5_0
+    model_parallax_decal_orthogonal|src/features/model_parallax/shaders/decal_orthogonal.ps.hlsl|ps_5_0
+    model_parallax_layer|src/features/model_parallax/shaders/layer.ps.hlsl|ps_5_0
+    model_parallax_model_decal|src/features/model_parallax/shaders/model_decal.ps.hlsl|ps_5_0
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0
@@ -393,6 +459,7 @@ set(PHANTOM_FX_SHADERS
     ui_redirect_whole_target|src/passes/shaders/ui_redirect_whole_target.vs.hlsl|vs_5_0
     ui_redirect_stretch_depth|src/passes/shaders/ui_redirect_stretch_depth.ps.hlsl|ps_5_0
     ui_redirect_composite_behind|src/passes/shaders/ui_redirect_composite_behind.ps.hlsl|ps_5_0
+    relief_flatten|src/passes/shaders/relief_flatten.ps.hlsl|ps_5_0
     light_volume_jittered|src/passes/shaders/light_volume_jittered.vs.hlsl|vs_5_0
     light_full_screen|src/features/ray_traced_lights/shaders/light_full_screen.vs.hlsl|vs_5_0
     light_volume|src/features/ray_traced_lights/shaders/light_volume.vs.hlsl|vs_5_0
@@ -419,6 +486,8 @@ set(PHANTOM_FX_SHADERS
     sky_draw_1_0_1|src/features/volumetric_fog/shaders/sky_draw_1_0_1.ps.hlsl|ps_5_0
     sky_draw_1_1_0|src/features/volumetric_fog/shaders/sky_draw_1_1_0.ps.hlsl|ps_5_0
     sky_draw_1_1_1|src/features/volumetric_fog/shaders/sky_draw_1_1_1.ps.hlsl|ps_5_0
+    cloud_wind|src/features/clouds/shaders/cloud_wind.cs.hlsl|cs_5_0
+    cloud_view_copy|src/features/clouds/shaders/cloud_view_copy.cs.hlsl|cs_5_0
 )
 foreach(shader IN LISTS PHANTOM_FX_SHADERS)
     string(REPLACE "|" ";" fields "${shader}")
@@ -435,7 +504,10 @@ endif()
 get_property(PHANTOM_SHADER_HEADERS GLOBAL PROPERTY PHANTOM_SHADER_HEADERS)
 add_custom_target(phantom_shaders DEPENDS ${PHANTOM_SHADER_HEADERS})
 add_dependencies(phantom_fx phantom_shaders)
-phantom_forbid_runtime_compile(phantom_fx)
+if(NOT CMAKE_CROSSCOMPILING)
+    # The Linux cross-build (tools/cross) has no PowerShell for this check.
+    phantom_forbid_runtime_compile(phantom_fx)
+endif()
 # NGX loads the model DLLs, and the add-on Streamline and the FSR runtime, from the add-on's directory.
 add_custom_command(TARGET phantom_fx POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
@@ -449,6 +521,8 @@ install(FILES ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} DESTINATION 
 install(FILES "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" DESTINATION PhantomFX/D3D12 COMPONENT addon)
 install(FILES "${AGILITY_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME Microsoft-Agility-SDK-LICENSE.txt COMPONENT addon)
 install(FILES README.md CHANGELOG.md LICENSE DESTINATION PhantomFX COMPONENT addon)
+# The building relief's height maps (tools/model_height); a surface without one is drawn flat.
+install(DIRECTORY assets/height-maps/ DESTINATION PhantomFX/assets/height-maps COMPONENT addon FILES_MATCHING PATTERN "*.dds")
 install(FILES "${DLSS_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME NVIDIA-DLSS-LICENSE.txt COMPONENT addon)
 install(FILES "${STREAMLINE_DIR}/license.txt" DESTINATION PhantomFX RENAME NVIDIA-Streamline-LICENSE.txt COMPONENT addon)
 install(FILES "${FIDELITYFX_DIR}/license.md" DESTINATION PhantomFX RENAME AMD-FSR-SDK-LICENSE.txt COMPONENT addon)
@@ -460,7 +534,7 @@ install(FILES "${RESHADE_DIR}/imgui/LICENSE.txt" DESTINATION PhantomFX RENAME Im
 # GTVBAO is ported from three-gtvbao, with XeGTAO's noise and denoiser; VB-SSGI is ported from the RenoDX MGSV add-on's indirect lighting.
 install(FILES licenses/AMD-FidelityFX-LICENSE.txt licenses/Bend-Studio-SSS-LICENSE.txt licenses/three-gtvbao-LICENSE.txt
     licenses/XeGTAO-LICENSE.txt licenses/SSRT3-LICENSE.txt licenses/RenoDX-LICENSE.txt
-    licenses/UnrealEngineSkyAtmosphere-LICENSE.txt licenses/Capsaicin-LICENSE.txt DESTINATION PhantomFX COMPONENT addon)
+    licenses/UnrealEngineSkyAtmosphere-LICENSE.txt licenses/Capsaicin-LICENSE.txt licenses/skygl-LICENSE.txt DESTINATION PhantomFX COMPONENT addon)
 
 if(BUILD_TESTING)
     add_executable(settings_tests tests/settings_tests.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES})
@@ -471,7 +545,7 @@ if(BUILD_TESTING)
     target_compile_options(settings_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME settings COMMAND settings_tests)
 
-    add_executable(upscaler_tests tests/upscaler_tests.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
+    add_executable(upscaler_tests tests/upscaler_tests.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/features/upscaling/ui_fill_watch.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
         src/features/global_illumination/gi_lighting.cpp)
     target_include_directories(upscaler_tests PRIVATE src)
     target_link_libraries(upscaler_tests PRIVATE phantom_fx_core d3d11 d3dcompiler)
@@ -548,6 +622,22 @@ if(BUILD_TESTING)
     target_compile_options(water_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME water COMMAND water_tests)
 
+    add_executable(terrain_parallax_tests tests/terrain_parallax_tests.cpp src/features/terrain_parallax/height_atlas.cpp)
+    target_include_directories(terrain_parallax_tests PRIVATE src "${CMAKE_BINARY_DIR}")
+    target_link_libraries(terrain_parallax_tests PRIVATE d3dcompiler dxguid)
+    target_compile_features(terrain_parallax_tests PRIVATE cxx_std_20)
+    target_compile_definitions(terrain_parallax_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(terrain_parallax_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    add_test(NAME terrain_parallax COMMAND terrain_parallax_tests)
+
+    add_executable(model_parallax_tests tests/model_parallax_tests.cpp src/features/model_parallax/height_map.cpp)
+    target_include_directories(model_parallax_tests PRIVATE src "${CMAKE_BINARY_DIR}")
+    target_link_libraries(model_parallax_tests PRIVATE d3dcompiler dxguid)
+    target_compile_features(model_parallax_tests PRIVATE cxx_std_20)
+    target_compile_definitions(model_parallax_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(model_parallax_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    add_test(NAME model_parallax COMMAND model_parallax_tests)
+
     add_executable(shader_bytecode_tests tests/shader_bytecode_tests.cpp)
     target_include_directories(shader_bytecode_tests PRIVATE src)
     target_link_libraries(shader_bytecode_tests PRIVATE phantom_fx_core d3d11 d3dcompiler)
@@ -585,7 +675,7 @@ endif()
 # A test that includes a shader header needs the bytecode headers made first.
 if(BUILD_TESTING)
     foreach(test IN ITEMS upscaler_tests scene_description_tests scene_contents_tests kick_traces_tests shared_textures_tests
-            kernel_table_tests light_choice_tests light_bins_tests game_shaders_tests water_tests shader_bytecode_tests
+            kernel_table_tests light_choice_tests light_bins_tests game_shaders_tests water_tests terrain_parallax_tests model_parallax_tests shader_bytecode_tests
             d3d12_host_tests command_list_notes_tests)
         if(TARGET ${test})
             add_dependencies(${test} phantom_shaders)

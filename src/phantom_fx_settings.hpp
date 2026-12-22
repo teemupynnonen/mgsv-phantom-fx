@@ -2,6 +2,7 @@
 
 #include "effects.hpp"
 #include "features/ambient_occlusion/settings.hpp"
+#include "features/clouds/settings.hpp"
 #include "features/contact_shadows/settings.hpp"
 #include "features/depth_of_field/settings.hpp"
 #include "features/frame_generation/settings.hpp"
@@ -20,6 +21,7 @@
 #include "features/sun/settings.hpp"
 #include "features/upscaling/settings.hpp"
 #include "features/volumetric_fog/settings.hpp"
+#include "features/relief/settings.hpp"
 #include "features/water_caustics/settings.hpp"
 
 #include <cstdint>
@@ -46,8 +48,10 @@ struct Settings
     IndirectLight indirectLight;
     VolumetricFog volumetricFog;
     PhysicalSky physicalSky;
+    Clouds clouds;
     Sea sea;
     WaterCaustics waterCaustics;
+    Relief relief;
     DepthOfField depthOfField;
     MotionBlur motionBlur;
     PhotoMode photoMode;
@@ -74,8 +78,10 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.indirectLight);
     visit(settings.volumetricFog);
     visit(settings.physicalSky);
+    visit(settings.clouds);
     visit(settings.sea);
     visit(settings.waterCaustics);
+    visit(settings.relief);
     visit(settings.depthOfField);
     visit(settings.motionBlur);
     visit(settings.photoMode);
@@ -147,13 +153,16 @@ struct Diagnostics
     DebugView debugView{};
     bool noJitter{};
     bool gameFxaa{}; // Comparison: leave the frame to the game's FXAA, keeping DLSS ready
+    bool skipUiFill{}; // A fault, for checking the guard against it: the UI target never gets the engine's scene (issue #188)
     bool onlyScreenSpaceShadows{}; // The sun shadowed by the screen-space shadows alone
     bool showAmbientOcclusion{};   // GTVBAO's occlusion alone in place of the lit scene
     bool showIndirectLight{};      // VB-SSGI's light alone in place of the lit scene
     bool showGlobalIllumination{}; // The global illumination's light alone in place of the lit scene
     bool showTracedScene{};        // The global illumination's traced scene from the camera
     bool twoSidedShadows{};        // Rays towards lights blocked by every surface from both sides, as until 2026-10-26
+    bool ffxShadowDenoiser{};      // The sun's ray-traced shadows denoised by AMD's FidelityFX denoiser in place of NRD SIGMA
     bool mainViewCastsSun{};       // The sun's rays blocked by a main-view-only mesh where its model has a sun stand-in (GI_GEOMETRY_STOOD_IN)
+    int standInLamps{};            // A building's sun stand-in against lamp rays: 0 passed from a lamp within it, 1 passed, 2 blocking
     int lightVolumes{};            // 0 the ray-traced lights within the game's volumes, 1 those with a shadow map beyond, 2 every one beyond
     bool logGlobalIlluminationOften{}; // The global illumination's light logged every few frames, not every ten seconds
     // The light cache's part in the light (docs/DEVELOPMENT.md, "Making it cheaper"): how distant a hit takes its light
@@ -165,6 +174,7 @@ struct Diagnostics
     // picture, so they are for measuring.
     bool lightBounces{true};  // The hits' bounce ray, the sky's or the cache's light after it
     bool lightHitLight{true}; // The light a hit's own surface and the game's lights give it
+    TerrainView groundReliefView{}; // What the ground relief's ground shows in place of its colour
 };
 
 // Effects a cost measurement's step runs without (performance.hpp), while the settings, PhantomFX.ini

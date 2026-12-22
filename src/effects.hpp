@@ -17,6 +17,9 @@ enum class Effect : std::uint8_t
 {
     Sea,
     WaterCaustics,
+    TerrainParallax,
+    ModelParallax,
+    Clouds,
     VolumetricFog, // Light shafts
     PhysicalSky,
     PathTracing,
