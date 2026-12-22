@@ -197,7 +197,9 @@ ComPtr<ID3D11Buffer> boundsConstants, boundsBuffer;
 ComPtr<ID3D11UnorderedAccessView> boundsAccess;
 std::array<ComPtr<ID3D11Buffer>, BoundsReadbacks> boundsReadbacks;
 std::array<std::vector<std::uint64_t>, BoundsReadbacks> readbackLights;
+std::array<std::vector<std::array<float, 3>>, BoundsReadbacks> readbackMoves;
 std::vector<std::uint64_t> frameBoundsLights;
+std::vector<std::array<float, 3>> frameBoundsMoves;
 std::uint32_t boundsFrame{};
 
 // The bounds read back, by light, with the frame it was last drawn in; taken at the kick.
@@ -205,6 +207,7 @@ struct KeptBounds
 {
     Bounds bounds;
     std::uint32_t lastDrawn{};
+    std::array<float, 3> move{}; // The prefab move they were measured with
 };
 
 std::mutex boundsMutex;
@@ -467,11 +470,11 @@ Volume volumeOf(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
 }
 
 // Whether the light's bounds are known, keeping them for another while if they are.
-bool renewVolumeBounds(const DrawnLight& light)
+bool renewVolumeBounds(const DrawnLight& light, const std::array<float, 3>& move)
 {
     std::lock_guard lock(boundsMutex);
     const auto found = volumeBounds.find(light_choice::keyOf(light));
-    if (found == volumeBounds.end()) return false;
+    if (found == volumeBounds.end() || found->second.move != move) return false;
 
     found->second.lastDrawn = boundsFrame;
 
@@ -574,7 +577,7 @@ void measureVolumes()
     for (const auto& light : frameLights)
     {
         const auto& volume = light.volume;
-        if (!volume.view || light.drawn.game->flashlight || renewVolumeBounds(light.drawn)
+        if (!volume.view || light.drawn.game->flashlight || renewVolumeBounds(light.drawn, light.move)
             || frameBoundsLights.size() >= GI_MAX_LOCAL_LIGHTS)
             continue;
 
@@ -599,6 +602,7 @@ void measureVolumes()
         immediate->CSSetShaderResources(0, 1, volume.view.GetAddressOf());
         immediate->Dispatch(1, 1, 1);
         frameBoundsLights.push_back(light_choice::keyOf(light.drawn));
+        frameBoundsMoves.push_back(light.move);
     }
 
     if (!bound) return;
@@ -628,12 +632,19 @@ void readVolumeBounds()
     {
         immediate->CopyResource(boundsReadbacks[slot].Get(), boundsBuffer.Get());
         readbackLights[slot] = std::move(frameBoundsLights);
+        readbackMoves[slot] = std::move(frameBoundsMoves);
     }
-    else readbackLights[slot].clear();
+    else
+    {
+        readbackLights[slot].clear();
+        readbackMoves[slot].clear();
+    }
     frameBoundsLights.clear();
+    frameBoundsMoves.clear();
 
     const auto oldest = (slot + 1) % BoundsReadbacks;
     auto& lights = readbackLights[oldest];
+    auto& moves = readbackMoves[oldest];
     if (lights.empty()) return;
 
     D3D11_MAPPED_SUBRESOURCE mapped{};
@@ -644,11 +655,12 @@ void readVolumeBounds()
         std::lock_guard lock(boundsMutex);
         for (std::size_t i = 0; i < lights.size(); ++i)
             volumeBounds[lights[i]] = {{corners[i * 8], corners[i * 8 + 1], corners[i * 8 + 2], corners[i * 8 + 4], corners[i * 8 + 5], corners[i * 8 + 6]},
-                boundsFrame};
+                boundsFrame, i < moves.size() ? moves[i] : std::array<float, 3>{}};
     }
 
     immediate->Unmap(boundsReadbacks[oldest].Get(), 0);
     lights.clear();
+    moves.clear();
 }
 
 // The checksum of the game's shader for `game`, which names the light in the frame record.
@@ -837,7 +849,9 @@ void detach() noexcept
         boundsAccess.Reset();
         for (auto& readback : boundsReadbacks) readback.Reset();
         for (auto& lights : readbackLights) lights.clear();
+        for (auto& moves : readbackMoves) moves.clear();
         frameBoundsLights.clear();
+        frameBoundsMoves.clear();
         frameLights.clear();
         drawPointRan = false;
         device.Reset();

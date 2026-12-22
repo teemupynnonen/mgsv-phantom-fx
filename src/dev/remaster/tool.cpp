@@ -775,7 +775,9 @@ std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
         const auto existing = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return c.model == candidate.model; });
         if (existing != candidates.end())
         {
-            if (candidate.distance < existing->distance) *existing = candidate;
+            if (candidate.distance < existing->distance
+                || (candidate.distance == existing->distance && candidate.boxVolume < existing->boxVolume))
+                *existing = candidate;
             continue;
         }
         candidates.push_back(candidate);
@@ -871,23 +873,19 @@ void removeLampRule(const LampRule& rule)
 
 void resetLamp(const LampRow& lamp, std::optional<std::uint64_t> prefab)
 {
+    auto prefabs = *prefabsInForce();
+    auto lamps = *lampsInForce();
     const auto candidates = prefabCandidatesOf(lamp.at);
     const auto chosen = prefab ? std::ranges::find(candidates, *prefab, &PrefabCandidate::model) : candidates.begin();
-    if (chosen != candidates.end())
-    {
-        auto prefabs = *prefabsInForce();
-        const auto rule = prefabRuleOf(prefabs, *chosen);
-        if (rule != prefabs.end())
-        {
-            noteChange();
-            prefabs.erase(rule);
-            putPrefabsInForce(std::move(prefabs));
-        }
-    }
+    const auto prefabRule = chosen != candidates.end() ? prefabRuleOf(prefabs, *chosen) : prefabs.end();
+    const auto lampRule = lampRuleOf(lamps, lamp);
+    if (prefabRule == prefabs.end() && lampRule == lamps.end()) return;
 
-    auto lamps = *lampsInForce();
-    const auto rule = lampRuleOf(lamps, lamp);
-    if (rule != lamps.end()) removeLampRule(*rule);
+    noteChange();
+    if (prefabRule != prefabs.end()) prefabs.erase(prefabRule);
+    if (lampRule != lamps.end()) lamps.erase(lampRule);
+    putPrefabsInForce(std::move(prefabs));
+    putLampsInForce(std::move(lamps));
 }
 
 void holdOriginalLamp(const LampRow& lamp, bool isHeld)

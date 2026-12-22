@@ -431,10 +431,11 @@ void drawLampTune(const LampRow& lamp)
 
     // The lamp's prefab: its light's place inside the model, moved for every placement.
     auto candidates = prefabCandidatesOf(lamp.at);
-    bool hasPrefabRule = false;
+    bool hasPrefabRule = false, hasActivePrefab = false;
     PrefabCandidate active;
     if (!candidates.empty())
     {
+        hasActivePrefab = true;
         const auto chosen = [&](const PrefabCandidate& c) { return prefabChosen && prefabChosenAt == lamp.at && c.model == prefabChosenModel; };
         const auto picked = std::ranges::find_if(candidates, chosen);
         const auto withRule = std::ranges::find_if(candidates, [](const PrefabCandidate& c) { return c.hasRule; });
@@ -503,8 +504,7 @@ void drawLampTune(const LampRow& lamp)
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({at.x + ImGui::GetContentRegionAvail().x - widthOf("Back to original"), at.y});
     ImGui::BeginDisabled(isComparing());
-    if (actionWord("Back to original"))
-        resetLamp(lamp, prefabChosen && prefabChosenAt == lamp.at ? std::optional(prefabChosenModel) : std::nullopt);
+    if (actionWord("Back to original")) resetLamp(lamp, hasActivePrefab ? std::optional(active.model) : std::nullopt);
     ImGui::EndDisabled();
     ImGui::SetCursorScreenPos({at.x, at.y + ImGui::GetTextLineHeight()});
 }
