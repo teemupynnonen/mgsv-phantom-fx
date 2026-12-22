@@ -6,8 +6,8 @@ namespace
 {
 constexpr RayTracedLights Defaults{};
 constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}, {8, "8"}};
-// Ray traced: Ultra (path tracing) lights the flashlights too.
-constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::PathTracing};
+// Direct lighting lights the flashlights too.
+constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::DirectLighting};
 }
 
 void describe(RayTracedLights& lights, SettingVisitor& visit)
@@ -26,7 +26,7 @@ void describe(RayTracedLights& lights, SettingVisitor& visit)
             .summary = "Lamps and flashlights cast real shadows and stop at walls.",
             .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness shadow rays ray count rays",
             .effect = Effect::RayTracedLights,
-            .replacedBy = Effect::PathTracing,
+            .replacedBy = Effect::DirectLighting,
             .needsSupportedBuild = true});
     visit.choice(lights.shadowRaysPerPixel,
         {.iniKey = "ray_quality",

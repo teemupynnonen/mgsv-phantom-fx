@@ -13,36 +13,48 @@ Asked askedBy(const Configuration& configuration)
         .runsLight = runsGlobalIllumination && !configuration.leftOut.globalLight,
         .runsRayTracedShadows = effects.runs(Effect::RayTracedShadows),
         .runsRayTracedLights = effects.runs(Effect::RayTracedLights),
-        .runsPathTracing = effects.runs(Effect::PathTracing),
+        .runsReflections = effects.runs(Effect::RayTracedReflections),
+        .runsDirectLighting = effects.runs(Effect::DirectLighting),
         .asksRayReconstruction = configuration.settings.upscaling.isRayReconstructionAsked(),
         .showsScene = configuration.diagnostics.showTracedScene};
 }
 
-bool isPathTraced(const Asked& asked, bool isDenoisedByReconstruction)
+bool isDirectLighting(const Asked& asked)
 {
-    return asked.runsPathTracing && asked.asksRayReconstruction && isDenoisedByReconstruction && asked.runsLight;
+    return asked.runsDirectLighting && asked.runsLight;
 }
 
-bool takesLights(const Asked& asked, bool isDenoisedByReconstruction)
+bool isReflecting(const Asked& asked)
 {
-    return asked.runsRayTracedLights || isPathTraced(asked, isDenoisedByReconstruction);
+    return asked.runsReflections && asked.runsLight;
+}
+
+bool takesLights(const Asked& asked)
+{
+    return asked.runsRayTracedLights || isDirectLighting(asked);
 }
 
 KickTraces tracesOf(const Asked& asked, const KickFacts& facts)
 {
-    const bool pathTraced = isPathTraced(asked, facts.isDenoisedByReconstruction);
-    const bool tracesLampLight = pathTraced && facts.hasLights && facts.hasMaterialTables;
+    const bool direct = isDirectLighting(asked);
+    const bool reflecting = isReflecting(asked);
+    // Only while Ray Reconstruction denoised the frame before: a frame it left to the game's denoisers takes
+    // their path instead.
+    const bool isForReconstruction = asked.asksRayReconstruction && facts.isDenoisedByReconstruction;
+    // With Ray Reconstruction or without: NRD denoises the lamps' light when it does not.
+    const bool tracesLampLight = direct && facts.hasLights && facts.hasMaterialTables;
     // The reflections read the light's cache, which the scene view leaves out.
-    const bool tracesReflections = pathTraced && !asked.showsScene;
+    const bool tracesReflections = reflecting && !asked.showsScene;
+    const bool wantsLampShadows = asked.runsRayTracedLights || direct;
 
-    return {.isPathTraced = pathTraced,
-        // Only while it denoised the frame before: a frame it left to DLSS, or none, turns the denoisers back on.
-        .isForReconstruction = asked.asksRayReconstruction && facts.isDenoisedByReconstruction,
-        .tracesLampShadows = facts.hasLights && !tracesLampLight,
+    return {.isDirectLighting = direct,
+        .isReflecting = reflecting,
+        .isForReconstruction = isForReconstruction,
+        .tracesLampShadows = facts.hasLights && !tracesLampLight && wantsLampShadows,
         .tracesLampLight = tracesLampLight,
-        .tracesSun = facts.hasSun && (asked.runsRayTracedShadows || pathTraced),
+        .tracesSun = facts.hasSun && (asked.runsRayTracedShadows || direct),
         .tracesLight = asked.runsLight,
         .tracesReflections = tracesReflections,
-        .tracesGlass = tracesReflections && facts.hasGlassTargets};
+        .tracesGlass = tracesReflections && isForReconstruction && facts.hasGlassTargets};
 }
 }

@@ -11,7 +11,8 @@
 #include "features/indirect_light/ssgi.hpp"
 #include "features/lamp_contact_shadows/lamp_contact_shadows.hpp"
 #include "features/lamp_soft_shadows/lamp_soft_shadows.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/direct_lighting/direct_lighting.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
@@ -75,12 +76,13 @@ const EffectLine EffectLines[]{
     {.effect = Effect::LampSoftShadows, .passes = {{Pass::LampSoftLight, "Lamps: light draws, with the soft shadow"}}, .health = lamp_soft_shadows::health},
     {.effect = Effect::SunContactShadows, .passes = {{Pass::SunTrace, "Sun: contact shadow trace"}}, .health = sun_contact_shadows::health},
     {.effect = Effect::LampContactShadows, .passes = {{Pass::LampShadows, "Lamps: shadow draws"}}, .health = lamp_contact_shadows::health},
-    // With Ray Reconstruction the sun's rays and path tracing's lamps run alongside the light's rays, so their time is in its.
+    // With Ray Reconstruction the sun's rays and traced lamps run alongside the light's rays, so their time is in its.
     {.effect = Effect::GlobalIllumination, .passes = {{Pass::GiRays, "Rays and the light cache (with Ray Reconstruction, the sun's and lamps' rays too)"}, {Pass::GiDenoiser, "Denoiser and render size"},
             {Pass::GiProbeLight, "The game's probe light, copied"}, {Pass::GiCombine, "Adding the light"}},
         .health = light_combine::health},
-    {.effect = Effect::PathTracing, .passes = {{Pass::Reflections, "Reflections"}, {Pass::PathTracedLight, "Adding the light"}},
-        .health = path_tracing::health},
+    {.effect = Effect::RayTracedReflections, .passes = {{Pass::Reflections, "Reflections"}, {Pass::AddReflections, "Adding the reflections"}},
+        .health = reflections::health},
+    {.effect = Effect::DirectLighting, .passes = {{Pass::AddDirectLighting, "Adding the light"}}, .health = direct_lighting::health},
     {.effect = Effect::AmbientOcclusion, .passes = {{Pass::OcclusionPrefilter, "Depth prefilter"}, {Pass::OcclusionMarch, "March"}, {Pass::OcclusionDenoise, "Denoise"},
             {Pass::OcclusionApply, "Applying to the indirect light"}},
         .health = gtvbao::health},
@@ -222,8 +224,8 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     const auto timed = [&](Pass pass) { return costs.passes[static_cast<std::size_t>(pass)]; };
 
-    // The replacement sun light pass runs for path tracing's sun and every sun shadow.
-    const LineState sunShadows[]{lineState(Effect::PathTracing), lineState(Effect::RayTracedShadows), lineState(Effect::SoftShadows),
+    // The replacement sun light pass runs for direct lighting's sun and every sun shadow.
+    const LineState sunShadows[]{lineState(Effect::DirectLighting), lineState(Effect::RayTracedShadows), lineState(Effect::SoftShadows),
         lineState(Effect::SunContactShadows)};
     const auto sunLight = owner(sunShadows);
 

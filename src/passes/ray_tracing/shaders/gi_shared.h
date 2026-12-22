@@ -255,8 +255,8 @@ struct GIFrameConstants
     uint4 lightBinsX[GI_LIGHT_BINS_ACROSS];
     uint4 lightBinsY[GI_LIGHT_BINS_HIGH];
     uint4 lightBinsZ[GI_LIGHT_BINS_ACROSS];
-    // Self-lit meshes: x their light's scale from the game's units (the menu's strength times the light scale); y the
-    // most radiance one lights others with, so scaled. And those the rays aim at: x how many.
+    // Self-lit meshes: x their light's scale from the game's units; y the most radiance one lights others with, so
+    // scaled; z 1 while they light others diffusely (Direct lighting's switch). And those the rays aim at: x how many.
     float4 emission;
     uint4 emitterCount;
     uint4 closestRayFlags; // x: what closest-hit rays add to their flags (TraceClosest)

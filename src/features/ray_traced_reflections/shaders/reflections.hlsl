@@ -1,5 +1,4 @@
-// Path-traced reflections (docs/DEVELOPMENT.md, "Path tracing"): with DLSS Ray Reconstruction denoising,
-// g_Frame.rayCounts.y rays from every render pixel (one by default) along a reflection its surface's roughness
+// Ray-traced reflections (docs/DEVELOPMENT.md, "Ray-traced reflections"): g_Frame.rayCounts.y rays from every render pixel (one by default) along a reflection its surface's roughness
 // spreads (GGX's visible normals), averaged.
 // On a rough surface the reflection is a faint blur: its ray's hit takes its light from the light cache (CachedLight),
 // one ray a pixel. On a glossy one its hit has its material (HitMaterialOf): the sun, a light and a self-lit mesh

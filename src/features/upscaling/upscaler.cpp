@@ -8,7 +8,7 @@
 #include "features/motion_blur/motion_blur.hpp"
 #include "features/photo_mode/focus.hpp"
 #include "features/upscaling/frames.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
 #include "features/upscaling/fsr_upscaler.hpp"
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/ray_reconstruction.hpp"

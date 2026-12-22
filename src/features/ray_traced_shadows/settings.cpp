@@ -5,8 +5,8 @@ namespace phantom_fx
 namespace
 {
 constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}};
-// Path tracing traces the sun's shadow rays too.
-constexpr Effect ShadowsShownIn[]{Effect::RayTracedShadows, Effect::PathTracing};
+// Direct lighting traces the sun's shadow rays too.
+constexpr Effect ShadowsShownIn[]{Effect::RayTracedShadows, Effect::DirectLighting};
 }
 
 void describe(RayTracedShadows& shadows, SettingVisitor& visit)
@@ -25,7 +25,7 @@ void describe(RayTracedShadows& shadows, SettingVisitor& visit)
             .summary = "Accurate sun shadows, as far as you can see.",
             .keywords = "RT DXR ray-traced shadows sun size vanilla shadow rays sun shadow rays ray count",
             .effect = Effect::RayTracedShadows,
-            .replacedBy = Effect::PathTracing,
+            .replacedBy = Effect::DirectLighting,
             .needsSupportedBuild = true});
     visit.choice(shadows.raysPerPixel,
         {.iniKey = "sun_shadow_rays",

@@ -2,6 +2,17 @@
 
 ## Unreleased
 
+- **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
+  and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
+  which keep their switch in a separate **Direct lighting** item. Ray-traced reflections no longer need a path
+  tracing mode; an old `path_tracing=1` turns both switches on.
+- **DLSS Ray Reconstruction is optional for reflections and direct lighting.** With it on, it denoises them; without
+  it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Direct lighting** still lights
+  every lamp from the rays rather than falling back to the game's shaders. Without it, glass, mirrors and rivers keep
+  the game's own reflections.
+- **Self-lit surfaces is now a switch.** The strength slider under **Direct lighting** becomes an on/off switch: on,
+  bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
+  strength of 0 turns it off.
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the

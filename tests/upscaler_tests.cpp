@@ -86,7 +86,7 @@ void settingsPersist(const fs::path& root)
         .frameGeneration = {.mode = FrameGenerationMode::X3}, .sun = {.diameterDegrees = 1.25f}, .rayTracedShadows = {.on = true, .raysPerPixel = 4, .withGameShadows = true}, .softShadows = {.on = true},
         .contactShadows = {.on = true, .shape = {.contrast = 2, .reachPixels = 40, .thickness = 0.01f, .fadeMetres = 300}},
         .rayTracedLights = {.on = true, .shadowRaysPerPixel = 8, .flashlightBrightness = 3.5f}, .globalIllumination = {.raysPerLightPixel = 4},
-        .pathTracing = {.on = true, .reflectionRays = 4, .lampRays = 1}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
+        .rayTracedReflections = {.on = true, .strength = 2, .raysPerPixel = 4, .tracesRoughHits = true}, .directLighting = {.on = true, .selfLit = false, .lampRays = 1}, .ambientOcclusion = {.on = true, .radiusMetres = 2, .strength = 1.5f},
         .indirectLight = {.on = true, .radius = 0.9f, .strength = 0.5f}, .volumetricFog = {.on = true}, .physicalSky = {.on = true, .haze = 0.5f},
         .frameRate = {.unlocked = true}};
     saveSettings(path, chosen);
@@ -102,6 +102,19 @@ void settingsPersist(const fs::path& root)
     expect(!loadSettings(path).physicalSky.on, "The old physical look did nothing with the fog off, so the sky stays the game's.");
     write(path, "volumetric_fog=1\natmosphere_look=physical\nphysical_sky=0\n");
     expect(!loadSettings(path).physicalSky.on, "The physical sky's own switch wins over the old look.");
+    write(path, "path_tracing=1\n");
+    const auto oldPathTracing = loadSettings(path);
+    expect(oldPathTracing.rayTracedReflections.on && oldPathTracing.directLighting.on,
+        "The old path tracing switch turns on both reflections and direct lighting.");
+    write(path, "path_traced_light=1\n");
+    expect(loadSettings(path).directLighting.on, "The old path traced light switch turns direct lighting on.");
+    write(path, "path_traced_emission=0\n");
+    expect(!loadSettings(path).directLighting.selfLit, "The old self-lit strength at 0 turns self-lit surfaces off.");
+    write(path, "path_traced_emission=2.5\nself_lit_surfaces=0\n");
+    expect(!loadSettings(path).directLighting.selfLit, "The self-lit switch wins over the old strength.");
+    write(path, "path_tracing=1\nray_traced_reflections=0\n");
+    const auto reflectionsOff = loadSettings(path);
+    expect(!reflectionsOff.rayTracedReflections.on && reflectionsOff.directLighting.on, "A new switch wins over the old one.");
     write(path, "frame_generation=dynamic\n");
     expect(loadSettings(path).frameGeneration.mode == FrameGenerationMode::Dynamic, "Dynamic frame generation is read back.");
     write(path, "frame_generation=fsr\n");
@@ -146,8 +159,8 @@ void settingsPersist(const fs::path& root)
              Settings{.upscaling = {.dlssPreset = static_cast<Preset>(7)}}, Settings{.upscaling = {.sharpness = std::numeric_limits<float>::quiet_NaN()}},
              Settings{.upscaling = {.sharpness = 2}}, Settings{.upscaling = {.customRenderScale = 2}},
              Settings{.frameGeneration = {.mode = FrameGenerationMode::Count}}, Settings{.sun = {.diameterDegrees = 0}},
-             Settings{.rayTracedShadows = {.raysPerPixel = 3}}, Settings{.pathTracing = {.reflectionRays = 3}},
-             Settings{.pathTracing = {.lampRays = 3}}, Settings{.globalIllumination = {.raysPerLightPixel = 3}},
+             Settings{.rayTracedShadows = {.raysPerPixel = 3}}, Settings{.rayTracedReflections = {.raysPerPixel = 3}}, Settings{.directLighting = {.lampRays = 3}},
+              Settings{.globalIllumination = {.raysPerLightPixel = 3}},
              Settings{.ambientOcclusion = {.radiusMetres = 0}},
              Settings{.ambientOcclusion = {.strength = 4}}, Settings{.indirectLight = {.radius = 20}}, Settings{.indirectLight = {.strength = -1}}})
         expect(saveRejected(path, chosen, invalid), "Invalid settings cannot replace valid saved ones.");
@@ -158,8 +171,9 @@ void lightingSteps()
     Settings settings{.upscaling = {.mode = Mode::Performance}, .hdr = {.on = true}};
     settings.globalIllumination.raysPerLightPixel = 4;
     applyLightingStep(settings, LightingStep::RayTraced);
-    expect(lightingStepOf(settings) == LightingStep::RayTraced && isLightingAsStep(settings) && settings.softShadows.on && !settings.pathTracing.on,
-        "Ray traced keeps the screen-space effects on beneath it, and path tracing off.");
+    expect(lightingStepOf(settings) == LightingStep::RayTraced && isLightingAsStep(settings) && settings.softShadows.on && !settings.rayTracedReflections.on
+            && !settings.directLighting.on,
+        "Ray traced keeps the screen-space effects on beneath it, with direct lighting and reflections off.");
     expect(settings.upscaling.mode == Mode::Performance && settings.hdr.on && settings.globalIllumination.raysPerLightPixel == 4
             && !settings.upscaling.rayReconstruction && !settings.volumetricFog.on,
         "A step keeps the upscaler, HDR, the fog and the effects' own settings.");
@@ -169,14 +183,15 @@ void lightingSteps()
         "A ray-traced effect switched off mixes the step, and leaves its screen-space one running.");
 
     applyLightingStep(settings, LightingStep::Ultra);
-    expect(settings.upscaling.rayReconstruction && planEffects(settings, {}).runs(Effect::PathTracing), "Ultra asks for Ray Reconstruction, which path tracing needs.");
+    expect(settings.upscaling.rayReconstruction && planEffects(settings, {}).runs(Effect::RayTracedReflections) && planEffects(settings, {}).runs(Effect::DirectLighting),
+        "Ultra asks for Ray Reconstruction, which still denoises reflections and direct lighting.");
 
     applyLightingStep(settings, LightingStep::RayTraced);
     expect(!settings.upscaling.rayReconstruction && isLightingAsStep(settings), "Leaving Ultra gives back the Ray Reconstruction it asked for.");
 
     applyLightingStep(settings, LightingStep::Game);
     const auto plan = planEffects(settings, {});
-    constexpr Effect stepped[]{Effect::PathTracing, Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination, Effect::IndirectLight,
+    constexpr Effect stepped[]{Effect::RayTracedReflections, Effect::DirectLighting, Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination, Effect::IndirectLight,
         Effect::AmbientOcclusion, Effect::LampContactShadows, Effect::LampSoftShadows, Effect::SunContactShadows, Effect::SoftShadows};
     expect(lightingStepOf(settings) == LightingStep::Game && std::ranges::none_of(stepped, [&](Effect effect) { return plan.runs(effect); }),
         "The game's own switches every shadow and light effect off.");
@@ -259,38 +274,64 @@ void effectPlan()
         "Unsupported comes before held.");
 }
 
-// Path tracing replaces the ray-traced shadows and lights, and what they replace, while it can run; without
+// Direct lighting replaces the ray-traced shadows and lights, and what they replace, while it can run; without
 // what it needs, they stay.
-void pathTracingPlan()
+void directLightingPlan()
 {
     Settings traced;
     traced.rayTracedShadows.on = traced.softShadows.on = traced.rayTracedLights.on = true;
-    traced.globalIllumination.on = traced.pathTracing.on = traced.upscaling.rayReconstruction = true;
+    traced.globalIllumination.on = traced.directLighting.on = traced.upscaling.rayReconstruction = true;
 
     const auto plan = planEffects(traced, {});
-    expect(plan.runs(Effect::PathTracing) && plan.runs(Effect::GlobalIllumination), "Path tracing runs with the global illumination and Ray Reconstruction.");
+    expect(plan.runs(Effect::DirectLighting) && plan.runs(Effect::GlobalIllumination), "Direct lighting runs with the global illumination.");
     for (const auto effect : {Effect::RayTracedShadows, Effect::RayTracedLights, Effect::SoftShadows})
-        expect(plan[effect] == EffectState::Replaced && plan.replacers[effect] == Effect::PathTracing,
-            "Path tracing takes the place of the ray-traced shadows and lights, and of what those replace.");
+        expect(plan[effect] == EffectState::Replaced && plan.replacers[effect] == Effect::DirectLighting,
+            "Direct lighting takes the place of the ray-traced shadows and lights, and of what those replace.");
 
     Settings withoutReconstruction = traced;
     withoutReconstruction.upscaling.rayReconstruction = false;
-    const auto hybrid = planEffects(withoutReconstruction, {});
-    expect(hybrid[Effect::PathTracing] == EffectState::Lacking && hybrid.runs(Effect::RayTracedShadows) && hybrid.runs(Effect::RayTracedLights)
-            && hybrid.replacers[Effect::SoftShadows] == Effect::RayTracedShadows,
-        "Without Ray Reconstruction the ray-traced shadows and lights stay.");
+    const auto withoutReconstructionPlan = planEffects(withoutReconstruction, {});
+    expect(withoutReconstructionPlan.runs(Effect::DirectLighting) && withoutReconstructionPlan.runs(Effect::RayTracedShadows) == false,
+        "Without Ray Reconstruction direct lighting still runs and replaces the ray-traced shadows.");
 
     Settings withoutLight = traced;
     withoutLight.globalIllumination.on = false;
     const auto withoutLightPlan = planEffects(withoutLight, {});
-    expect(withoutLightPlan[Effect::PathTracing] == EffectState::Lacking && withoutLightPlan.runs(Effect::RayTracedShadows),
+    expect(withoutLightPlan[Effect::DirectLighting] == EffectState::Lacking && withoutLightPlan.runs(Effect::RayTracedShadows),
         "Without the global illumination the ray-traced shadows stay.");
 
-    LeftOut pathTracingLeftOut;
-    pathTracingLeftOut.effects[Effect::PathTracing] = true;
-    const auto measured = planEffects(traced, {.leftOut = pathTracingLeftOut});
-    expect(measured[Effect::PathTracing] == EffectState::LeftOut && measured[Effect::RayTracedShadows] == EffectState::Replaced,
-        "Leaving out path tracing keeps what it replaces off.");
+    LeftOut directLightingLeftOut;
+    directLightingLeftOut.effects[Effect::DirectLighting] = true;
+    const auto measured = planEffects(traced, {.leftOut = directLightingLeftOut});
+    expect(measured[Effect::DirectLighting] == EffectState::LeftOut && measured[Effect::RayTracedShadows] == EffectState::Replaced,
+        "Leaving out direct lighting keeps what it replaces off.");
+}
+
+// Reflections are a normal ray-traced effect: their own switch, with what they need.
+void reflectionsPlan()
+{
+    Settings traced;
+    traced.rayTracedShadows.on = traced.rayTracedLights.on = traced.globalIllumination.on = true;
+    traced.rayTracedReflections.on = traced.upscaling.rayReconstruction = true;
+    const auto plan = planEffects(traced, {});
+    expect(plan.runs(Effect::RayTracedReflections) && plan.runs(Effect::GlobalIllumination) && plan.runs(Effect::RayTracedShadows)
+            && plan.runs(Effect::RayTracedLights),
+        "Reflections run alongside the other ray-traced effects.");
+
+    Settings withoutReconstruction = traced;
+    withoutReconstruction.upscaling.rayReconstruction = false;
+    expect(planEffects(withoutReconstruction, {}).runs(Effect::RayTracedReflections),
+        "Without Ray Reconstruction reflections still run.");
+
+    Settings withoutLight = traced;
+    withoutLight.globalIllumination.on = false;
+    expect(planEffects(withoutLight, {})[Effect::RayTracedReflections] == EffectState::Lacking,
+        "Without the global illumination reflections stay off.");
+
+    LeftOut leftOut;
+    leftOut.effects[Effect::RayTracedReflections] = true;
+    expect(planEffects(traced, {.leftOut = leftOut})[Effect::RayTracedReflections] == EffectState::LeftOut,
+        "A cost measurement can leave reflections out.");
 }
 
 // A frame keeps the settings it started with.
@@ -1401,7 +1442,8 @@ int main()
         lightingSteps();
         featuresDescribed();
         effectPlan();
-        pathTracingPlan();
+        directLightingPlan();
+        reflectionsPlan();
         frameLatch();
         mainViewRecognised();
         dumpedMainViewIsTheMainCamera();

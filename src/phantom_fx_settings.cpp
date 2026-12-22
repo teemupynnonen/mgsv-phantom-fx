@@ -189,7 +189,7 @@ std::span<const Effect> effectsAddedBy(LightingStep step)
 {
     static constexpr Effect ScreenSpace[]{Effect::SoftShadows, Effect::SunContactShadows, Effect::AmbientOcclusion, Effect::IndirectLight};
     static constexpr Effect RayTraced[]{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination};
-    static constexpr Effect Ultra[]{Effect::PathTracing};
+    static constexpr Effect Ultra[]{Effect::RayTracedReflections, Effect::DirectLighting};
     switch (step)
     {
     case LightingStep::ScreenSpace: return ScreenSpace;
@@ -203,7 +203,7 @@ void applyLightingStep(Settings& settings, LightingStep step)
 {
     // Ultra asks for Ray Reconstruction, and leaving Ultra gives it back.
     if (step == LightingStep::Ultra) settings.upscaling.rayReconstruction = true;
-    else if (settings.pathTracing.on) settings.upscaling.rayReconstruction = Upscaling{}.rayReconstruction;
+    else if (settings.rayTracedReflections.on || settings.directLighting.on) settings.upscaling.rayReconstruction = Upscaling{}.rayReconstruction;
 
     EffectSwitches described;
     describe(settings, described);
@@ -326,6 +326,29 @@ Settings loadSettings(const std::filesystem::path& path)
     if (!values.contains("physical_sky"))
         if (const auto look = values.find("atmosphere_look"); look != values.end())
             settings.physicalSky.on = settings.volumetricFog.on && trim(look->second) == "physical";
+
+    // Reflections and direct lighting shared one switch before they were split, and direct lighting had a
+    // path-traced name before it was renamed.
+    if (const auto old = values.find("path_tracing"); old != values.end())
+    {
+        bool wasOn{};
+        readFlag(trim(old->second), wasOn);
+        if (!values.contains("ray_traced_reflections")) settings.rayTracedReflections.on = wasOn;
+        if (!values.contains("direct_lighting") && !values.contains("path_traced_light")) settings.directLighting.on = wasOn;
+    }
+    if (const auto old = values.find("path_traced_light"); !values.contains("direct_lighting") && old != values.end())
+    {
+        bool wasOn{};
+        readFlag(trim(old->second), wasOn);
+        settings.directLighting.on = wasOn;
+    }
+    // Self-lit surfaces had a strength before they had a switch.
+    if (const auto old = values.find("path_traced_emission"); !values.contains("self_lit_surfaces") && old != values.end())
+    {
+        float strength = 1;
+        readFloat(trim(old->second), strength, 0, 4);
+        settings.directLighting.selfLit = strength > 0;
+    }
 
     return settings;
 }

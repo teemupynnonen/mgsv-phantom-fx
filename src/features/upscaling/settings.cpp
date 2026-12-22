@@ -111,8 +111,9 @@ void describe(Upscaling& upscaling, SettingVisitor& visit)
     visit.toggle(upscaling.rayReconstruction,
         {.iniKey = "ray_reconstruction",
             .label = "Ray Reconstruction",
-            .tip = "DLSS Ray Reconstruction in place of DLSS: one NVIDIA model that cleans up the ray-traced light and upscales. It runs while a "
-                   "ray-traced effect is on (bounce light, shadows or lights) and needs an NVIDIA RTX GPU. Ray traced: Ultra needs it.",
+            .tip = "DLSS Ray Reconstruction in place of DLSS: one NVIDIA model that cleans up the ray-traced light, reflections and shadows and "
+                   "upscales. It runs while a ray-traced effect is on (bounce light, shadows, lights, reflections or direct lighting) and needs "
+                   "an NVIDIA RTX GPU. Ray traced: Ultra asks for it; the other ray-traced effects run without it.",
             .visible = upscaling.upscaler == Upscaler::Dlss,
             .enabled = on,
             .isRaySetting = true});

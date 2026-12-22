@@ -7,7 +7,7 @@
 #include <wrl/client.h>
 #include <cstdint>
 
-// The forward pass's surfaces under path tracing (docs/DEVELOPMENT.md, "Forward surfaces: rivers, liquids and glass"):
+// The forward pass's surfaces under traced reflections (docs/DEVELOPMENT.md, "Forward surfaces: rivers, liquids and glass"):
 // glass, mirrors, rivers and liquids. They are drawn forward, after the G-buffer, so the kick's rays know nothing of
 // them; and most are drawn among the particles, after the game's reflection blend. This module owns what they share:
 //
@@ -48,7 +48,7 @@ bool record(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, con
 void recorded(std::uint64_t into, std::uint64_t from) noexcept;
 void forget(std::uint64_t contextOrList) noexcept;
 // The surfaces' weights so far at the render size, R16G16B16A16_FLOAT, for the game's reflection blend to leave them be
-// (path_tracing::draw); null while off.
+// (reflections::draw); null while off.
 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> surfaceWeights(UINT width, UINT height) noexcept;
 
 // The sun's shadow at a surface the game's own shadow map cannot give: a 1x1 white map and the sampler that always

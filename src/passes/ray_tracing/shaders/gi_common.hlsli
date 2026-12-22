@@ -819,7 +819,7 @@ uint ShadowRayTowards(uint light)
 // Whether a hit stops a ray: one towards a light as the game's shadow maps would have it
 // (StopsShadowRay); any other ray passes what the game draws into its shadow maps alone (a stand-in,
 // GI_GEOMETRY_SHADOW_ONLY), as the camera never sees it, and a self-lit mesh while those give no light
-// (g_Frame.emission.x: without path tracing, or with its slider at 0): it would be a black hit.
+// (g_Frame.emission.x: without direct lighting or the reflections): it would be a black hit.
 bool IsShadowOnly(uint instance, uint geometry)
 {
     GIInstanceDesc desc = g_Instances[instance];

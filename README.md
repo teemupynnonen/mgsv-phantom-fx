@@ -72,10 +72,10 @@ NVIDIA RTX, AMD Radeon RX 6000 and newer, or Intel Arc.
 
 #### Ray traced: Ultra
 
-Path tracing for NVIDIA RTX, with DLSS Ray Reconstruction.
+Traced reflections and direct lighting for NVIDIA RTX, denoised by DLSS Ray Reconstruction when it is on and by NVIDIA NRD otherwise.
 
 - **Reflections** on every surface, sharp on smooth ones and spread on rough ones, with the game's sky.
-- **Sunlight and lamplight** from the rays, with each material's roughness and shine.
+- **Direct lighting:** sunlight and lamplight from the rays, with each material's roughness and shine.
 
 ### World
 

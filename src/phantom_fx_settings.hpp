@@ -11,9 +11,10 @@
 #include "features/hdr/settings.hpp"
 #include "features/indirect_light/settings.hpp"
 #include "features/motion_blur/settings.hpp"
-#include "features/path_tracing/settings.hpp"
+#include "features/direct_lighting/settings.hpp"
 #include "features/photo_mode/settings.hpp"
 #include "features/ray_traced_lights/settings.hpp"
+#include "features/ray_traced_reflections/settings.hpp"
 #include "features/ray_traced_shadows/settings.hpp"
 #include "features/sea/settings.hpp"
 #include "features/setting_visitor.hpp"
@@ -43,7 +44,8 @@ struct Settings
     ContactShadows contactShadows;
     RayTracedLights rayTracedLights;
     GlobalIllumination globalIllumination;
-    PathTracing pathTracing;
+    RayTracedReflections rayTracedReflections;
+    DirectLighting directLighting;
     AmbientOcclusion ambientOcclusion;
     IndirectLight indirectLight;
     VolumetricFog volumetricFog;
@@ -68,9 +70,10 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.frameGeneration);
     visit(settings.frameRate);
     visit(settings.sun);
-    visit(settings.pathTracing);
+    visit(settings.rayTracedReflections);
     visit(settings.rayTracedShadows);
     visit(settings.rayTracedLights);
+    visit(settings.directLighting);
     visit(settings.softShadows);
     visit(settings.contactShadows);
     visit(settings.globalIllumination);
@@ -115,7 +118,7 @@ const FeatureInfo& featureOf(Effect effect);
 bool& switchOf(Settings& settings, Effect effect);
 
 // How the game is lit, each step replacing the one before: the game's own light, the screen-space
-// effects, the ray-traced ones, and Ultra's traced reflections and light (path tracing).
+// effects, the ray-traced ones, and Ultra's traced reflections and light.
 enum class LightingStep : std::uint8_t { Game, ScreenSpace, RayTraced, Ultra, Count };
 
 // The lighting effects a step switches on, beside those of the steps before it.
@@ -212,7 +215,7 @@ struct EffectConditions
 
 // A replaced effect stays off while a replacer's setting is on, with what that one needs, even when the
 // replacer is left out or waits. Replacers chain (soft shadows by the ray-traced shadows, those by path
-// tracing): the farthest along that is on takes the place.
+// traced light): the farthest along that is on takes the place.
 EffectPlan planEffects(const Settings& settings, const EffectConditions& conditions);
 
 // What each module configures itself from (its configure): core.cpp passes it to them all whenever any

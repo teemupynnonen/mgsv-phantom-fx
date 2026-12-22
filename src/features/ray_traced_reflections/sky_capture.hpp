@@ -4,7 +4,7 @@
 
 #include <d3d11.h>
 
-// The sky as the rays see it (docs/DEVELOPMENT.md, "Path tracing"): while path tracing runs, the game's own sky draws
+// The sky as the rays see it (docs/DEVELOPMENT.md, "Ray-traced reflections"): while reflections run, the game's own sky draws
 // (the sky, its painted dome and its clouds, or the physical sky in their place) are drawn a second time, a cube face a
 // frame, from the eye into a small cube, with the camera turned to that face. What a ray that gets away reads is then
 // the sky the game shows, on every side: its horizon, clouds, sun's glow, moon and weather, which the sky's light
@@ -15,7 +15,7 @@ void attach(ID3D11Device* device) noexcept;
 void detach() noexcept;
 void present() noexcept;
 
-// Whether the game's sky draws are drawn here too, while path tracing runs.
+// Whether the game's sky draws are drawn here too, while reflections run.
 bool isWanted() noexcept;
 
 // Right after a sky draw, with all its bindings still set: draws it again into this frame's face, and puts them back.

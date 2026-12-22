@@ -1,12 +1,15 @@
-// Path-traced lamps (docs/DEVELOPMENT.md, "Path tracing"): with DLSS Ray Reconstruction denoising, every
-// render pixel's light from the frame's point and spot lights, the flashlights among them, in place of the
-// game's light shaders. Each light's light as those shaders work it out (its falloff, a spot's cone and
+// Direct lighting's lamps (docs/DEVELOPMENT.md, "Ray-traced reflections and direct lighting"): every render
+// pixel's light from the frame's point and spot lights, the flashlights among them, in place of the game's
+// light shaders. Each light's light as those shaders work it out (its falloff, a spot's cone and
 // mask, the game's volume for it, its diffuse and specular scales, the foliage's light through its leaves,
 // its specular table). A pixel picks g_Frame.rayCounts.z lights in proportion to their light there without
 // shadows (weighted reservoir sampling over those that can reach it, white noise) and traces a shadow ray to
 // a point on each picked light: an unbiased estimate of all their shadowed light, which Ray Reconstruction
-// denoises. The light goes out times the exposure, for the game's light targets.
+// denoises. Without it, NRD's RELAX diffuse SH denoiser takes the diffuse light with where it comes from, and
+// ApplyLampDenoise works the specular light out again from that direction. The light goes out times the exposure,
+// for the game's light targets.
 #include "gi_shadow.hlsli"
+#include "NRD.hlsli"
 
 Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
 Texture2D<float4> g_LampMasks : register(t20);             // The masks: GI_LAMP_MASK_TILES tiles across
@@ -15,6 +18,12 @@ Texture2D<float4> g_Guide_Lobe : register(t22);            // x: the light throu
 Texture2D<float4> g_SpecularTable : register(t25);         // The game's g_lut2, its slices one below the other (ReconstructionGuides)
 RWTexture2D<float4> g_LampDiffuse : register(u95);         // The lights' diffuse light, times the exposure
 RWTexture2D<float4> g_LampSpecular : register(u96);        // Their specular light
+// Without Ray Reconstruction (radiance_denoiser.hpp): the denoiser's guides' view depth, and its input and output.
+RWTexture2D<float> g_DenoiseViewZ : register(u111);
+RWTexture2D<float4> g_LampDenoiseInput : register(u118);     // RELAX_FrontEnd_PackSh: the diffuse light, its lights' distance
+RWTexture2D<float4> g_LampDenoiseDirection : register(u119); // And where it comes from
+RWTexture2D<float4> g_LampDenoiseOutput : register(u120);
+RWTexture2D<float4> g_LampDenoiseDirectionOutput : register(u121);
 
 // Lights a pixel picks, each with a shadow ray: g_Frame.rayCounts.z, at most MaxPickedLights.
 static const uint MaxPickedLights = 4;
@@ -94,20 +103,9 @@ bool LampLightAt(GILocalLight light, LitSurface surface, out float3 diffuse, out
     return any(diffuse > 0.0f) || any(specular > 0.0f);
 }
 
-[numthreads(8, 8, 1)]
-void TraceLampLight(uint2 did : SV_DispatchThreadID)
+// The surface at a lit pixel, from the guides.
+LitSurface SurfaceAt(uint2 did, float depth)
 {
-    if (any(did >= g_Frame.dimensions.xy)) return;
-
-    float depth = g_Depth.Load(int3(did, 0));
-    uint count = g_Frame.localLightCount.x;
-    if (depth <= 0.0f || count == 0u)
-    {
-        g_LampDiffuse[did] = 0.0f;
-        g_LampSpecular[did] = 0.0f;
-        return;
-    }
-
     float4 normalRoughness = g_Guide_NormalRoughness.Load(int3(did, 0));
     float4 material = g_Guide_Material.Load(int3(did, 0));
     float4 lobe = g_Guide_Lobe.Load(int3(did, 0));
@@ -121,6 +119,35 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     surface.anisotropy = lobe.z;
     surface.translucency = material.a;
     surface.translucencyFloor = lobe.x;
+    return surface;
+}
+
+// Whether the denoiser takes the light: Ray Reconstruction denoises it itself.
+bool IsDenoisedByNrd()
+{
+    return g_Frame.reconstruction.x == 0u;
+}
+
+[numthreads(8, 8, 1)]
+void TraceLampLight(uint2 did : SV_DispatchThreadID)
+{
+    if (any(did >= g_Frame.dimensions.xy)) return;
+
+    float depth = g_Depth.Load(int3(did, 0));
+    uint count = g_Frame.localLightCount.x;
+    if (depth <= 0.0f || count == 0u)
+    {
+        g_LampDiffuse[did] = 0.0f;
+        g_LampSpecular[did] = 0.0f;
+        if (IsDenoisedByNrd())
+        {
+            g_LampDenoiseInput[did] = 0.0f;
+            g_LampDenoiseDirection[did] = 0.0f;
+        }
+        return;
+    }
+
+    LitSurface surface = SurfaceAt(did, depth);
 
     // Apart from the global illumination's and the reflections' rays from the same pixel.
     uint pixels = g_Frame.dimensions.x * g_Frame.dimensions.y;
@@ -154,6 +181,9 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 
     float3 diffuseLight = 0.0f, specularLight = 0.0f;
+    // For the denoiser: where the diffuse light comes from and how far, weighted by its luminance.
+    float3 lightDirections = 0.0f;
+    float lightDistances = 0.0f, weightSum = 0.0f;
     if (total > 0.0f)
     {
         PixelSurface shadowSurface = PixelSurfaceAt(did, surface.world, DecodeNormal(g_Normal.Load(int3(did, 0))));
@@ -184,9 +214,50 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
             float scale = (isBlocked ? 0.0f : transmittance) * total / (pickedWeight[k] * pickedCount);
             diffuseLight += diffuse * scale;
             specularLight += specular * scale;
+            float weight = luminance(diffuse * scale);
+            lightDirections += toLight * weight;
+            lightDistances += targetDistance * weight;
+            weightSum += weight;
         }
     }
 
     g_LampDiffuse[did] = float4(RemoveNaNs(diffuseLight) * g_Frame.nearFar.w, 0.0f);
     g_LampSpecular[did] = float4(RemoveNaNs(specularLight) * g_Frame.nearFar.w, 0.0f);
+    if (IsDenoisedByNrd())
+    {
+        float4 second;
+        float3 towards = weightSum > 0.0f ? normalize(lightDirections) : surface.normal;
+        g_LampDenoiseInput[did] = RELAX_FrontEnd_PackSh(RemoveNaNs(diffuseLight) * g_Frame.nearFar.w, weightSum > 0.0f ? lightDistances / weightSum : 0.0f, towards,
+            second, true);
+        g_LampDenoiseDirection[did] = second;
+    }
+}
+
+// The denoised lamps' light back into the light targets. The diffuse light is the denoiser's; the specular light is
+// the game's light shader's from where that light mostly comes, as much of it as the diffuse light there is: one lamp,
+// in a sense, at the light's own direction. Each lamp's own diffuse and specular scales are left out of it.
+[numthreads(8, 8, 1)]
+void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
+{
+    if (any(did >= g_Frame.dimensions.xy) || g_DenoiseViewZ[did] >= GI_LIGHT_DENOISING_RANGE) return;
+
+    float depth = g_Depth.Load(int3(did, 0));
+    if (depth <= 0.0f) return;
+
+    NRD_SG sg = RELAX_BackEnd_UnpackSh(g_LampDenoiseOutput[did], g_LampDenoiseDirectionOutput[did].xyz);
+    float3 diffuse = max(RemoveNaNs(NRD_SG_ExtractColor(sg)), 0.0f);
+    float3 specular = 0.0f;
+    if (any(diffuse > 0.0f))
+    {
+        LitSurface surface = SurfaceAt(did, depth);
+        float3 toLight = NRD_SG_ExtractDirection(sg);
+        float LN = dot(surface.normal, toLight);
+        float wrap = saturate(max(surface.translucencyFloor, surface.translucency * (1.0f - LN * LN) + LN));
+        // A floor on the wrap keeps a grazing light's specular from growing without bound.
+        float3 perDiffuse = GameSpecular(1.0f, surface, toLight, max(sg.normHitDist, 0.1f), 0.0f) / max(wrap, 0.1f);
+        specular = diffuse * min(RemoveNaNs(perDiffuse), 16.0f);
+    }
+
+    g_LampDiffuse[did] = float4(diffuse, 0.0f);
+    g_LampSpecular[did] = float4(specular, 0.0f);
 }
