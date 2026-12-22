@@ -118,15 +118,15 @@ const FeatureInfo& featureOf(Effect effect);
 bool& switchOf(Settings& settings, Effect effect);
 
 // How the game is lit, each step replacing the one before: the game's own light, the screen-space
-// effects, the ray-traced ones, and Ultra's traced reflections and light.
-enum class LightingStep : std::uint8_t { Game, ScreenSpace, RayTraced, Ultra, Count };
+// effects, and the ray-traced ones, with their reflections and direct lighting.
+enum class LightingStep : std::uint8_t { Game, ScreenSpace, RayTraced, Count };
 
 // The lighting effects a step switches on, beside those of the steps before it.
 std::span<const Effect> effectsAddedBy(LightingStep step);
 // Switches the step's lighting effects on and the others off. Ray traced keeps the screen-space effects
-// on beneath it, so each ray-traced effect switched off leaves its screen-space one; Ultra keeps both and
-// asks for DLSS Ray Reconstruction, which it needs, and leaving Ultra gives that back. The effects' own
-// settings (radius, strength, ray quality) stay as they are.
+// on beneath it, so each ray-traced effect switched off leaves its screen-space one. Each effect stays a
+// switch of its own: DLSS Ray Reconstruction is not asked for here. The effects' own settings (radius,
+// strength, ray quality) stay as they are.
 void applyLightingStep(Settings& settings, LightingStep step);
 // The furthest step with an effect on.
 LightingStep lightingStepOf(const Settings& settings);

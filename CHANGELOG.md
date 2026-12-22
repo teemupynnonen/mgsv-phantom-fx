@@ -10,6 +10,10 @@
   it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Direct lighting** still lights
   every lamp from the rays rather than falling back to the game's shaders. Without it, glass, mirrors and rivers keep
   the game's own reflections.
+- **Lighting Mode drops Ray traced: Ultra.** **Ray traced** now turns on traced reflections and direct lighting too, on any
+  GPU that traces rays: DLSS Ray Reconstruction is optional and no longer gates the mode. Reflections, Direct lighting, Sun
+  shadows, Lamp shadows, Bounce light and the rest stay switches of their own under it. Saved settings that ran Ultra show
+  as Ray traced with everything on.
 - **Self-lit surfaces is now a switch.** The strength slider under **Direct lighting** becomes an on/off switch: on,
   bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
   strength of 0 turns it off.

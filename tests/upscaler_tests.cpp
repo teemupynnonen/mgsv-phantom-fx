@@ -171,23 +171,20 @@ void lightingSteps()
     Settings settings{.upscaling = {.mode = Mode::Performance}, .hdr = {.on = true}};
     settings.globalIllumination.raysPerLightPixel = 4;
     applyLightingStep(settings, LightingStep::RayTraced);
-    expect(lightingStepOf(settings) == LightingStep::RayTraced && isLightingAsStep(settings) && settings.softShadows.on && !settings.rayTracedReflections.on
-            && !settings.directLighting.on,
-        "Ray traced keeps the screen-space effects on beneath it, with direct lighting and reflections off.");
+    expect(lightingStepOf(settings) == LightingStep::RayTraced && isLightingAsStep(settings) && settings.softShadows.on && settings.rayTracedReflections.on
+            && settings.directLighting.on,
+        "Ray traced keeps the screen-space effects on beneath it, with reflections and direct lighting on too.");
     expect(settings.upscaling.mode == Mode::Performance && settings.hdr.on && settings.globalIllumination.raysPerLightPixel == 4
             && !settings.upscaling.rayReconstruction && !settings.volumetricFog.on,
-        "A step keeps the upscaler, HDR, the fog and the effects' own settings.");
+        "A step keeps the upscaler, HDR, the fog and the effects' own settings, and does not ask for Ray Reconstruction.");
 
+    settings.rayTracedReflections.on = false;
+    expect(lightingStepOf(settings) == LightingStep::RayTraced && !isLightingAsStep(settings),
+        "An option switched off mixes the step, while the ray-traced effects stay on.");
+    settings.rayTracedReflections.on = true;
     settings.globalIllumination.on = false;
     expect(lightingStepOf(settings) == LightingStep::RayTraced && !isLightingAsStep(settings) && planEffects(settings, {}).runs(Effect::IndirectLight),
         "A ray-traced effect switched off mixes the step, and leaves its screen-space one running.");
-
-    applyLightingStep(settings, LightingStep::Ultra);
-    expect(settings.upscaling.rayReconstruction && planEffects(settings, {}).runs(Effect::RayTracedReflections) && planEffects(settings, {}).runs(Effect::DirectLighting),
-        "Ultra asks for Ray Reconstruction, which still denoises reflections and direct lighting.");
-
-    applyLightingStep(settings, LightingStep::RayTraced);
-    expect(!settings.upscaling.rayReconstruction && isLightingAsStep(settings), "Leaving Ultra gives back the Ray Reconstruction it asked for.");
 
     applyLightingStep(settings, LightingStep::Game);
     const auto plan = planEffects(settings, {});
@@ -228,7 +225,7 @@ void featuresDescribed()
         "One switch each turns the sun's and the lamps' soft and contact shadows on.");
 }
 
-// Every lighting effect on, as the Ultra step without path tracing switches them: each replacer takes the place of what it replaces.
+// Every lighting effect on, as the Ray traced step switches them: each replacer takes the place of what it replaces.
 void effectPlan()
 {
     Settings all;

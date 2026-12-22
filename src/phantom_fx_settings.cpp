@@ -188,23 +188,18 @@ bool& switchOf(Settings& settings, Effect effect)
 std::span<const Effect> effectsAddedBy(LightingStep step)
 {
     static constexpr Effect ScreenSpace[]{Effect::SoftShadows, Effect::SunContactShadows, Effect::AmbientOcclusion, Effect::IndirectLight};
-    static constexpr Effect RayTraced[]{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination};
-    static constexpr Effect Ultra[]{Effect::RayTracedReflections, Effect::DirectLighting};
+    static constexpr Effect RayTraced[]{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination,
+        Effect::RayTracedReflections, Effect::DirectLighting};
     switch (step)
     {
     case LightingStep::ScreenSpace: return ScreenSpace;
     case LightingStep::RayTraced: return RayTraced;
-    case LightingStep::Ultra: return Ultra;
     default: return {};
     }
 }
 
 void applyLightingStep(Settings& settings, LightingStep step)
 {
-    // Ultra asks for Ray Reconstruction, and leaving Ultra gives it back.
-    if (step == LightingStep::Ultra) settings.upscaling.rayReconstruction = true;
-    else if (settings.rayTracedReflections.on || settings.directLighting.on) settings.upscaling.rayReconstruction = Upscaling{}.rayReconstruction;
-
     EffectSwitches described;
     describe(settings, described);
     for (int index = 1; index < static_cast<int>(LightingStep::Count); ++index)

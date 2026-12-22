@@ -113,7 +113,7 @@ void describe(Upscaling& upscaling, SettingVisitor& visit)
             .label = "Ray Reconstruction",
             .tip = "DLSS Ray Reconstruction in place of DLSS: one NVIDIA model that cleans up the ray-traced light, reflections and shadows and "
                    "upscales. It runs while a ray-traced effect is on (bounce light, shadows, lights, reflections or direct lighting) and needs "
-                   "an NVIDIA RTX GPU. Ray traced: Ultra asks for it; the other ray-traced effects run without it.",
+                   "an NVIDIA RTX GPU. The ray-traced effects run without it too, denoised by NRD.",
             .visible = upscaling.upscaler == Upscaler::Dlss,
             .enabled = on,
             .isRaySetting = true});

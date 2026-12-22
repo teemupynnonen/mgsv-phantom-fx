@@ -146,7 +146,7 @@ private:
     std::map<std::string_view, int> values;
 };
 
-// Settings{} with `step` applied, so the Ray Reconstruction Ultra asks for is no change.
+// Settings{} with `step` applied.
 const Standards& standardsOf(LightingStep step)
 {
     static const auto described = [] {
@@ -513,18 +513,14 @@ struct StepText
 constexpr std::array<StepText, static_cast<std::size_t>(LightingStep::Count)> StepTexts{{
     {"Off", "Any GPU", "The game's own shadows and light."},
     {"Screen-space", "Any GPU", "Softer shadows and bounce light, from what is on screen."},
-    {"Ray traced", "A GPU that ray traces: NVIDIA RTX, AMD Radeon RX 6000 and newer, Intel Arc", "Shadows and bounce light traced through the whole scene."},
-    {"Ray traced: Ultra", "NVIDIA RTX, with DLSS", "Ray traced, plus traced reflections, sunlight and lamplight."},
+    {"Ray traced", "A GPU that ray traces: NVIDIA RTX, AMD Radeon RX 6000 and newer, Intel Arc", "Shadows, bounce light, reflections and direct lighting traced through the whole scene."},
 }};
 
-constexpr const char* UltraNeedsDlss = "Needs DLSS Ray Reconstruction. Under Image > Upscaler, pick DLSS and a mode other than Off.";
-
-// A step shows the items of the effects it adds. Ultra also shows bounce light's: path tracing needs
-// it, and replaces the other ray-traced effects.
+// A step shows the items of the effects it adds.
 bool isShownInStep(Effect effect, LightingStep step)
 {
     const auto added = effectsAddedBy(step);
-    return std::ranges::find(added, effect) != added.end() || (step == LightingStep::Ultra && effect == Effect::GlobalIllumination);
+    return std::ranges::find(added, effect) != added.end();
 }
 
 // What is switched off that `step` switches on, by the items' names: "Contact shadows and Bounce light (VB-SSGI)".
@@ -563,26 +559,17 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
     const auto step = lightingStepOf(wanted);
     const auto& text = StepTexts[static_cast<std::size_t>(step)];
     const bool isMixed = !isLightingAsStep(wanted);
-    const bool canRunUltra = wanted.upscaling.upscaler == Upscaler::Dlss && wanted.upscaling.mode != Mode::Off;
-    const bool isUltraStopped = step == LightingStep::Ultra && !canRunUltra;
     {
         const fxui::Item item({.id = ModeId.data(),
             .name = "Mode",
             .summary = text.description,
-            .keywords = "lighting step off screen-space ray traced ultra path tracing",
+            .keywords = "lighting step off screen-space ray traced reflections direct lighting path tracing",
             .isChanged = isMixed,
-            .state = isUltraStopped ? std::optional(State::NotRunning) : step == LightingStep::Game ? std::optional(State::Off) : std::nullopt,
-            .message = isUltraStopped ? UltraNeedsDlss : "",
+            .state = step == LightingStep::Game ? std::optional(State::Off) : std::nullopt,
             .ms = budget.total(static_cast<int>(Section::Lighting))});
 
         std::array<fxui::Option, static_cast<std::size_t>(LightingStep::Count)> options;
         for (std::size_t i = 0; i < options.size(); ++i) options[i] = {.label = StepTexts[i].label, .tip = StepTexts[i].description};
-        if (!canRunUltra)
-        {
-            auto& ultra = options[static_cast<std::size_t>(LightingStep::Ultra)];
-            ultra.enabled = false;
-            ultra.tip = UltraNeedsDlss;
-        }
         if (const int picked = fxui::itemChoice(static_cast<int>(step), options); picked >= 0) applyLightingStep(wanted, static_cast<LightingStep>(picked));
 
         if (item)
@@ -616,7 +603,7 @@ void drawLighting(Settings& wanted, const fxui::Budget& budget, const MenuFrame&
 
         return std::ranges::any_of(AllEffects, [&](Effect effect) { return std::string_view(featureOf(effect).menuId) == feature.menuId && isShown(effect); });
     });
-    if (fxui::isSearching() || step == LightingStep::RayTraced || step == LightingStep::Ultra) drawRays(wanted, frame);
+    if (fxui::isSearching() || step == LightingStep::RayTraced) drawRays(wanted, frame);
 }
 
 // "06:30" for a time in hours.
