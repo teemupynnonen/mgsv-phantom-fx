@@ -75,6 +75,17 @@ constexpr std::size_t ModelMatrix = 0x40, ModelResource = 0x118, ResourceHash = 
 // set (0x25BE00). The game's model handles show and hide it (0x2165F0: 0 shown, all set hidden).
 // Levels keep hidden copies of rocks and cliffs, in the visibility manager too.
 constexpr std::size_t ModelHiddenPasses = 0x1A4;
+constexpr std::size_t ModelBox = 0x80; // local box: minimum (x y z), maximum (x y z), as two float4
+// The model's local box (min, max), when its bytes are there and finite.
+std::optional<std::array<float, 8>> modelBox(uintptr_t model)
+{
+    std::array<float, 8> box{};
+    if (!readRaw(box.data(), model + ModelBox, sizeof(box))) return std::nullopt;
+    for (const int i : {0, 1, 2, 4, 5, 6})
+        if (!std::isfinite(box[i])) return std::nullopt;
+
+    return box;
+}
 constexpr std::uint32_t HiddenFromEveryPass = 0xFFFFFFFF;
 // A model's fade, 0 (gone) to 1 (as drawn); the constructor (0x1C77B0) sets 1. Watched 2026-10-27 in
 // Mother Base: models faded in from near 0 to 1 in about two seconds, and some near the camera dipped to
@@ -606,7 +617,8 @@ void snapshot()
 
     std::vector<scene_description::ModelInstance> instances;
     std::uint32_t others{}, leftOut{}, hidden{}, fadedOutModels{}, hidingGroups{}, listedOnly{}, notDrawn{}, unreadGroups{};
-    const auto place = [&](std::uint64_t hash, const float* matrix, std::uint64_t hiddenGroups, Rejection rejection) {
+    const auto place = [&](std::uint64_t hash, const float* matrix, std::uint64_t hiddenGroups, Rejection rejection,
+                           const std::optional<std::array<float, 8>>& box = std::nullopt) {
         const auto transform = transformOf(matrix);
         if (!transform)
         {
@@ -621,7 +633,14 @@ void snapshot()
             if (rejection == Rejection::None) rejection = Rejection::MeshGroupsHidden;
         }
 
-        instances.push_back({hash, *transform, hiddenGroups, rejection});
+        scene_description::ModelInstance instance{hash, *transform, hiddenGroups, rejection};
+        if (box)
+        {
+            instance.boxLow = {(*box)[0], (*box)[1], (*box)[2]};
+            instance.boxHigh = {(*box)[4], (*box)[5], (*box)[6]};
+            instance.hasBox = true;
+        }
+        instances.push_back(instance);
     };
 
 #if PHANTOM_FX_DEV_TOOLS
@@ -710,7 +729,7 @@ void snapshot()
                     continue;
                 }
 
-                place(*hash, matrixBuffer.data() + i, hiddenGroups, Rejection::None);
+                place(*hash, matrixBuffer.data() + i, hiddenGroups, Rejection::None, modelBox(*model));
             }
         }
         else if (*vtable == base + ModelVtable)
@@ -735,7 +754,7 @@ void snapshot()
 
             float matrix[16]{};
             const auto hash = rigidModel(owner);
-            if (hash && readRaw(matrix, owner + ModelMatrix, sizeof(matrix))) place(*hash, matrix, hiddenGroupsOf(owner), rejection);
+            if (hash && readRaw(matrix, owner + ModelMatrix, sizeof(matrix))) place(*hash, matrix, hiddenGroupsOf(owner), rejection, modelBox(owner));
             else ++leftOut;
         }
         else
@@ -770,7 +789,7 @@ void snapshot()
         if (!hash || (isHidden && !reveal.has(*hash)) || !readRaw(matrix, model + ModelMatrix, sizeof(matrix))) return;
 
         ++listedOnly;
-        place(*hash, matrix, hiddenGroupsOf(model), isHidden ? Rejection::HiddenFromEveryPass : Rejection::None);
+        place(*hash, matrix, hiddenGroupsOf(model), isHidden ? Rejection::HiddenFromEveryPass : Rejection::None, modelBox(model));
     };
 
     std::vector<scene_description::CharacterInstance> characters;

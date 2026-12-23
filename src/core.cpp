@@ -11,6 +11,8 @@
 #include <wrl/client.h>
 #include <cstdint>
 #include <exception>
+#include <format>
+#include <iterator>
 #include <mutex>
 #include <optional>
 #include <string>
@@ -41,18 +43,53 @@ void configureModules()
     hdr::configure(configuration);
 }
 
-// An unreadable adapter counts as NVIDIA's, which keeps the default.
-bool isNvidiaGPU(ID3D11Device* device)
-{
-    constexpr UINT Nvidia = 0x10DE;
+constexpr UINT Nvidia = 0x10DE;
 
+struct Gpu
+{
+    DXGI_ADAPTER_DESC description{};
+    LARGE_INTEGER driver{}; // The user-mode driver's version; zero when the adapter does not say
+};
+
+std::optional<Gpu> gpuOf(ID3D11Device* device)
+{
     ComPtr<IDXGIDevice> dxgiDevice;
     ComPtr<IDXGIAdapter> adapter;
-    DXGI_ADAPTER_DESC description{};
-    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) || FAILED(dxgiDevice->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&description)))
-        return true;
+    Gpu gpu;
+    if (FAILED(device->QueryInterface(IID_PPV_ARGS(&dxgiDevice))) || FAILED(dxgiDevice->GetAdapter(&adapter)) || FAILED(adapter->GetDesc(&gpu.description)))
+        return std::nullopt;
 
-    return description.VendorId == Nvidia;
+    if (FAILED(adapter->CheckInterfaceSupport(__uuidof(IDXGIDevice), &gpu.driver))) gpu.driver = {};
+    return gpu;
+}
+
+// Which GPU and driver a report came from, so a fault on one vendor's driver shows as such.
+std::string gpuLine(const Gpu& gpu)
+{
+    const auto& d = gpu.description;
+    char name[std::size(DXGI_ADAPTER_DESC{}.Description) * 3]{};
+    WideCharToMultiByte(CP_UTF8, 0, d.Description, -1, name, static_cast<int>(sizeof(name)), nullptr, nullptr);
+    const auto high = static_cast<std::uint32_t>(gpu.driver.HighPart);
+    const auto low = static_cast<std::uint32_t>(gpu.driver.LowPart);
+    const auto driver = gpu.driver.QuadPart ? std::format("{}.{}.{}.{}", high >> 16, high & 0xFFFF, low >> 16, low & 0xFFFF) : std::string("unknown");
+
+    return std::format("GPU: {} (vendor {}, device {}), {} MB video memory, driver {}.", name, hex(d.VendorId), hex(d.DeviceId),
+        d.DedicatedVideoMemory >> 20, driver);
+}
+
+// The upscaler and modes the settings ask for, after the first start's choice for the GPU. What actually starts, and
+// any fallback such as Ray Reconstruction's, is logged when it runs (upscaler.cpp): at attach none of it has yet.
+// Call with settingsMutex held.
+std::string upscalingLine()
+{
+    const auto& upscaling = settings.upscaling;
+    if (!isSupported) return "Upscaling: off, as this game build is not supported.";
+
+    const auto configured = upscaling.mode == upscaler::Mode::Off
+        ? std::string("off")
+        : std::format("{} {}{}", upscaler::label(upscaling.upscaler), upscaler::label(upscaling.mode, upscaling.upscaler),
+              upscaling.isRayReconstructionAsked() ? " with Ray Reconstruction" : "");
+    return std::format("Upscaling (configured): {}; frame generation {}.", configured, upscaler::label(settings.frameGeneration.mode));
 }
 
 void savePendingSettings(std::uint64_t settle)
@@ -117,19 +154,23 @@ void initialize(const std::filesystem::path& directory, bool supportedBuild) noe
     settings = unchanged(settings);
 
     configureModules();
-    log(std::string(upscaler::label(settings.upscaling.upscaler)) + " mode " + std::string(upscaler::label(settings.upscaling.mode, settings.upscaling.upscaler))
-        + (isSupported ? "." : "; this game build is not supported, so it stays off."));
 }
 
 void attach(ID3D11Device* device) noexcept
 {
-    // DLSS runs only on NVIDIA's GPUs; FSR on any.
-    if (!std::exchange(isFirstLaunch, false) || isNvidiaGPU(device)) return;
+    const auto gpu = gpuOf(device);
+    log(gpu ? gpuLine(*gpu) : std::string("GPU: the adapter cannot be read."));
 
     std::lock_guard lock(settingsMutex);
-    settings.upscaling.upscaler = upscaler::Upscaler::Fsr;
-    configureModules();
-    log("First start on a GPU other than NVIDIA's: FSR in place of DLSS.");
+    // DLSS runs only on NVIDIA's GPUs; FSR on any. An unreadable adapter keeps the default.
+    if (std::exchange(isFirstLaunch, false) && gpu && gpu->description.VendorId != Nvidia)
+    {
+        settings.upscaling.upscaler = upscaler::Upscaler::Fsr;
+        configureModules();
+        log("First start on a GPU other than NVIDIA's: FSR in place of DLSS.");
+    }
+
+    log(upscalingLine());
 }
 
 void detach() noexcept

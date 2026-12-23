@@ -53,9 +53,10 @@ static_assert(sizeof(ShaderOptions) % 16 == 0);
 struct Composition
 {
     bool softShadows{}, contactShadows{}, rayTracedShadows{};
-    // Path tracing lights the sun with the rays' shadow, and traces the reflections in place of the sky's
-    // (path_tracing.hpp), while it runs.
-    bool isPathTracing{};
+    // Direct lighting lights the sun with the rays' shadow (direct_lighting.hpp), and traced reflections take the
+    // sky's reflection's place (reflections.hpp), while they run.
+    bool isDirectLighting{};
+    bool isReflecting{};
     Sun sun;
     RayTracedShadows rayTraced;
     bool onlyContactShadows{}; // Diagnostics: the sun is shadowed by its contact shadows alone
@@ -66,7 +67,7 @@ struct Composition
     // carries the sun's direction to them.
     bool reliefShadows{};
 
-    bool any() const { return softShadows || contactShadows || rayTracedShadows || isPathTracing || sea || reliefShadows; }
+    bool any() const { return softShadows || contactShadows || rayTracedShadows || isDirectLighting || isReflecting || sea || reliefShadows; }
 };
 
 FrameLatch<Composition> latch;
@@ -79,9 +80,9 @@ std::atomic<bool> turnPattern{};
 std::mutex resourceMutex;
 ComPtr<ID3D11Device> device;
 // The game's sun shaders rebuilt: with and without the shadow map, each with and without the sky's
-// reflection (game_shaders::GameShader); then path tracing's, inside the shadow range and beyond it
-// (pathTracedOf).
-std::array<ComPtr<ID3D11PixelShader>, 6> replacements;
+// reflection (game_shaders::GameShader); then direct lighting's, inside the shadow range and beyond it,
+// each with and without the sky's reflection too (directLightingOf).
+std::array<ComPtr<ID3D11PixelShader>, 8> replacements;
 ComPtr<ID3D11Buffer> optionsBuffer;
 
 #if PHANTOM_DEV_SHADERS
@@ -116,10 +117,10 @@ std::size_t replacementOf(bool isShadowMapped, bool reflectsSky)
     return (isShadowMapped ? 2 : 0) + (reflectsSky ? 1 : 0);
 }
 
-// Path tracing's: the game's pass inside the shadow range has the clouds' shadow, beyond it none.
-std::size_t pathTracedOf(bool isShadowMapped)
+// Direct lighting's: the game's pass inside the shadow range has the clouds' shadow, beyond it none.
+std::size_t directLightingOf(bool isShadowMapped, bool reflectsSky)
 {
-    return 4 + (isShadowMapped ? 1 : 0);
+    return 4 + replacementOf(isShadowMapped, reflectsSky);
 }
 
 // Makes the shaders once, from their precompiled bytecode (compiled from source in a dev build); call with resourceMutex held. Returns false when they are unavailable.
@@ -139,7 +140,9 @@ bool ensurePipeline()
                 replacements[replacementOf(isShadowMapped, reflectsSky)] = pixelShader(device.Get(), shaders::SunLight[isShadowMapped][reflectsSky], "sun-light");
 
         for (const bool isInShadowRange : {true, false})
-            replacements[pathTracedOf(isInShadowRange)] = pixelShader(device.Get(), shaders::PathTraced[isInShadowRange], "sun-light-path-traced");
+            for (const bool reflectsSky : {true, false})
+                replacements[directLightingOf(isInShadowRange, reflectsSky)] =
+                    pixelShader(device.Get(), shaders::PathTraced[isInShadowRange][reflectsSky], "sun-light-path-traced");
 
         // Last, so it marks a complete pipeline.
         optionsBuffer = makeConstantBuffer(device.Get(), sizeof(ShaderOptions), "Creating the sun shadow options");
@@ -170,12 +173,14 @@ void reloadShadersIfSaved()
 
     try
     {
-        std::array<ComPtr<ID3D11PixelShader>, 6> made;
+        std::array<ComPtr<ID3D11PixelShader>, 8> made;
         for (const bool isShadowMapped : {true, false})
             for (const bool reflectsSky : {true, false})
                 made[replacementOf(isShadowMapped, reflectsSky)] = pixelShader(device.Get(), shaders::SunLight[isShadowMapped][reflectsSky], "sun-light");
         for (const bool isInShadowRange : {true, false})
-            made[pathTracedOf(isInShadowRange)] = pixelShader(device.Get(), shaders::PathTraced[isInShadowRange], "sun-light-path-traced");
+            for (const bool reflectsSky : {true, false})
+                made[directLightingOf(isInShadowRange, reflectsSky)] =
+                    pixelShader(device.Get(), shaders::PathTraced[isInShadowRange][reflectsSky], "sun-light-path-traced");
         replacements = std::move(made);
         log("Sun light pass shaders reloaded.");
     }
@@ -199,10 +204,15 @@ void writeOptions(ID3D11DeviceContext* context, const Composition& composition, 
     check(write(context, optionsBuffer.Get(), values), "Writing the sun shadow options");
 }
 
-// Path tracing lights this sun pass and traces its reflections: the main view's, while the rays run.
-bool isPathTraced(ID3D11DeviceContext* context)
+// Direct lighting lights this sun pass and traced reflections take the sky's: the main view's, while the rays run.
+bool isDirectLighting(ID3D11DeviceContext* context)
 {
-    return ray_tracing::isPathTracing() && viewportFillsTarget(context);
+    return ray_tracing::isDirectLighting() && viewportFillsTarget(context);
+}
+
+bool isReflecting(ID3D11DeviceContext* context)
+{
+    return ray_tracing::isReflecting() && viewportFillsTarget(context);
 }
 
 namespace
@@ -226,10 +236,13 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
 
     // The ray-traced shadow at the depth's size, once Direct3D 12 has traced one; until then the
     // game's shadows stay. The rays trace the main view only, not a smaller camera's (a mirror's).
-    // Path tracing shades the sun with the rays' shadow alone (path_tracing.hpp).
-    const bool isPathTracedPass = isPathTraced(context);
+    // Direct lighting shades the sun with the rays' shadow alone (direct_lighting.hpp).
+    const bool isDirectLightingPass = isDirectLighting(context);
+    const bool isReflectingPass = isReflecting(context);
+    // Traced reflections bring the sky's themselves, so the pass leaves its own out.
+    const bool leavesSkyOut = isReflectingPass && sun.reflectsSky;
     ID3D11ShaderResourceView* rayTraced{};
-    if ((composition.rayTracedShadows || isPathTracedPass) && depth && viewportFillsTarget(context))
+    if ((composition.rayTracedShadows || isDirectLightingPass) && depth && viewportFillsTarget(context))
     {
         const auto size = contact_shadow_trace::depthSize(depth.Get());
         rayTraced = ray_tracing::sunShadow(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
@@ -245,8 +258,8 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     }
 
     // Beyond the shadow range there is no shadow map to soften; the sea's sparkles reach past it.
-    if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isPathTracedPass && !composition.sea
-        && !reliefShadow)
+    if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isDirectLightingPass && !composition.sea
+        && !reliefShadow && !leavesSkyOut)
         return false;
 
     const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
@@ -256,22 +269,17 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     if (!ensurePipeline()) return false;
 
     bool isShadowMapped = sun.isShadowMapped;
-    // Path tracing's sun has the rays' shadow alone: no contact shadow to trace, nor to fail on and leave the
-    // game's sky reflection to add to the traced reflections.
+    // Direct lighting's sun has the rays' shadow alone: no contact shadow to trace. A trace that fails leaves the pass to
+    // the game, unless its sky reflection would add to the traced ones.
     ID3D11ShaderResourceView* contactShadow{};
-    if (composition.contactShadows && !isPathTracedPass)
+    if (composition.contactShadows && !isDirectLightingPass)
     {
-        if (!depth || !scene || !light)
-        {
-            logOnce("Shadows: a sun pass without its depth or constants keeps the game's shadows.");
-            return false;
-        }
-
-        contactShadow = sun_contact_shadows::trace(context, depth.Get(), *scene, *light);
-        if (!contactShadow) return false;
+        if (depth && scene && light) contactShadow = sun_contact_shadows::trace(context, depth.Get(), *scene, *light);
+        else logOnce("Shadows: a sun pass without its depth or constants keeps the game's shadows.");
+        if (!contactShadow && !leavesSkyOut) return false;
 
         // The diagnostics view lights everything as beyond the shadow range, with the trace's shadow.
-        if (composition.onlyContactShadows) isShadowMapped = false;
+        if (contactShadow && composition.onlyContactShadows) isShadowMapped = false;
     }
 
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
@@ -284,9 +292,9 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSGetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
     context->PSGetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
     context->PSGetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
-    // Path tracing reflects the sky itself (ray_tracing::reflection): its pass leaves the sky's reflection out,
-    // and while the rays have no shadow yet the game's pass draws without it.
-    const auto replacement = isPathTracedPass && rayTraced ? pathTracedOf(sun.isShadowMapped) : replacementOf(isShadowMapped, sun.reflectsSky && !isPathTracedPass);
+    // While direct lighting's rays have no shadow yet, the game's pass draws in its place.
+    const bool reflectsSky = sun.reflectsSky && !leavesSkyOut;
+    const auto replacement = isDirectLightingPass && rayTraced ? directLightingOf(sun.isShadowMapped, reflectsSky) : replacementOf(isShadowMapped, reflectsSky);
     context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
     context->PSSetShaderResources(ContactShadowSlot, 1, &contactShadow);
     context->PSSetShaderResources(RayTracedSlot, 1, &rayTraced);
@@ -356,7 +364,8 @@ void configure(const Configuration& configuration) noexcept
         .softShadows = configuration.effects.runs(Effect::SoftShadows),
         .contactShadows = configuration.effects.runs(Effect::SunContactShadows),
         .rayTracedShadows = configuration.effects.runs(Effect::RayTracedShadows),
-        .isPathTracing = configuration.effects.runs(Effect::PathTracing),
+        .isDirectLighting = configuration.effects.runs(Effect::DirectLighting),
+        .isReflecting = configuration.effects.runs(Effect::RayTracedReflections),
         .sun = configuration.settings.sun,
         .rayTraced = configuration.settings.rayTracedShadows,
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
@@ -414,8 +423,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         if (!isActive) return false;
 
         const auto composition = latch.frame();
-        // Indoors, the sky's specular alone: path tracing's reflections take its place.
-        if (sun->pass == GamePass::SkySpecular) return isPathTraced(context);
+        // Indoors, the sky's specular alone: traced reflections take its place.
+        if (sun->pass == GamePass::SkySpecular) return isReflecting(context);
 
         return drawSun(context, call, *sun, shader.object(), composition);
     }

@@ -1003,14 +1003,14 @@ OutputSizeDraw::OutputSizeDraw(ID3D11DeviceContext* drawing, Surface target, std
         for (const auto& input : inputs)
             if (!sets.texture(input.surface)) return;
 
-        ID3D11RenderTargetView* bound[std::size(targets)]{};
+        ID3D11RenderTargetView* bound[RenderTargetCount]{};
         drawing->OMGetRenderTargets(static_cast<UINT>(std::size(bound)), bound, depth.GetAddressOf());
         for (std::size_t i = 0; i < std::size(bound); ++i) targets[i].Attach(bound[i]);
 
         const auto gameTarget = textureDesc(targets[0].Get());
         if (!gameTarget.Width || !gameTarget.Height) return;
 
-        viewportCount = rectCount = static_cast<UINT>(std::size(viewports));
+        viewportCount = rectCount = static_cast<UINT>(ViewportAndScissorCount);
         drawing->RSGetViewports(&viewportCount, viewports);
         drawing->RSGetScissorRects(&rectCount, rects);
         drawing->PSGetConstantBuffers(0, 1, system.GetAddressOf());
@@ -1022,8 +1022,8 @@ OutputSizeDraw::OutputSizeDraw(ID3D11DeviceContext* drawing, Surface target, std
         }
 
         const double scaleX = static_cast<double>(surface->width) / gameTarget.Width, scaleY = static_cast<double>(surface->height) / gameTarget.Height;
-        D3D11_VIEWPORT scaledViewports[std::size(viewports)]{};
-        D3D11_RECT scaledRects[std::size(rects)]{};
+        D3D11_VIEWPORT scaledViewports[ViewportAndScissorCount]{};
+        D3D11_RECT scaledRects[ViewportAndScissorCount]{};
         scale(viewports, scaledViewports, viewportCount, scaleX, scaleY);
         scale(rects, scaledRects, rectCount, scaleX, scaleY);
         if (target == Surface::Scene) rememberScene(targets[0].Get());
@@ -1045,8 +1045,8 @@ OutputSizeDraw::~OutputSizeDraw()
 {
     if (!context) return;
 
-    ID3D11RenderTargetView* bound[std::size(targets)]{};
-    for (std::size_t i = 0; i < std::size(targets); ++i) bound[i] = targets[i].Get();
+    ID3D11RenderTargetView* bound[RenderTargetCount]{};
+    for (std::size_t i = 0; i < RenderTargetCount; ++i) bound[i] = targets[i].Get();
     context->OMSetRenderTargetsAndUnorderedAccessViews(static_cast<UINT>(std::size(bound)), bound, depth.Get(), 0, D3D11_KEEP_UNORDERED_ACCESS_VIEWS,
         nullptr, nullptr);
     context->RSSetViewports(viewportCount, viewports);

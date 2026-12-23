@@ -3,7 +3,7 @@
 
 #include "d3d11_helpers.hpp"
 #include "features/clouds/cloud_noise.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"

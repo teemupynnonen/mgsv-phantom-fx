@@ -5,33 +5,32 @@ namespace phantom_fx
 namespace
 {
 constexpr RayTracedLights Defaults{};
-constexpr SettingChoice Qualities[]{{1, "Low 1"}, {2, "Medium 2"}, {4, "High 4"}, {8, "Ultra 8"}};
-// Ray traced: Ultra (path tracing) lights the flashlights too.
-constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::PathTracing};
+constexpr SettingChoice Counts[]{{1, "1"}, {2, "2"}, {4, "4"}, {8, "8"}};
+// Direct lighting lights the flashlights too.
+constexpr Effect FlashlightsShownIn[]{Effect::RayTracedLights, Effect::DirectLighting};
 }
 
 void describe(RayTracedLights& lights, SettingVisitor& visit)
 {
     visit.feature(lights.on,
-        {.menuId = "rayTracedLights",
+        {.menuId = SunAndLampMenuId,
             .iniKey = "ray_traced_lights",
             .section = Section::Lighting,
             .name = "Lamp shadows",
             .tech = "RT",
-            .tag = "Experimental",
             .tip = "Every lamp, spot light and flashlight casts shadows from rays traced through the game's own scene, in place of the game's "
                    "shadow maps or none at all: most of the game's lights, the flashlights among them, light through walls and characters. "
                    "Lights without specular get the game's own. With bounce light on, their light bounces too. Needs a GPU that traces "
                    "rays (DXR 1.1).",
             .summary = "Lamps and flashlights cast real shadows and stop at walls.",
-            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness",
+            .keywords = "RT DXR ray-traced lights lamps ray quality flashlight brightness shadow rays ray count rays",
             .effect = Effect::RayTracedLights,
-            .replacedBy = Effect::PathTracing,
+            .replacedBy = Effect::DirectLighting,
             .needsSupportedBuild = true});
     visit.choice(lights.shadowRaysPerPixel,
         {.iniKey = "ray_quality",
-            .label = "Ray quality",
-            .choices = Qualities,
+            .label = "Shadow rays",
+            .choices = Counts,
             .tip = "Shadow rays a pixel for the lights' soft shadows, shared over the lights that reach it. More rays leave less noise for the "
                    "filter to smooth; the cost grows with them where lamps light the screen."});
     visit.slider(lights.flashlightBrightness,

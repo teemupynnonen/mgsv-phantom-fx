@@ -1,6 +1,7 @@
 #pragma once
 
 #include "passes/ray_tracing/gi_d3d12.hpp"
+#include "passes/ray_tracing/nrd_common.hpp"
 
 #include <d3d12.h>
 #include <array>
@@ -19,16 +20,7 @@ struct Instance;
 // and textures; the caller binds its own again afterwards.
 namespace phantom_fx::gi_denoiser
 {
-// The camera as NRD takes it: matrices for column vectors, stored by columns, the projections without
-// the upscaler's jitter (as NRD requires). The engine's view mirrors x (P00 < 0); the mirror moves from
-// the projection into the view, so the projection is the usual left-handed one and P x V is unchanged
-// (as camera::streamlineCamera does).
-struct Camera
-{
-    std::array<float, 16> viewToClip{}, previousViewToClip{}, worldToView{}, previousWorldToView{};
-    std::array<float, 2> jitter{}, previousJitter{}; // Where a pixel's sample lies from its centre, in the denoiser's pixels
-    bool restart{}; // A camera cut or a fresh start: the history goes
-};
+using Camera = nrd_common::Camera;
 
 // The textures a frame denoises, at the denoiser's size, all in the unordered access state, which
 // they are left in: the guides (motion, normal and roughness, view depth), the noisy light's two

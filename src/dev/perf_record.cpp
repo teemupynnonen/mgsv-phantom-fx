@@ -44,7 +44,7 @@ constexpr std::array<const char*, static_cast<std::size_t>(Pass::Count)> PassNam
     "SsgiPrefilter", "SsgiGather", "SsgiAccumulate", "SsgiFilter", "SsgiResolve",
     "FogPass", "SkyTables", "FogShadow", "FogScattering", "FogIntegration", "Sky",
     "SeaWaves", "SeaSurface", "WaterCaustics", "TerrainParallax", "ModelParallax", "CloudShadow", "Clouds",
-    "GiInputs", "GiProbeLight", "GiCombine", "GiWait", "LocalLights", "PathTracedLight",
+    "GiInputs", "GiProbeLight", "GiCombine", "GiWait", "LocalLights", "AddDirectLighting", "AddReflections",
     "RayTracedScene", "SunShadowRays", "SunShadowDenoiser", "LightShadowRays", "LightShadowFilter", "GiRays", "GiDenoiser", "Reflections", "LampLight",
     "HdrEncode", "HdrDecode", "HdrGrade"};
 static_assert(PassNames.back() != nullptr, "A pass has no name");

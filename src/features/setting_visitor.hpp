@@ -16,6 +16,10 @@ namespace phantom_fx
 // Developer (dev_tools.hpp).
 enum class Section : std::uint8_t { Lighting, Image, World, Camera, Sandbox, Budget, Diagnostics, Developer };
 
+// The item and budget line the sun's and lamps' traced shadows and traced light share (FeatureInfo::menuId):
+// one choice of Off, Shadows only or Traced light on it.
+inline constexpr const char* SunAndLampMenuId = "sunAndLampLight";
+
 struct FeatureInfo
 {
     // Its item's and its budget line's. A feature with the id of the one before it shares that one's
@@ -25,14 +29,12 @@ struct FeatureInfo
     Section section;
     const char* name;
     const char* tech{};
-    const char* tag{};
     const char* tip{};
     const char* summary{};
     const char* keywords{}; // More words the menu's search finds it by
     std::optional<Effect> effect;
     std::optional<Effect> replacedBy;
     std::optional<Effect> needs; // The effect it builds on: it runs only while that one runs
-    bool needsRayReconstruction{}; // And DLSS Ray Reconstruction asked for, its only denoiser
     bool needsSupportedBuild{};
 };
 
@@ -86,6 +88,7 @@ struct ChoiceInfo
     bool enabled{true};
     bool isRaySetting{}; // As a toggle's
     bool isItemValue{};  // The value on its item's line, for a feature without a switch
+    std::span<const Effect> shownIn; // Other features' items it shows in, when its own feature has none
 };
 
 class SettingVisitor

@@ -20,7 +20,6 @@ void describe(Clouds& clouds, SettingVisitor& visit)
             .iniKey = "clouds",
             .section = Section::World,
             .name = "Clouds",
-            .tag = "Experimental",
             .tip = "The game's cloud deck raymarched with far more steps than its own four, so the shapes hold together instead of "
                    "blurring into a grey sheet. It keeps the game's weather, its coverage and its wind, and lights the clouds with the "
                    "sun's phase and a powder edge. Off leaves the game's clouds.",

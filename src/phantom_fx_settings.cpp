@@ -188,23 +188,18 @@ bool& switchOf(Settings& settings, Effect effect)
 std::span<const Effect> effectsAddedBy(LightingStep step)
 {
     static constexpr Effect ScreenSpace[]{Effect::SoftShadows, Effect::SunContactShadows, Effect::AmbientOcclusion, Effect::IndirectLight};
-    static constexpr Effect RayTraced[]{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination};
-    static constexpr Effect Ultra[]{Effect::PathTracing};
+    static constexpr Effect RayTraced[]{Effect::RayTracedShadows, Effect::RayTracedLights, Effect::GlobalIllumination,
+        Effect::RayTracedReflections, Effect::DirectLighting};
     switch (step)
     {
     case LightingStep::ScreenSpace: return ScreenSpace;
     case LightingStep::RayTraced: return RayTraced;
-    case LightingStep::Ultra: return Ultra;
     default: return {};
     }
 }
 
 void applyLightingStep(Settings& settings, LightingStep step)
 {
-    // Ultra asks for Ray Reconstruction, and leaving Ultra gives it back.
-    if (step == LightingStep::Ultra) settings.upscaling.rayReconstruction = true;
-    else if (settings.pathTracing.on) settings.upscaling.rayReconstruction = Upscaling{}.rayReconstruction;
-
     EffectSwitches described;
     describe(settings, described);
     for (int index = 1; index < static_cast<int>(LightingStep::Count); ++index)
@@ -226,11 +221,38 @@ LightingStep lightingStepOf(const Settings& settings)
     return LightingStep::Game;
 }
 
-bool isLightingAsStep(const Settings& settings)
+SunAndLampLight sunAndLampLightOf(const Settings& settings)
+{
+    if (settings.directLighting.on) return SunAndLampLight::TracedLight;
+
+    return settings.rayTracedShadows.on || settings.rayTracedLights.on ? SunAndLampLight::ShadowsOnly : SunAndLampLight::Off;
+}
+
+void applySunAndLampLight(Settings& settings, SunAndLampLight light)
+{
+    settings.directLighting.on = light == SunAndLampLight::TracedLight;
+    settings.rayTracedShadows.on = settings.rayTracedLights.on = light != SunAndLampLight::Off;
+}
+
+Settings asLightingStep(const Settings& settings)
 {
     auto switched = settings;
-    applyLightingStep(switched, lightingStepOf(settings));
-    return switched == settings;
+    const auto step = lightingStepOf(settings);
+    applyLightingStep(switched, step);
+    if (step == LightingStep::RayTraced)
+    {
+        // The sun and lamps' choice stays as the settings have it, whichever shadows are on.
+        switched.directLighting.on = settings.directLighting.on;
+        switched.rayTracedShadows.on = settings.rayTracedShadows.on;
+        switched.rayTracedLights.on = settings.rayTracedLights.on;
+    }
+
+    return switched;
+}
+
+bool isLightingAsStep(const Settings& settings)
+{
+    return asLightingStep(settings) == settings;
 }
 
 Settings firstLaunchSettings()
@@ -239,7 +261,6 @@ Settings firstLaunchSettings()
     applyLightingStep(settings, LightingStep::ScreenSpace);
     settings.frameRate.unlocked = true;
     settings.volumetricFog.on = true;
-    settings.physicalSky.on = true;
 
     return settings;
 }
@@ -267,7 +288,7 @@ EffectPlan planEffects(const Settings& settings, const EffectConditions& conditi
     const auto on = [&](Effect effect) { return *described.switches[effect]; };
     const auto asksForNeeds = [&](Effect effect) {
         const auto& feature = featureOf(effect);
-        return (!feature.needs || on(*feature.needs)) && (!feature.needsRayReconstruction || settings.upscaling.isRayReconstructionAsked());
+        return !feature.needs || on(*feature.needs);
     };
     const auto replacerOf = [&](Effect effect) {
         std::optional<Effect> replacer;
@@ -322,10 +343,38 @@ Settings loadSettings(const std::filesystem::path& path)
     IniReader reader(values);
     describe(settings, reader);
 
+    // An older file that left these keys out keeps the defaults it had before they started on.
+    if (!values.contains("clouds")) settings.clouds.on = false;
+    if (!values.contains("clouds_quality")) settings.clouds.quality = CloudQuality::High;
+    if (!values.contains("pom")) settings.relief.on = false;
+
     // Until the physical sky had its own switch, Volumetric fog ran it with atmosphere_look=physical.
     if (!values.contains("physical_sky"))
         if (const auto look = values.find("atmosphere_look"); look != values.end())
             settings.physicalSky.on = settings.volumetricFog.on && trim(look->second) == "physical";
+
+    // Reflections and direct lighting shared one switch before they were split, and direct lighting had a
+    // path-traced name before it was renamed.
+    if (const auto old = values.find("path_tracing"); old != values.end())
+    {
+        bool wasOn{};
+        readFlag(trim(old->second), wasOn);
+        if (!values.contains("ray_traced_reflections")) settings.rayTracedReflections.on = wasOn;
+        if (!values.contains("direct_lighting") && !values.contains("path_traced_light")) settings.directLighting.on = wasOn;
+    }
+    if (const auto old = values.find("path_traced_light"); !values.contains("direct_lighting") && old != values.end())
+    {
+        bool wasOn{};
+        readFlag(trim(old->second), wasOn);
+        settings.directLighting.on = wasOn;
+    }
+    // Self-lit surfaces had a strength before they had a switch.
+    if (const auto old = values.find("path_traced_emission"); !values.contains("self_lit_surfaces") && old != values.end())
+    {
+        float strength = 1;
+        readFloat(trim(old->second), strength, 0, 4);
+        settings.directLighting.selfLit = strength > 0;
+    }
 
     return settings;
 }

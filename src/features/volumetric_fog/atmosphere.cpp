@@ -4,7 +4,7 @@
 #include "d3d11_helpers.hpp"
 #include "device_check.hpp"
 #include "features/hdr/hdr.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/volumetric_fog/atmosphere_shaders.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"

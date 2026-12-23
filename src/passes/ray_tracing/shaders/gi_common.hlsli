@@ -819,7 +819,7 @@ uint ShadowRayTowards(uint light)
 // Whether a hit stops a ray: one towards a light as the game's shadow maps would have it
 // (StopsShadowRay); any other ray passes what the game draws into its shadow maps alone (a stand-in,
 // GI_GEOMETRY_SHADOW_ONLY), as the camera never sees it, and a self-lit mesh while those give no light
-// (g_Frame.emission.x: without path tracing, or with its slider at 0): it would be a black hit.
+// (g_Frame.emission.x: without direct lighting or the reflections): it would be a black hit.
 bool IsShadowOnly(uint instance, uint geometry)
 {
     GIInstanceDesc desc = g_Instances[instance];
@@ -1271,9 +1271,15 @@ PixelSurface PixelSurfaceAt(uint2 pixel, float3 position, float3 gbufferNormal)
     float lengthSquared = dot(normal, normal);
     if (!(lengthSquared > 0.0f)) return surface;
 
+    // The triangle the hit names must hold the hit: on Intel Arc under Proton some hits name another triangle of their
+    // geometry (the terrain patches' up to 60 m away), and its rays shaded the rock and the road (2026-12-21). Within
+    // float error, not the search's window: that let a wrong triangle up to a metre off pass at 50 m.
+    float3 onTriangle = TrianglePoint(t, hit.barycentrics);
+    if (distance(onTriangle, g_Frame.eye.xyz + direction * hit.distance) > 0.01f + 0.001f * hit.distance) return surface;
+
     normal *= rsqrt(lengthSquared);
     surface.normal = dot(normal, direction) > 0.0f ? -normal : normal;
-    surface.position = TrianglePoint(t, hit.barycentrics);
+    surface.position = onTriangle;
     surface.isExact = true;
     surface.hit = hit;
 

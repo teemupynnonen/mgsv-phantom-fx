@@ -41,7 +41,7 @@ void recorded(std::uint64_t into, std::uint64_t from) noexcept;
 void forget(std::uint64_t contextOrList) noexcept;
 
 // ---- Immediate context ----
-// A light for the rays, with a masked spot's mask (the game's t4) for path tracing.
+// A light for the rays, with a masked spot's mask (the game's t4) for direct lighting.
 struct TracedLight
 {
     light_choice::LocalLight light;

@@ -537,6 +537,8 @@ def travel(destination, place=None, timeout=180.0, again=False):
 
 # The helicopter's cabin between missions, by map (TppDefine.SYS_MISSION_ID's *_HELI).
 CABINS = {40010, 40020, 40050}
+# Where a free roam is arrived at on foot, by its mission code: the DevKit's travel's spots (src/devkit/travel.cpp, Destinations).
+ARRIVALS = {30010: (1448.61, 337.787, 1466.4), 30020: (-510.73, 5.09, 1183.02), 30050: (9.1156, 8.7501, -42.4302)}
 
 
 def cabin(code=40050, timeout=120.0):
@@ -552,7 +554,19 @@ def cabin(code=40050, timeout=120.0):
             break
         run(["wait 30"])
 
-    clear = (f'lua local ok, err = pcall(function() TppMission.ReserveMissionClear{{missionClearType = TppDefine.MISSION_CLEAR_TYPE.FROM_HELISPACE, nextMissionId = {code}}} end)'
+    # Out to a free roam, on foot at its arrival spot, as the DevKit's travel arrives (src/devkit/travel.cpp): by helicopter
+    # the game flew the player in, a cutscene, and at Mother Base the copy's save holds one of the base's cutscenes for the next
+    # arrival (gvars.mbFreeDemoPlayNextIndex 31). Each played on every way out, and the scenario waited in them until it gave up
+    # (2026-12-17). The waiting cutscene is dropped: on foot, one waiting can stop Mother Base's loading.
+    on_foot = ""
+    if code in ARRIVALS:
+        x, y, z = ARRIVALS[code]
+        on_foot = (f"gvars.mbFreeDemoPlayNextIndex = 0 local reserve = TppMain.ReservePlayerLoadingPosition "
+                   f"TppMain.ReservePlayerLoadingPosition = function(...) TppMain.ReservePlayerLoadingPosition = reserve reserve(...) "
+                   f"if vars.missionCode ~= {code} then return end "
+                   f"TppPlayer.SetStartStatus(TppDefine.INITIAL_PLAYER_STATE.ON_FOOT) TppHelicopter.ResetMissionStartHelicopterRoute() "
+                   f"TppPlayer.SetInitialPosition({{{x}, {y}, {z}}}, 0) TppPlayer.SetMissionStartPosition({{{x}, {y}, {z}}}, 0) end ")
+    clear = (f'lua local ok, err = pcall(function() {on_foot}TppMission.ReserveMissionClear{{missionClearType = TppDefine.MISSION_CLEAR_TYPE.FROM_HELISPACE, nextMissionId = {code}}} end)'
              ' return tostring(ok) .. " " .. tostring(err)')
     # Each call in its own parentheses: mid-load they return nothing, and tostring() of nothing raises.
     state = 'lua vars.missionCode .. " " .. tostring((TppSequence.GetCurrentSequenceName())) .. " " .. tostring((TppMission.CheckMissionState()))'
@@ -742,7 +756,8 @@ def wait_for_scene(least=5000, timeout=90.0):
 def record_at(state, name):
     """The running copy at a case's or a scenario's spot, recorded there as the case `name`."""
     go_back(state)
-    wait_for_scene(least=500 if int(state.get("mission", 0)) in CABINS else 5000)
+    # The cabin drawn and lit held 391 instances (2026-12-17): at 500 its scenario waited for good.
+    wait_for_scene(least=200 if int(state.get("mission", 0)) in CABINS else 5000)
     weather = state.get("weather", "-1")
     sky = [f"clock {state['clock']}"] if "clock" in state else []
     sky.append("weather off" if weather.startswith("-1") else f"weather {weather}")

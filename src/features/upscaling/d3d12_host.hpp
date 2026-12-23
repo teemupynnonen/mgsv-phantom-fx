@@ -80,5 +80,7 @@ private:
     std::array<UINT64, ListsInFlight> submitted{};
     Microsoft::WRL::ComPtr<ID3D12GraphicsCommandList> list;
     UINT64 fenceValue{}, evaluations{};
+    bool submittedFirst{}; // A frame reached the queue: not the same as an evaluation having begun
+    bool removalLogged{};  // A removed device's reason is logged once, though every wait meets it again
 };
 }

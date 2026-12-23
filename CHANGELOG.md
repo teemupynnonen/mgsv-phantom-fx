@@ -2,6 +2,59 @@
 
 ## Unreleased
 
+- **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
+  another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
+  rivers kept the game's own reflections. Both releases are now recognised.
+- **Upscaling in borderless at a lower resolution now targets the chosen resolution.** When the game's window was larger than
+  the resolution set in its settings, the upscaler and the UI took the window's size as their output; they now follow the
+  chosen resolution, as DLAA and the game itself do, and the game stretches the frame to the window.
+- **Reflections are one ray by default, with Path-traced as a scalability option.** **Ray-traced** quality casts one ray a
+  pixel and shades its hit from the bounce light's cache, glowing surfaces or the sky, tracing more only where the
+  cache has nothing yet, so it
+  does not depend on Direct lighting, Self-lit surfaces or Steady rough reflections. **Path-traced** keeps the previous
+  multi-bounce reflections, reflections in reflections and bounced light inside them, and is where **Steady rough
+  reflections** now lives. Glass, mirrors and rivers' reflections use the same one-ray base and run with or without
+  Ray Reconstruction.
+- **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
+  and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
+  which live in the **Sun and lamp light** item. Ray-traced reflections no longer need a path
+  tracing mode; an old `path_tracing=1` turns both switches on.
+- **DLSS Ray Reconstruction is optional for reflections and traced light.** With it on, it denoises them; without
+  it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Traced light** still lights
+  every lamp from the rays rather than falling back to the game's shaders. Glass, mirrors and rivers' reflections are
+  traced and NRD-denoised too.
+- **Reflections and Traced light each work without the other.** With Traced light alone, surfaces keep the game's sky
+  reflections; with Reflections alone, the traced ones take their place.
+- **No more Experimental tags.** The outlined **Experimental** label is gone from Cloud, Bounce light, Sun shadows, Lamp
+  shadows, Reflections, Traced light and the sea; the effects are listed like the rest.
+- **Lighting Mode drops Ray traced: Ultra.** **Ray traced** now turns on traced reflections and traced light too, on any
+  GPU that traces rays: DLSS Ray Reconstruction is optional and no longer gates the mode. Reflections, Sun and lamp light,
+  Bounce light and the rest stay switches of their own under it. Saved settings that ran Ultra show as Ray traced with
+  everything on.
+- **Sun and lamp light is one item with one choice.** Under **Ray traced**, **Off / Shadows only / Traced light** replaces
+  the separate Sun shadows, Lamp shadows and Direct lighting switches, so the list no longer grows or shrinks with the
+  mode. **Shadows only** traces the sun's shadows and the lamps' (either can be unticked) while the game's shaders still
+  shade them; **Traced light** replaces both with traced shading (the old Direct lighting), so the difference between
+  traced shadows and traced light is explicit. **Traced light**'s settings show under it, and **Self-lit surfaces** is its
+  switch for glowing bulbs and signs lighting what is around them.
+- **Self-lit surfaces is now a switch.** The strength slider under **Traced light** becomes an on/off switch: on,
+  bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
+  strength of 0 turns it off.
+- **Lights can be moved inside their prefab.** A lamp's light often sits inside the fixture's mesh, behind the surface
+  the rays shade. The remastering tool's **Prefab** controls move the light in its model's local space, so every
+  placement of that prefab moves together, and the redrawn light, the ray-traced lights and their shadows and the
+  bounce all follow. Prefab rules can also set the prefab lamps' **Brightness** together. Mother Base's
+  green caged wall lamps now shine from their fixtures, on the wall around them as well as the floor.
+- **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
+  patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
+  end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
+  volumes hold still everywhere, and the lamps' bounds are worked out without it as before.
+- **Ray-traced shadows no longer draw stray dark triangles on Intel Arc.** Some ray hits there named the wrong
+  triangle, so a rock face or a patch of road took its shadow from somewhere else; those pixels now trace their
+  shadow from the surface the game drew.
+- **Ray-traced sun shadows now use NVIDIA's NRD shadow denoiser.** The sun's shadow rays go through NRD's SIGMA
+  denoiser, the same library the bounced light uses, instead of AMD's FidelityFX denoiser, so one denoiser library
+  handles both the bounced light and the sun's shadows.
 - **More ground patches in Afghanistan now have relief.** With Parallax Occlusion Mapping on, gravel, pebble and rocky
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
@@ -10,6 +63,17 @@
   few that hit something used to light their hit while the rest of the GPU's batch waited. Those hits are now gathered
   and lit together in full batches. At Afghanistan's free roam spawn (1440p DLAA, Ray Reconstruction) the frame went
   from 51.6 to 48.4 ms of GPU time. The light is the same.
+- **PhantomFX.log says more when the game freezes or crashes.** It now names your GPU, its driver and the upscaler
+  configured, logs each step of FSR's start, and records when the graphics driver loses the GPU and why, so a bug
+  report's log shows where things stopped.
+- **Africa's huts no longer shade their own sunlit roofs with ray-traced shadows.** The corrugated roof sheets were
+  missing from the ray-traced scene, so the sheets' shadow-casting copy darkened the roof under them in full sun.
+- **Ray counts are now named for what they count and come first.** **Bounce light** shows **Ray count**, **Lamp
+  shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
+  **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
+  GPUs.
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 
 ## 2.1.0
 
