@@ -123,9 +123,15 @@ void settingsPersist(const fs::path& root)
     expect(loadSettings(path).frameGeneration.mode == FrameGenerationMode::Off, "An unknown multiplier leaves frame generation off.");
 
     write(path, "# DLSS\r\nunknown=future\r\n mode = dlaa \r\npreset=13\r\nbroken\r\n");
-    expect(loadSettings(path) == Settings{.upscaling = {.mode = Mode::Dlaa, .dlssPreset = Preset::M}}, "CRLF, whitespace and unknown keys keep the valid fields.");
+    // As any older file, one without the Clouds and POM keys keeps them as they were.
+    const auto asOldFile = [](Settings settings) {
+        settings.clouds.on = settings.relief.on = false;
+        settings.clouds.quality = CloudQuality::High;
+        return settings;
+    };
+    expect(loadSettings(path) == asOldFile({.upscaling = {.mode = Mode::Dlaa, .dlssPreset = Preset::M}}), "CRLF, whitespace and unknown keys keep the valid fields.");
     write(path, "upscaler=xess\nmode=ultra\npreset=7\nsharpness=nan\ncustom_scale=inf\n");
-    expect(loadSettings(path) == Settings{}, "Unknown upscalers and modes, reserved presets and invalid numbers fall back to defaults.");
+    expect(loadSettings(path) == asOldFile({}), "Unknown upscalers and modes, reserved presets and invalid numbers fall back to defaults.");
     write(path, "sharpness=-1\n");
     expect(loadSettings(path).upscaling.sharpness == 0, "Negative sharpening turns it off.");
     write(path, "sharpness=7\n");

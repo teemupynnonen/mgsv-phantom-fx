@@ -148,6 +148,8 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 
     LitSurface surface = SurfaceAt(did, depth);
+    // Without shadows, so it has no noise for the denoiser to leave in the specular.
+    float shownDiffuse = 0.0f, shownHighlight = 0.0f;
 
     // Apart from the global illumination's and the reflections' rays from the same pixel.
     uint pixels = g_Frame.dimensions.x * g_Frame.dimensions.y;
@@ -172,6 +174,9 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
 
         float weight = luminance(diffuse + specular);
         total += weight;
+        float4 scales = g_Frame.localLights[i].scales;
+        shownDiffuse += luminance(diffuse);
+        shownHighlight += luminance(diffuse) * scales.x / max(scales.y, 1e-3f);
         [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
             if (k < pickedCount && random.rand() * total < weight)
             {
@@ -222,7 +227,9 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 
     g_LampDiffuse[did] = float4(RemoveNaNs(diffuseLight) * g_Frame.nearFar.w, 0.0f);
-    g_LampSpecular[did] = float4(RemoveNaNs(specularLight) * g_Frame.nearFar.w, 0.0f);
+    // In alpha, for ApplyLampDenoise: the lamps' highlight scales here, as much of each as its diffuse light.
+    float highlight = shownDiffuse > 0.0f ? shownHighlight / shownDiffuse : 0.0f;
+    g_LampSpecular[did] = float4(RemoveNaNs(specularLight) * g_Frame.nearFar.w, IsDenoisedByNrd() ? highlight : 0.0f);
     if (IsDenoisedByNrd())
     {
         float4 second;
@@ -235,7 +242,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
 
 // The denoised lamps' light back into the light targets. The diffuse light is the denoiser's; the specular light is
 // the game's light shader's from where that light mostly comes, as much of it as the diffuse light there is: one lamp,
-// in a sense, at the light's own direction. Each lamp's own diffuse and specular scales are left out of it.
+// in a sense, at the light's own direction, scaled by the lamps' highlight scales there.
 [numthreads(8, 8, 1)]
 void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
 {
@@ -256,7 +263,7 @@ void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
         // As a point: RELAX gives no distance back, and without a size it does not count.
         // A floor on the wrap keeps a grazing light's specular from growing without bound.
         float3 perDiffuse = GameSpecular(1.0f, surface, toLight, 1.0f, 0.0f) / max(wrap, 0.1f);
-        specular = diffuse * min(RemoveNaNs(perDiffuse), 16.0f);
+        specular = diffuse * min(RemoveNaNs(perDiffuse), 16.0f) * g_LampSpecular[did].a;
     }
 
     g_LampDiffuse[did] = float4(diffuse, 0.0f);

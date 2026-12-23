@@ -27,6 +27,11 @@
 - **Self-lit surfaces is now a switch.** The strength slider under **Traced light** becomes an on/off switch: on,
   bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
   strength of 0 turns it off.
+- **Lights can be moved inside their prefab.** A lamp's light often sits inside the fixture's mesh, behind the surface
+  the rays shade. The remastering tool's **Prefab** controls move the light in its model's local space, so every
+  placement of that prefab moves together, and the redrawn light, the ray-traced lights and their shadows and the
+  bounce all follow. Prefab rules can also set the prefab lamps' **Brightness** together. Mother Base's
+  green caged wall lamps now shine from their fixtures, on the wall around them as well as the floor.
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
@@ -50,6 +55,8 @@
   shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
   **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
   GPUs.
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 
 ## 2.1.0
 

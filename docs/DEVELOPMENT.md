@@ -1605,7 +1605,13 @@ memory at every draw, so a write to the pool shows at the next one. Zeroing the 
 the running game put out a floodlight panel and a wall lamp's bulb and they came back with the values; the light
 those lamps throw on the walls stayed, as it is a game light of its own (2026-11-01). The remastering tool
 (`src/remaster`, `src/dev/remaster`) stands on this, and tunes those game lights apart, by their place, where the add-on
-records their light draws (its README, "Lamps").
+records their light draws (its README, "Lamps"). A prefab rule there moves a lamp's light inside its prefab model
+("Prefabs"): `local_lights` converts the prefab's world offset into the light pass's view space and adds it to the
+recorded view-space `cPSSLight` position. A moved light takes no volume of the game's, which fits it only where the game has it: it shines over all
+its reach, stopped by the rays alone.
+`light_choice::forRays` then sees the moved world position, so the redrawn light, shadow rays, ray-traced lights and
+bounce all follow. Placements come from the scene snapshot (`remaster::setPrefabPlacements`).
+A light kind's rule finds spots by colour instead ("Light kinds") and can open their cone.
 
 - **The pool.** At `[0x2B743B0]`: its rows at `+0x8`, their number at `+0x10` (5248), those in use at `+0x14`, a slot
   for each row at `+0x20` (12 bytes: the next in its hash bucket at `+2`, its uses at `+4`, its state at `+8`). A handle
@@ -2141,7 +2147,8 @@ filters by the same weights. Left out of the denoiser, the share stayed a coin t
 got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
 packs it). `ApplyLampDenoise` then works the lamps' specular light out again from that direction, with the game's
 specular table, as much of it as the denoised diffuse light: one lamp, in a sense, at the light's mean direction,
-without each lamp's own diffuse and specular scales. The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
+scaled by the lamps' highlight scales at the pixel (weighted by their unshadowed diffuse light,
+so without noise). The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
 rivers' reflections still wait for Ray Reconstruction. The frames Ray Reconstruction denoised before take its noisy path
 (`kick_traces::KickTraces::isForReconstruction`, `ray_tracing::isForReconstruction`), while
 `isDirectLighting` and `isReflecting` run whether or not it is on. Primary visibility stays the G-buffer, as
@@ -2766,7 +2773,7 @@ Not handled yet: the same lights without specular, and the masked spots, which h
 
 ## Ground relief
 
-Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. Off by
+Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. On by
 default (`pom`, which switches the buildings' relief too; **Depth** is `pom_depth`, default 1, shared with the buildings, and **Distance** is `pom_distance`, shared with the buildings; the Diagnostics page's
 **Ground relief** view shows Ground, Heights, Offset or Repeat, not saved). Up close the stones and cracks of the ground's materials
 stand out of it and hide what lies behind them as the eye moves. The relief stands out of the mesh, the mesh its bottom: the march
