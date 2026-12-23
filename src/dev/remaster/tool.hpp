@@ -5,6 +5,7 @@
 #include "dev/remaster/marks.hpp"
 #include "dev/remaster/tool_hooks.hpp"
 
+#include <limits>
 #include <array>
 #include <cstdint>
 #include <optional>
@@ -136,6 +137,7 @@ struct PrefabCandidate
     float distance{}; // Metres from the lamp to the prefab's box (0 inside)
     float brightness{1}; // The prefab rule's strength
     bool hasRule{};
+    std::size_t ruleIndex{std::numeric_limits<std::size_t>::max()}; // Settles an exact tie as the game does
     std::array<float, 12> transform{}; // The placement picked for the model
 };
 
@@ -186,6 +188,8 @@ bool didSaveFail();
 //   undo, redo                           as Ctrl+Z and Ctrl+Y
 //   without 0|1                          holds the game without any rule, as the panel's V does
 //   rules                                every rule's label and state against the file, and how many are still under the one the tool gave
+//   kind <number> <forward> <down> <brightness> <wide 0|1>
+//                                        tunes a light kind's rule
 //   discard                              every rule back as the file has it, as the panel's Discard
 std::string runLine(std::string_view line);
 }

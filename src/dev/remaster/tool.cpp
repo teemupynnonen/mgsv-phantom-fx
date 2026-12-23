@@ -26,6 +26,7 @@
 #include <mutex>
 #include <set>
 #include <sstream>
+#include <tuple>
 #include <unordered_map>
 #include <utility>
 
@@ -122,6 +123,7 @@ std::uint64_t presents{};
 std::vector<Rule> savedRules;
 std::vector<LampRule> savedLamps;
 std::vector<PrefabRule> savedPrefabs;
+std::vector<LightKindRule> savedKinds;
 
 // The rules before each change, to undo and redo.
 struct Snapshot
@@ -129,6 +131,7 @@ struct Snapshot
     std::vector<Rule> rules;
     std::vector<LampRule> lamps;
     std::vector<PrefabRule> prefabs;
+    std::vector<LightKindRule> kinds;
 };
 std::vector<Snapshot> undoSteps, redoSteps;
 std::string lastChange;
@@ -318,7 +321,7 @@ std::uint16_t currentLocation()
 
 Snapshot snapshot()
 {
-    return {*rulesInForce(), *lampsInForce(), *prefabsInForce()};
+    return {*rulesInForce(), *lampsInForce(), *prefabsInForce(), *kindsInForce()};
 }
 
 // Before each change: a step to undo, unless it goes on the last one. A change of nothing named (a removal) is always a
@@ -352,6 +355,7 @@ void restore(Snapshot to)
 
     putLampsInForce(std::move(to.lamps));
     putPrefabsInForce(std::move(to.prefabs));
+    putKindsInForce(std::move(to.kinds));
     lastChange.clear();
     framesToRefresh = 0;
     ++restoreCount;
@@ -402,6 +406,7 @@ std::string hookTool() noexcept
     savedRules = *rulesInForce();
     savedLamps = *lampsInForce();
     savedPrefabs = *prefabsInForce();
+    savedKinds = *kindsInForce();
     try
     {
         loadMarks();
@@ -813,13 +818,14 @@ std::vector<PrefabCandidate> prefabCandidatesOf(const std::array<float, 3>& at)
         candidate.hasRule = rule != rules->end();
         if (rule != rules->end())
         {
+            candidate.ruleIndex = static_cast<std::size_t>(rule - rules->begin());
             candidate.offset = rule->offset;
             candidate.brightness = rule->brightness;
         }
     }
 
     std::ranges::sort(candidates, [](const PrefabCandidate& a, const PrefabCandidate& b) {
-        return a.distance != b.distance ? a.distance < b.distance : a.boxVolume < b.boxVolume;
+        return std::tie(a.distance, a.boxVolume, a.ruleIndex) < std::tie(b.distance, b.boxVolume, b.ruleIndex);
     });
     return candidates;
 }
@@ -1119,8 +1125,13 @@ std::size_t unsavedRules()
     const auto rules = rulesInForce();
     const auto lamps = lampsInForce();
     const auto prefabs = prefabsInForce();
+    const auto kinds = kindsInForce();
 
-    return static_cast<std::size_t>(std::ranges::count_if(paired(*rules, savedRules, isSameMaterialRule), isUnsaved)
+    // Kinds are only tuned, never added or removed, so they pair by place.
+    std::size_t unsavedKinds{};
+    for (std::size_t i = 0; i < kinds->size() && i < savedKinds.size(); ++i) unsavedKinds += (*kinds)[i] != savedKinds[i];
+
+    return unsavedKinds + static_cast<std::size_t>(std::ranges::count_if(paired(*rules, savedRules, isSameMaterialRule), isUnsaved)
         + std::ranges::count_if(paired(*lamps, savedLamps, isSameLampRule), isUnsaved)
         + std::ranges::count_if(paired(*prefabs, savedPrefabs, isSamePrefabRule), isUnsaved));
 }
@@ -1130,7 +1141,8 @@ void saveRules()
     const auto rules = rulesInForce();
     const auto lamps = lampsInForce();
     const auto prefabs = prefabsInForce();
-    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps, *prefabs, *kindsInForce()));
+    const auto kinds = kindsInForce();
+    hasSaveFailed = !writeFile(rulesFile(), writeRules(*rules, *lamps, *prefabs, *kinds));
     if (hasSaveFailed)
     {
         fxui::toast(Tone::Bad, "Materials not saved", rulesFile().string());
@@ -1140,6 +1152,7 @@ void saveRules()
     savedRules = *rules;
     savedLamps = *lamps;
     savedPrefabs = *prefabs;
+    savedKinds = *kinds;
     fxui::toast(Tone::Ok, "Materials saved", rulesFile().string());
 }
 
@@ -1181,7 +1194,7 @@ void discardUnsaved()
     if (!unsavedRules()) return;
 
     noteChange();
-    restore({savedRules, savedLamps, savedPrefabs});
+    restore({savedRules, savedLamps, savedPrefabs, savedKinds});
     fxui::toast(Tone::Ok, "Unsaved changes discarded", "Ctrl+Z brings them back");
 }
 
@@ -1195,7 +1208,7 @@ std::string runLine(std::string_view line)
     refreshLoaded();
 
     // The panel waits while the game shows without rules, and so do these: a rule is matched by the values the game holds.
-    constexpr std::string_view Edits[]{"set", "original", "lamp", "move", "moveat", "moveworldat", "reset", "compare", "undo", "redo", "discard"};
+    constexpr std::string_view Edits[]{"set", "original", "lamp", "move", "moveat", "moveworldat", "reset", "kind", "compare", "undo", "redo", "discard"};
     if (areRulesHeldOff() && std::ranges::find(Edits, command) != std::end(Edits)) return "error: the game is held without rules: without 0 first\n";
 
     if (command == "mark")
@@ -1310,6 +1323,7 @@ std::string runLine(std::string_view line)
         kind.down = down;
         kind.brightness = brightness;
         kind.isWide = isWide != 0;
+        noteChange(std::format("kind {}", number));
         putKindsInForce(std::move(kinds));
         return "light kind set\n";
     }
