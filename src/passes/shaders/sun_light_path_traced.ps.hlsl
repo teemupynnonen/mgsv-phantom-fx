@@ -1,4 +1,4 @@
-// Path tracing's sun beyond the shadow range.
+// Direct lighting's sun beyond the shadow range.
 #define SHADOW_MAP 0
 #define SKY_REFLECTION 0
 #define PATH_TRACED 1

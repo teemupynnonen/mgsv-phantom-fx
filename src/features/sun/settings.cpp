@@ -5,7 +5,7 @@ namespace phantom_fx
 namespace
 {
 constexpr Sun Defaults{};
-constexpr Effect ShownIn[]{Effect::RayTracedShadows, Effect::SoftShadows, Effect::GlobalIllumination, Effect::PathTracing};
+constexpr Effect ShownIn[]{Effect::RayTracedShadows, Effect::SoftShadows, Effect::GlobalIllumination, Effect::DirectLighting, Effect::RayTracedReflections};
 }
 
 void describe(Sun& sun, SettingVisitor& visit)

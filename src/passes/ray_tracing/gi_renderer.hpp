@@ -42,7 +42,7 @@ struct Textures
     ID3D11Texture2D* velocity{};
     DXGI_FORMAT velocityFormat{};
     ID3D11Texture2D* lightDebug{}; // R8G8B8A8_UNORM, the light's debug view (CompositeLight, LightDebugView); null while off
-    // Path tracing (reflections.hlsl): Ray Reconstruction's guides (ray_tracing::ReconstructionGuides), the reflected light
+    // Ray-traced reflections (reflections.hlsl): Ray Reconstruction's guides (ray_tracing::ReconstructionGuides), the reflected light
     // (R16G16B16A16_FLOAT, times the specular albedo and the exposure), its hit distance (R16_FLOAT) and the game's
     // reflection map from its hits (R16G16B16A16_FLOAT); null while off.
     ID3D11Texture2D* guideNormals{};
@@ -50,7 +50,7 @@ struct Textures
     ID3D11Texture2D* reflection{};
     ID3D11Texture2D* reflectionDistance{};
     ID3D11Texture2D* reflectionMap{};
-    // And its lamps (direct_light.hlsl): the material guides (the specular colour and the translucency; the light
+    // And direct lighting's lamps (direct_light.hlsl): the material guides (the specular colour and the translucency; the light
     // through the leaves' floor, F0 and the anisotropy; R8G8B8A8_UNORM), the game's specular table (64 x 256,
     // R8G8B8A8_UNORM), the masks' atlas (null without masks) and the lamps' diffuse and specular light
     // (R16G16B16A16_FLOAT); null while off.
@@ -134,7 +134,9 @@ struct Frame
     // Self-lit meshes' light: its scale from the game's units, and the most radiance one lights others with, so scaled;
     // what tunes each and a number that changes with it (scene_contents::GameScene).
     float emissionScale{}, emissionCap{};
-    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
+    bool selfLitLights{}; // Self-lit meshes light other surfaces diffusely (SampledEmitterLight, DiffuseRayEmission)
+    bool tracesRoughHits{}; // In path-traced mode, a rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
+    bool pathTracedReflections{}; // Reflections continue through bounces; without, one ray and the light cache (rayCounts.w)
     scene_description::SelfLightFilter selfLight{};
     std::uint64_t selfLightVersion{};
     // The game's shadow map range (cPSLight c8.x, c8.y, c6.x, and 1 once known) and the tangent of the sun's
@@ -152,8 +154,8 @@ struct Frame
     LightDebugView lightDebugView{}; // Diagnostics, with textures.lightDebug
     std::uint32_t lightRays{2}; // The light's rays a light pixel, 1 to 4 (TraceLight)
     std::uint32_t sunRays{1}; // The sun's shadow rays a pixel, 1 to 4 (TraceSunShadows)
-    std::uint32_t reflectionRays{1}; // Path tracing's reflection rays a pixel, 1 to 4 (TraceReflections, TraceSurfaceReflections)
-    std::uint32_t lampRays{2}; // Lights path tracing's lamps pick a pixel, 1 to 4 (TraceLampLight)
+    std::uint32_t reflectionRays{1}; // Reflections' rays a pixel, 1 to 4 (TraceReflections, TraceSurfaceReflections)
+    std::uint32_t lampRays{2}; // Lights direct lighting's lamps pick a pixel, 1 to 4 (TraceLampLight)
     bool usesShortLightRays{true}; // They look LightRayReach metres, not without end
     // The chosen lights, at most GI_MAX_LOCAL_LIGHTS, and the shadow rays a pixel they take.
     std::vector<LocalLight> localLights;

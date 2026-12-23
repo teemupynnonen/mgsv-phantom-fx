@@ -23,10 +23,10 @@
 #include "features/lamp_contact_shadows/lamp_contact_shadows.hpp"
 #include "features/depth_of_field/depth_of_field.hpp"
 #include "features/motion_blur/motion_blur.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/glass.hpp"
-#include "features/path_tracing/path_tracing.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/glass.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
@@ -98,7 +98,7 @@ void registerDrawOwners()
     drawOwners.add(10, "atmosphere", atmosphere::draw);
     drawOwners.add(20, "indirect light pass", indirect_light_pass::draw);
     drawOwners.add(30, "sun light pass", sun_light_pass::draw);
-    drawOwners.add(40, "path tracing", path_tracing::draw);
+    drawOwners.add(40, "reflections", reflections::draw);
     drawOwners.add(50, "sea", sea::draw);
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);
@@ -295,7 +295,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     ray_tracing::note(context, call, shader);
     atmosphere::note(context, call, shader);
     indirect_light_pass::note(context, call, shader);
-    path_tracing::note(context, call, shader);
+    reflections::note(context, call, shader);
     forward_surfaces::note(context, shader);
     sea::note(context, call, shader);
 

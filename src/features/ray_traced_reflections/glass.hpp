@@ -5,7 +5,7 @@
 
 #include <d3d11.h>
 
-// Glass and mirrors under path tracing (docs/DEVELOPMENT.md, "Forward surfaces: rivers, liquids and glass"). They are
+// Glass and mirrors under traced reflections (docs/DEVELOPMENT.md, "Forward surfaces: rivers, liquids and glass"). They are
 // drawn forward, after the G-buffer, so the kick's rays know nothing of them; and most are drawn among the particles,
 // after the game's reflection blend. While the reflections are traced, each of their draws leaves out what the game
 // reflects with - a small cube map or a mirror's painted picture - and is drawn again into the shared surface targets

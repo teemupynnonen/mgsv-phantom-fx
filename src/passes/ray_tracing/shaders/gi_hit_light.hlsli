@@ -567,12 +567,12 @@ bool IsAimedAt(uint instance, uint geometry)
     return false;
 }
 
-// What a diffuse ray takes of a self-lit mesh it meets: one the rays towards self-lit meshes aim at gives its diffuse
-// light that way, so only the others' light comes through the ray. The specular rays always take it: those
-// rays are what brings a self-lit mesh into a reflection.
+// What a diffuse ray takes of a self-lit mesh it meets: none while self-lit meshes light nothing (g_Frame.emission.z);
+// one the rays towards self-lit meshes aim at gives its diffuse light that way, so only the others' light comes
+// through the ray. The specular rays always take it: those rays are what brings a self-lit mesh into a reflection.
 float3 DiffuseRayEmission(HashGridCache_Visibility visibility, float3 emission)
 {
-    if (!any(emission > 0.0f) || IsAimedAt(visibility.instanceIndex, visibility.geometryIndex)) return 0.0f;
+    if (g_Frame.emission.z <= 0.0f || !any(emission > 0.0f) || IsAimedAt(visibility.instanceIndex, visibility.geometryIndex)) return 0.0f;
 
     return min(emission, g_Frame.emission.y);
 }

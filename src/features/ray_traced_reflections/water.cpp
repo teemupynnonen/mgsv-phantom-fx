@@ -1,11 +1,11 @@
 // Rivers and other liquids on Direct3D 11; water.hpp describes them. What they share with glass and mirrors - the surface
 // targets, the trace and the composite - is forward_surfaces'.
-#include "features/path_tracing/water.hpp"
+#include "features/ray_traced_reflections/water.hpp"
 
 #include "d3d11_helpers.hpp"
 #include "features/global_illumination/river_light.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "hresult.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
@@ -79,7 +79,7 @@ bool drawRiver(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call) 
         context->OMGetRenderTargets(1, target.GetAddressOf(), nullptr);
         const auto [width, height] = sizeOf(target.Get());
 
-        const bool isReflecting = path_tracing::isReflecting() && forward_surfaces::accepts(context);
+        const bool isReflecting = reflections::isTracingSurfaces() && forward_surfaces::accepts(context);
         const bool leavesShadowMap = unshadowedMap && (isReflecting || ray_tracing::sunShadow(width, height));
         if (!isReflecting && !leavesShadowMap)
         {

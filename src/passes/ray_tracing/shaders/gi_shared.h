@@ -216,8 +216,9 @@ struct GIFrameConstants
     float4 shadowRange;  // The game's shadow map range (cPSLight): x: centre depth (c8.x); y: start distance (c8.y); z: fade rate (c6.x); w: 1 once known
     float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start of the FidelityFX denoiser
     // Scalability: rays a pixel from the menu's ray-count choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
-    // y: path tracing's reflection rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: lights path tracing's lamps pick
-    // (TraceLampLight, 1 to 4); w: unused.
+    // y: reflections' rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: direct lighting's lamps pick
+    // (TraceLampLight, 1 to 4); w: 1 while reflections are path traced (continue through bounces), 0 for one hit
+    // shaded from the light cache (reflections.hlsl, ReflectedLight).
     uint4 rayCounts;
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
@@ -255,8 +256,8 @@ struct GIFrameConstants
     uint4 lightBinsX[GI_LIGHT_BINS_ACROSS];
     uint4 lightBinsY[GI_LIGHT_BINS_HIGH];
     uint4 lightBinsZ[GI_LIGHT_BINS_ACROSS];
-    // Self-lit meshes: x their light's scale from the game's units (the menu's strength times the light scale); y the
-    // most radiance one lights others with, so scaled. And those the rays aim at: x how many.
+    // Self-lit meshes: x their light's scale from the game's units; y the most radiance one lights others with, so
+    // scaled; z 1 while they light others diffusely (Direct lighting's switch). And those the rays aim at: x how many.
     float4 emission;
     uint4 emitterCount;
     uint4 closestRayFlags; // x: what closest-hit rays add to their flags (TraceClosest)

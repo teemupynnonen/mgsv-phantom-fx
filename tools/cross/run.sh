@@ -5,6 +5,7 @@
 #   tools/cross/run.sh setup                      download Windows SDK/MSVC (xwin), Linux DXC and the Windows SDK's fxc.exe/D3DCOMPILER_47 under /sdk
 #   tools/cross/run.sh configure [preset] [args...]  configure /build/<preset> (default: dev)
 #   tools/cross/run.sh build [preset] [args...]      build it
+#   tools/cross/run.sh test [preset] [args...]       build it and run its tests under Wine (ctest)
 #   tools/cross/run.sh shell                      a shell in the container
 #
 # The repo is mounted at /src, the toolchain downloads live in the named volume phantomfx-cross-sdk and the build tree
@@ -88,7 +89,7 @@ configure)
         preset="$1"; shift
         cmake -S /src -B "/build/$preset" -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE=/src/tools/cross/toolchain-windows.cmake \
-            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=OFF \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
             -DDXC_EXECUTABLE=/sdk/dxc/bin/dxc -DSHADERMAKE_DXC_PATH=/sdk/dxc/bin/dxc -DPHANTOM_FXC=/src/tools/cross/fxc \
             "$@"' _ "$preset" "${extra[@]}" "$@"
     ;;
@@ -99,12 +100,21 @@ build)
     "$0" shell bash -lc 'set -euo pipefail; preset="$1"; shift
         cmake --build "/build/$preset" "$@"' _ "$preset" "$@"
     ;;
+test)
+    shift
+    preset="${1:-dev}"
+    if [ $# -gt 0 ]; then shift; fi
+    "$0" shell bash -lc 'set -euo pipefail; preset="$1"; shift
+        cmake --build "/build/$preset" "$@"
+        # Wine lacks ID3D11Device::CreateFence, which d3d12_host opens its shared fence with.
+        ctest --test-dir "/build/$preset" --output-on-failure --no-tests=error -E "^d3d12_host$"' _ "$preset" "$@"
+    ;;
 shell)
     shift
     run "$@"
     ;;
 *)
-    sed -n '2,12p' "$0"
+    sed -n '2,13p' "$0"
     exit 2
     ;;
 esac
