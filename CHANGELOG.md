@@ -2,6 +2,13 @@
 
 ## Unreleased
 
+- **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`) keeps the scene
+  in 16-bit float from start, so the overlay's **HDR output** switch applies from the next frame: the colour space, the
+  grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in Windows first
+  and then in the game works without restarting. It is off by default: then the float scene starts only with HDR on, as
+  before, and SDR keeps the game's own 8-bit scene without the float scene's fog-banding fix (#242). With it, SDR writes
+  the 10-bit back buffer, which looked as before.
+
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
