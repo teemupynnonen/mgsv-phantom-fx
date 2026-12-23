@@ -1754,9 +1754,11 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   request only applies while the display size matches the one it was planned for, and with flag 4
   set the step is left alone and corrected on the next frame. A mode change therefore costs one
   rebuild, like a resolution change, and Off renders at native resolution again from the next frame.
-- **Plan.** At each present, for the upscaling modes: NGX's optimal render size for the swap chain
-  size and the mode (Custom: output x scale), rounded up to even as the engine rounds its own. Only
-  the mode, the custom scale and the output size make a new plan; the overlay applies the custom
+- **Plan.** At each present, for the upscaling modes: NGX's optimal render size for the output size
+  and the mode (Custom: output x scale), rounded up to even as the engine rounds its own. The output
+  size is the engine's chosen resolution when it has one; in borderless below the desktop resolution
+  it is the game's resolution, not the swap chain's, and the game stretches the frame to the window.
+  Only the mode, the custom scale and the output size make a new plan; the overlay applies the custom
   scale and the texture bias when their sliders are released, so a drag does not rebuild the
   targets every frame. The feature is created for render -> output with the mode's quality value.
   Jitter phases follow the ratio, `ceil(8 x (output / render)^2)` (32 at Performance).

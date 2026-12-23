@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Upscaling in borderless at a lower resolution now targets the chosen resolution.** When the game's window was larger than
+  the resolution set in its settings, the upscaler and the UI took the window's size as their output; they now follow the
+  chosen resolution, as DLAA and the game itself do, and the game stretches the frame to the window.
 - **Reflections are one ray by default, with Path-traced as a scalability option.** **Ray-traced** quality casts one ray a
   pixel and shades its hit from the bounce light's cache, glowing surfaces or the sky, tracing more only where the
   cache has nothing yet, so it

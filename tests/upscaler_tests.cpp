@@ -770,6 +770,14 @@ void planKeptForOtherSettings()
         "Another upscaler, mode, custom scale or output size makes a new plan.");
 }
 
+void outputReferenceFollowsChosenResolution()
+{
+    const auto same = outputReferenceSize({2880, 1920}, {2880, 1920}) == render_scale::Size{2880, 1920};
+    const auto borderless = outputReferenceSize({1440, 900}, {2880, 1920}) == render_scale::Size{1440, 900};
+    const auto fallback = outputReferenceSize({0, 0}, {2880, 1920}) == render_scale::Size{2880, 1920};
+    expect(same && borderless && fallback, "The upscaler and the UI follow the engine's chosen resolution, below or at the swap chain's size.");
+}
+
 void motionBlurStrength()
 {
     // The game's plugin gives its blur min(exposure x amount, 1).
@@ -1478,6 +1486,7 @@ int main()
         renderSizeNeverAboveOutput();
         customQualityFollowsScale();
         planKeptForOtherSettings();
+        outputReferenceFollowsChosenResolution();
         motionBlurStrength();
         jitterSequence();
         frameStartsAfterAnExecute();

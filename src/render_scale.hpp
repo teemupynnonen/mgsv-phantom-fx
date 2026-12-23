@@ -24,4 +24,7 @@ bool hooked() noexcept;
 void request(Size render, Size display) noexcept;
 // The size of the engine's scene targets now; {0, 0} before its first frame.
 Size current() noexcept;
+// The size the engine chose for itself: the game's resolution, before the add-on's request; {0, 0}
+// before its first frame.
+Size chosen() noexcept;
 }
