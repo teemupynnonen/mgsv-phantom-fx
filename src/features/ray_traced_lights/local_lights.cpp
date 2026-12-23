@@ -56,6 +56,8 @@ constexpr UINT VolumeBytes = 4096, VolumeVertexStart = 1024;
 
 // The game's lights with specular have a scale of 1; it is 0 for those without, as its flashlights.
 constexpr float AddedSpecular = 1.0f;
+// An opened spot stands a hand from its wall, where the highlight of a point is a glare the lamp's wide pane would not give.
+constexpr float WideSpecular = 0.05f;
 // 1 / the penumbra (penumbraScale) from which a shadow-mapped spot is a beam the game shines in from
 // outside through an opening (isBeam). The cells' moonlight has 100000; every other light in 13
 // captures had at most 66 (2026-10-24).
@@ -107,7 +109,19 @@ struct Light
     std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
     Volume volume; // None when it could not be copied: drawn over all its reach
     bool traced{}; // Given to the rays at the frame's kick: the share holds its shadow
+    bool isMoved{}; // Or opened, by a remastering rule
+    bool isWide{};  // Opened, to light the wall it hangs on too
 };
+
+// A world direction in the light pass's view space, the inverse of game_constants::toWorld's rotation.
+std::array<float, 3> worldToView(const SceneConstants& scene, const std::array<float, 3>& world)
+{
+    std::array<float, 3> view{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) view[column] += scene.view[row][column] * world[row];
+
+    return view;
+}
 
 // What a deferred context, then its command list, recorded: its lights, and whether it has a draw point
 // (noteDrawPoint).
@@ -334,10 +348,25 @@ std::optional<Light> noteOf(ID3D11DeviceContext* context, const GameLight* game)
     }
     else
     {
-        // A lamp the remastering rules tune (remaster/README.md, "Lamps").
+        // A lamp the remastering rules tune (remaster/README.md, "Lamps" and "Prefabs": its brightness and its prefab's
+        // move).
         auto& lamp = noted.drawn.light;
-        const float brightness = remaster::lampBrightness(game_constants::toWorld(noted.drawn.scene, lamp.position, 1), {lamp.color[0], lamp.color[1], lamp.color[2]});
-        for (auto& channel : lamp.color) channel *= brightness;
+        const auto at = game_constants::toWorld(noted.drawn.scene, lamp.position, 1);
+        const bool isSpot = game->shape == game_lights::Shape::Spot;
+        const auto change = remaster::lampChange(at, {lamp.color[0], lamp.color[1], lamp.color[2]},
+            isSpot ? std::optional(game_constants::toWorld(noted.drawn.scene, lamp.axis, 0)) : std::nullopt);
+        for (auto& channel : lamp.color) channel *= change.brightness;
+        const auto delta = worldToView(noted.drawn.scene, change.offset);
+        for (int i = 0; i < 3; ++i) lamp.position[i] += delta[i];
+        if (isSpot && change.isWide)
+        {
+            // Past any cosine, so the cone's term is 1 every way.
+            lamp.cutOffCosine = -2;
+            lamp.penumbraScale = 1;
+            lamp.coneExponent = 1;
+        }
+        noted.isWide = isSpot && change.isWide;
+        noted.isMoved = noted.isWide || change.offset != std::array<float, 3>{};
     }
 
     return noted;
@@ -484,6 +513,7 @@ void drawAgain(const Light& light)
         {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
+    if (light.isWide) constants.specularScale *= WideSpecular;
     check(write(immediate, passBuffer.Get(), pass), "Writing the lights' constants");
     check(write(immediate, sceneBuffer.Get(), drawn.scene), "Writing the lights' constants");
     check(write(immediate, lightBuffer.Get(), constants), "Writing the lights' constants");
@@ -885,7 +915,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto noted = noteOf(context, game);
         if (!noted) return false;
 
-        noted->volume = volumeOf(context, call);
+        // The game's volume fits the light where the game has it, and cuts a moved one off along its faces.
+        if (!noted->isMoved) noted->volume = volumeOf(context, call);
 
         // The lighting draw keeps its stencil work, without its light: no pixel shader.
         context->PSSetShader(nullptr, nullptr, 0);
