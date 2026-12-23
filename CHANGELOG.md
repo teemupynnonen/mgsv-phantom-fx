@@ -89,8 +89,9 @@
   about 3.3 ms a frame.
 
 - **The ray-traced scene's top level is built for tracing speed.** Every ray of global illumination, shadows and
-  reflections starts its search there, so a better-built top level should speed all of them up for a little more
-  build time each frame. The gain has not been measured in game yet. The image is the same.
+  reflections starts its search there, trading a little more build time each frame for faster traces. Measured in
+  game on Intel Arc B390 under Proton at Mother Base, the frame time stayed within the run-to-run drift. The image
+  is the same.
 
 ### Fixed
 
