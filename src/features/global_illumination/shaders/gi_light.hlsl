@@ -48,6 +48,12 @@ RWTexture2D<float4> g_Light_Denoised[2] : register(u12);    // u12, u13: NRD's O
 RWTexture2D<float4> g_Light_Partial : register(u14);        // A ray's light but its bounce's cache: rgb; w its hit distance
 RWTexture2D<uint4> g_Light_Path : register(u15);            // x its bounce hit's cell (kGI1_InvalidId for none); y its direction (packNormal);
                                                             // zw the bounce's throughput (packHalf4)
+// The first hits TraceLight hands to ShadeLightHits (GI_COUNTER_SHADED_HITS), a light pixel's worth of room: the hit
+// (HashGridCache_PackVisibility), and its light pixel's index (LIGHT_HIT_PIXEL_BITS), its ray and the pixel's rays less one.
+RWStructuredBuffer<float4> g_Light_Hits : register(u37);
+RWStructuredBuffer<uint> g_Light_HitPixels : register(u38);
+
+#define LIGHT_HIT_PIXEL_BITS 26u
 
 // The hit distance the denoiser gets for a ray that reaches the sky.
 #define MISS_DISTANCE 1000.0f
@@ -230,11 +236,70 @@ void PrepareGuides(uint2 did : SV_DispatchThreadID)
     g_Light_Motion[did] = float4(motion, depthChange, 0.0f);
 }
 
-// A light pixel's rays (the ray quality, 1, 2 or 4, twice on foliage): what each hits lit afresh, and its
-// bounce, the sky's light or a cache cell's. The first ray's cell takes the hit's light and gives its own
-// after the cache's update (ResolveLight); the others' cells give theirs as they stand, a frame old, and take none,
-// the cache's buffers holding a hit a light pixel. Their light is averaged; their directions, weighed by
-// it, give the denoiser's spherical harmonics (shorter than 1 where the rays' light spreads).
+// A first hit lit afresh: its own light from the sun and a light, and its bounce, the sky's light or the cache's at what it
+// reaches. Ray 0's bounce cell takes the hit's light and gives its own after the cache's update (ResolveLight), through
+// `path`, its light as it stands now in `afterUpdate`; the other rays' cells give theirs as they stand, a frame old, and take
+// none, the cache's buffers holding a hit a light pixel. `lightIndex` is the light pixel's, `rays` its rays.
+float3 ShadeLightHit(HashGridCache_Visibility visibility, uint ray, uint rays, uint lightIndex, inout Random random, inout uint4 path,
+    out float3 afterUpdate)
+{
+    afterUpdate = 0.0f;
+    float3 direction = visibility.direction;
+    HitMaterial material = HitMaterialOf(visibility, 0.0f, true);
+    float3 hitWorld = material.world, hitNormal = material.geometric, albedo = material.albedo;
+    float3 hitOrigin = LiftOffTriangle(hitWorld, hitNormal);
+    float tolerance = CopyTolerance(hitWorld);
+    float3 light = DiffuseRayEmission(visibility, material.emission);
+    if (!(g_Frame.lightRays.w & 2u)) light += HitOwnLight(material, -direction, hitOrigin, tolerance, random);
+    MaxDiagnostic(GI_COUNTER_MAX_ALBEDO, albedo);
+    MaxDiagnostic(GI_COUNTER_MAX_DIRECT, light);
+
+    // The Lambert BRDF over the cosine-weighted pdf is the albedo.
+    float weight;
+    float3 side = BounceSide(hitNormal, material.isLeaf, random, weight);
+    if (g_Frame.lightRays.w & 1u) return light;
+
+    float3 bounceDirection = mapToCosineHemisphere(random.rand2(), side);
+    float3 bounceOrigin = all(side == hitNormal) ? hitOrigin : LiftOffTriangle(hitWorld, side);
+    SceneHit bounce = TraceFromSurface(bounceOrigin, side, tolerance, bounceDirection, LightRayReach());
+    CountDiagnostic(GI_COUNTER_BOUNCE_HITS, bounce.hit);
+    float3 throughput = albedo * weight;
+    if (!bounce.hit) return light + throughput * SkyRadiance(bounceDirection);
+
+    float3 bounceHit = bounceOrigin + bounce.distance * bounceDirection;
+    uint tileIndex;
+    bool isNewTile;
+    uint cellIndex = HashGridCache_InsertCell(bounceHit, bounceDirection, bounce.distance, tileIndex, isNewTile);
+    CountDiagnostic(GI_COUNTER_FULL_BUCKETS, cellIndex == kGI1_InvalidId);
+    if (cellIndex == kGI1_InvalidId) return light;
+
+    HashGridCache_TouchCell(tileIndex, isNewTile);
+    float3 cell = HashGridCache_FilteredDirect(cellIndex) + HashGridCache_FilteredIndirect(cellIndex);
+    if (ray != 0) return light + throughput * cell;
+
+    uint index = HashGridCache_Keep(GI_COUNTER_VISIBILITY0, 0, VisibilityOf(bounce, bounceDirection), cellIndex, lightIndex);
+    HashGridCache_QueueLight(index, cellIndex);
+    path.x = cellIndex;
+    path.zw = packHalf4(float4(throughput / rays, 0.0f));
+    afterUpdate = throughput * cell;
+    return light;
+}
+
+// A slot of g_Light_Hits for each lane that asks, one counter add a wave. The lanes are counted before the first lane's
+// branch: inside it, it is the only lane.
+uint AppendLightHit()
+{
+    uint count = WaveActiveCountBits(true), first = 0;
+    if (WaveIsFirstLane()) InterlockedAdd(g_Counters[GI_COUNTER_SHADED_HITS], count, first);
+    return WaveReadLaneFirst(first) + WavePrefixCountBits(true);
+}
+
+// A light pixel's rays (the ray quality, 1, 2 or 4, twice on foliage). Where a ray gets away, or its hit takes its cell's
+// light, its light is known here. The first hit to light afresh is handed to ShadeLightHits, which runs those of every light
+// pixel in full waves: about two thirds of the light pixels hit nothing near, and a wave that lit its few hits here ran its
+// shadow rays and bounce with the rest of its lanes idle. A light pixel's later hits (foliage's second ray) are lit here
+// (ShadeLightHit). Their light is averaged; their directions, weighed by it, give the denoiser's spherical harmonics
+// (shorter than 1 where the rays' light spreads).
 [numthreads(8, 8, 1)]
 void TraceLight(uint2 did : SV_DispatchThreadID)
 {
@@ -264,6 +329,8 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
     if (g_Normal.Load(int3(pixel, 0)).w < 0.5f) rays *= 2u;
     float3 total = 0.0f, weightedDirection = 0.0f, firstDirection = 0.0f;
     float totalLuminance = 0.0f, totalDistance = 0.0f;
+    uint lightIndex = did.x + did.y * LightSize().x;
+    bool isHandedOff = false;
     for (uint ray = 0; ray < rays; ++ray)
     {
         float3 direction = MirrorAboveSurface(mapToCosineHemisphere(random.rand2(), normal), surface.normal);
@@ -328,60 +395,17 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
                 }
             }
 
-            // The hit's own light, from the sun and a light.
-            HitMaterial material = HitMaterialOf(visibility, 0.0f, true);
-            float3 hitWorld = material.world, hitNormal = material.geometric, albedo = material.albedo;
-            bool leaf = material.isLeaf;
-            float3 hitOrigin = LiftOffTriangle(hitWorld, hitNormal);
-            float tolerance = CopyTolerance(hitWorld);
-            light = DiffuseRayEmission(visibility, material.emission);
-            if (!(g_Frame.lightRays.w & 2u)) light += HitOwnLight(material, -direction, hitOrigin, tolerance, random);
-            MaxDiagnostic(GI_COUNTER_MAX_ALBEDO, albedo);
-            MaxDiagnostic(GI_COUNTER_MAX_DIRECT, light);
-
-            // Its bounce: the sky's light, or the cache's at what it reaches. The Lambert BRDF over the
-            // cosine-weighted pdf is the albedo.
-            float weight;
-            float3 side = BounceSide(hitNormal, leaf, random, weight);
-            if (g_Frame.lightRays.w & 1u)
+            totalDistance += hit.distance;
+            if (!isHandedOff)
             {
-                totalDistance += hit.distance;
-                total += light;
-                float rayLuminance = luminance(light);
-                weightedDirection += rayLuminance * direction;
-                totalLuminance += rayLuminance;
+                uint slot = AppendLightHit();
+                g_Light_Hits[slot] = HashGridCache_PackVisibility(visibility);
+                g_Light_HitPixels[slot] = lightIndex | (ray << LIGHT_HIT_PIXEL_BITS) | ((rays - 1u) << (LIGHT_HIT_PIXEL_BITS + 3u));
+                isHandedOff = true;
                 continue;
             }
-            float3 bounceDirection = mapToCosineHemisphere(random.rand2(), side);
-            float3 bounceOrigin = all(side == hitNormal) ? hitOrigin : LiftOffTriangle(hitWorld, side);
-            SceneHit bounce = TraceFromSurface(bounceOrigin, side, tolerance, bounceDirection, LightRayReach());
-            CountDiagnostic(GI_COUNTER_BOUNCE_HITS, bounce.hit);
-            float3 throughput = albedo * weight;
-            if (!bounce.hit) light += throughput * SkyRadiance(bounceDirection);
-            else
-            {
-                float3 bounceHit = bounceOrigin + bounce.distance * bounceDirection;
-                uint tileIndex;
-                bool isNewTile;
-                uint cellIndex = HashGridCache_InsertCell(bounceHit, bounceDirection, bounce.distance, tileIndex, isNewTile);
-                CountDiagnostic(GI_COUNTER_FULL_BUCKETS, cellIndex == kGI1_InvalidId);
-                if (cellIndex != kGI1_InvalidId)
-                {
-                    HashGridCache_TouchCell(tileIndex, isNewTile);
-                    float3 cell = HashGridCache_FilteredDirect(cellIndex) + HashGridCache_FilteredIndirect(cellIndex);
-                    if (ray == 0)
-                    {
-                        uint index = HashGridCache_Keep(GI_COUNTER_VISIBILITY0, 0, VisibilityOf(bounce, bounceDirection), cellIndex, did.x + did.y * LightSize().x);
-                        HashGridCache_QueueLight(index, cellIndex);
-                        path.x = cellIndex;
-                        path.zw = packHalf4(float4(throughput / rays, 0.0f));
-                        afterUpdate = throughput * cell;
-                    }
-                    else light += throughput * cell;
-                }
-            }
 
-            totalDistance += hit.distance;
+            light = ShadeLightHit(visibility, ray, rays, lightIndex, random, path, afterUpdate);
         }
 
         total += light;
@@ -394,8 +418,37 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
     total += rays * SampledEmitterLight(world, normal, origin, surfaceTolerance, random);
 
     path.y = packNormal(totalLuminance > 0.0f ? weightedDirection / totalLuminance : firstDirection);
+    // The handed-off ray's weight in the direction comes in ShadeLightHits, against these rays' (path.x is invalid until then, so
+    // ResolveLight reads no throughput from it).
+    if (isHandedOff) path.z = asuint(totalLuminance);
     g_Light_Partial[did] = float4(total / rays, totalDistance / rays);
     g_Light_Path[did] = path;
+}
+
+// The first hits TraceLight handed off, lit afresh (ShadeLightHit), each added to its light pixel's light and direction. A light
+// pixel hands off one hit at most, so nothing else writes its light here.
+[numthreads(64, 1, 1)]
+void ShadeLightHits(uint did : SV_DispatchThreadID)
+{
+    if (did >= g_Counters[GI_COUNTER_SHADED_HITS]) return;
+
+    uint packed = g_Light_HitPixels[did];
+    uint lightIndex = packed & ((1u << LIGHT_HIT_PIXEL_BITS) - 1u);
+    uint ray = (packed >> LIGHT_HIT_PIXEL_BITS) & 7u, rays = (packed >> (LIGHT_HIT_PIXEL_BITS + 3u)) + 1u;
+    uint2 lightPixel = uint2(lightIndex % LightSize().x, lightIndex / LightSize().x);
+    HashGridCache_Visibility visibility = HashGridCache_UnpackVisibility(g_Light_Hits[did]);
+    Random random = MakeRandom(lightIndex ^ 0x7F4A7C15u, g_FrameIndex);
+    uint4 path = g_Light_Path[lightPixel];
+    float otherLuminance = asfloat(path.z);
+    float3 afterUpdate;
+    float3 light = ShadeLightHit(visibility, ray, rays, lightIndex, random, path, afterUpdate);
+
+    float4 partial = g_Light_Partial[lightPixel];
+    g_Light_Partial[lightPixel] = float4(partial.rgb + light / rays, partial.w);
+    float rayLuminance = luminance(light + afterUpdate);
+    if (rayLuminance > 0.0f)
+        path.y = packNormal((otherLuminance * unpackNormal(path.y) + rayLuminance * visibility.direction) / (otherLuminance + rayLuminance));
+    g_Light_Path[lightPixel] = path;
 }
 
 // Teaches each mesh its mean albedo from the screen: a ray from the camera finds which mesh a pixel
