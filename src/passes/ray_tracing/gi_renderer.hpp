@@ -135,7 +135,8 @@ struct Frame
     // what tunes each and a number that changes with it (scene_contents::GameScene).
     float emissionScale{}, emissionCap{};
     bool selfLitLights{}; // Self-lit meshes light other surfaces diffusely (SampledEmitterLight, DiffuseRayEmission)
-    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
+    bool tracesRoughHits{}; // In path-traced mode, a rough surface's reflection traces its hits' light, not the cache's (reflections.hlsl)
+    bool pathTracedReflections{}; // Reflections continue through bounces; without, one ray and the light cache (rayCounts.w)
     scene_description::SelfLightFilter selfLight{};
     std::uint64_t selfLightVersion{};
     // The game's shadow map range (cPSLight c8.x, c8.y, c6.x, and 1 once known) and the tangent of the sun's

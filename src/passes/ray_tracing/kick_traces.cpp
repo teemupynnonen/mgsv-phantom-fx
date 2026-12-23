@@ -55,6 +55,6 @@ KickTraces tracesOf(const Asked& asked, const KickFacts& facts)
         .tracesSun = facts.hasSun && (asked.runsRayTracedShadows || direct),
         .tracesLight = asked.runsLight,
         .tracesReflections = tracesReflections,
-        .tracesGlass = tracesReflections && isForReconstruction && facts.hasGlassTargets};
+        .tracesGlass = tracesReflections && facts.hasGlassTargets};
 }
 }

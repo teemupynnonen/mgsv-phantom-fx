@@ -20,7 +20,7 @@ using gi_d3d12::ComPtr;
 using nrd_common::checkNrd;
 using nrd_common::createPool;
 
-constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2;
+constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2, Surface = 3;
 // The most dispatches a frame records on one denoiser; its first also clears every texture it keeps.
 constexpr UINT MaxDispatches = 128;
 // Half a second of history, a fast history of a tenth of it, as the global illumination's denoiser.
@@ -63,7 +63,8 @@ Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
     const UINT width = sizeX, height = sizeY;
     std::vector<nrd::DenoiserDesc> denoisers;
     if (signal == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR}, {Map, nrd::Denoiser::RELAX_SPECULAR_SH}};
-    else denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
+    else if (signal == Signal::Lamps) denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
+    else denoisers = {{Surface, nrd::Denoiser::RELAX_SPECULAR}};
 
     nrd::InstanceCreationDesc creation{};
     creation.denoisers = denoisers.data();
@@ -158,12 +159,17 @@ Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
         pointers.mapOutput = texture("Creating the reflection map's denoiser output");
         pointers.mapBlendOutput = texture("Creating the reflection map's denoiser output blend");
     }
-    else
+    else if (signal == Signal::Lamps)
     {
         pointers.lampInput = texture("Creating the lamps' denoiser input");
         pointers.lampDirection = texture("Creating the lamps' denoiser directions");
         pointers.lampOutput = texture("Creating the lamps' denoiser output");
         pointers.lampDirectionOutput = texture("Creating the lamps' denoiser output directions");
+    }
+    else
+    {
+        pointers.surfaceInput = texture("Creating the forward surfaces' denoiser input");
+        pointers.surfaceOutput = texture("Creating the forward surfaces' denoiser output");
     }
 }
 
@@ -184,6 +190,8 @@ void Denoiser::describe(gi_d3d12::Descriptors& d) const
     output(binding::LampDenoiseDirection, pointers.lampDirection);
     output(binding::LampDenoiseOutput, pointers.lampOutput);
     output(binding::LampDenoiseDirectionOutput, pointers.lampDirectionOutput);
+    output(binding::SurfaceDenoiseInput, pointers.surfaceInput);
+    output(binding::SurfaceDenoiseOutput, pointers.surfaceOutput);
 }
 
 D3D12_CPU_DESCRIPTOR_HANDLE Denoiser::cpuAt(UINT index) const
@@ -347,7 +355,8 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
         checkNrd(nrd::SetDenoiserSettings(*instance, Reflection, &relax), "Setting the reflections' denoiser settings");
         checkNrd(nrd::SetDenoiserSettings(*instance, Map, &relax), "Setting the reflection map's denoiser settings");
     }
-    else checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
+    else if (signal == Signal::Lamps) checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
+    else checkNrd(nrd::SetDenoiserSettings(*instance, Surface, &relax), "Setting the forward surfaces' denoiser settings");
 
     ID3D12DescriptorHeap* heaps[]{heap.Get()};
     list.SetDescriptorHeaps(1, heaps);
@@ -364,11 +373,14 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
             {{IN_SPEC_SH0, pointers.mapInput}, {IN_SPEC_SH1, pointers.mapBlend}, {OUT_SPEC_SH0, pointers.mapOutput}, {OUT_SPEC_SH1, pointers.mapBlendOutput}},
             frameSlot, dispatchIndex, constantOffset);
     }
-    else
+    else if (signal == Signal::Lamps)
         recordSignal(list, Lamps,
             {{IN_DIFF_SH0, pointers.lampInput}, {IN_DIFF_SH1, pointers.lampDirection}, {OUT_DIFF_SH0, pointers.lampOutput},
                 {OUT_DIFF_SH1, pointers.lampDirectionOutput}},
             frameSlot, dispatchIndex, constantOffset);
+    else
+        recordSignal(list, Surface, {{IN_SPEC_RADIANCE_HITDIST, pointers.surfaceInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.surfaceOutput}}, frameSlot,
+            dispatchIndex, constantOffset);
 
     // Everything back to the unordered access state for the next frame and the caller.
     std::vector<D3D12_RESOURCE_BARRIER> barriers;

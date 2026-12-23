@@ -1,10 +1,14 @@
-// Ray-traced reflections (docs/DEVELOPMENT.md, "Ray-traced reflections"): g_Frame.rayCounts.y rays from every render pixel (one by default) along a reflection its surface's roughness
-// spreads (GGX's visible normals), averaged.
-// On a rough surface the reflection is a faint blur: its ray's hit takes its light from the light cache (CachedLight),
-// one ray a pixel. On a glossy one its hit has its material (HitMaterialOf): the sun, a light and a self-lit mesh
-// afresh, then a choice by their shares between its specular lobe, whose ray goes on the same way where it is glossy
-// too (a reflection in a reflection), and its diffuse one, whose ray ends the path at the sky's light or the light
-// cache. A ray that gets away takes the sky as the game draws it (SkySeen). The light goes out times the surface's
+// Ray-traced reflections (docs/DEVELOPMENT.md, "Ray-traced reflections and direct lighting"): g_Frame.rayCounts.y
+// rays from every render pixel (one by default) along a reflection its surface's roughness spreads (GGX's visible
+// normals), averaged.
+// In Ray-traced mode (g_Frame.rayCounts.w = 0) each ray stops at its first hit, which takes its light from the
+// light cache (CachedLight) or its own glow (a self-lit mesh). Only a hit the cache has nothing for, one no ray has
+// lit yet or nearer than a cell is wide, is shaded afresh as the diffuse rays shade theirs.
+// In Path-traced mode (g_Frame.rayCounts.w = 1) the hit has its material (HitMaterialOf): the sun, a light and a
+// self-lit mesh afresh (HitOwnLight), then a choice by their shares between its specular lobe, whose ray goes on
+// the same way where it is glossy too (a reflection in a reflection), and its diffuse one, whose ray ends the
+// path at the sky's light or the light cache.
+// A ray that gets away takes the sky as the game draws it (SkySeen). The light goes out times the surface's
 // specular albedo (the Ray Reconstruction guide) and the exposure, for the resolve to add to the game's specular
 // light, and the first hit's distance goes to Ray Reconstruction to move the reflection with what it reflects. A ray
 // that hit something also writes the game's reflection map, which its blend reads as it reads the screen-space one's.
@@ -183,16 +187,21 @@ SceneHit TraceReflectionRay(inout float3 origin, inout float3 normal, inout floa
     return hit;
 }
 
-// The light along a ray from a surface: at each hit its own light (HitOwnLight), and what it reflects: its
-// specular lobe's ray, or its diffuse lobe's, which ends at the sky's light or the cache as it stands. From a rough
-// surface (`isRough`) the first ray looks as far as the light's rays (LightRayReach) and its hit's light comes from the
-// cache where it has any. `cone` as PixelCone gives it, which
-// reads the hits' textures as sharp as the ray shows them.
+// The light along a ray from a surface. In Ray-traced mode (rayCounts.w = 0): its first hit, lit from the
+// light cache or its own glow, and shaded matte where the cache has nothing. In Path-traced mode: at each hit its own light (HitOwnLight), and what it
+// reflects: its specular lobe's ray, or its diffuse lobe's, which ends at the sky's light or the cache as it stands.
+// From a rough surface (`isRough`) the first ray looks as far as the light's rays (LightRayReach) and its hit's light
+// comes from the cache where it has any. `cone` as PixelCone gives it, which reads the hits' textures as sharp as the
+// ray shows them.
 float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 direction, float2 cone, bool isRough, inout Random random, out float hitDistance)
 {
     hitDistance = SkyHitDistance;
     float3 light = 0.0f, throughput = 1.0f;
     float travelled = 0.0f;
+    bool isPathTraced = g_Frame.rayCounts.w != 0u;
+    // Whether the first hit's light comes from the cache. A rough surface's does unless the menu traces it
+    // (reconstruction.w): more precise, at the cost of a trace per hit.
+    bool takesCache = !isPathTraced || (isRough && !g_Frame.reconstruction.w);
     for (uint ray = 1; ray <= SpecularRays; ++ray)
     {
         // A rough surface's blur takes no more from far off than the diffuse rays do, which stop at their reach and take the
@@ -205,14 +214,13 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         if (ray == 1) hitDistance = min(travelled, SkyHitDistance);
         uint hitFlags = g_Geometries[FirstGeometry(g_Instances[hit.instance]) + hit.geometry].flags;
         float3 cached;
-        // Unless the menu traces them (reconstruction.w): more precise, at the cost of a trace per hit.
-        if (ray == 1 && isRough && !g_Frame.reconstruction.w && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
+        if (ray == 1 && takesCache && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
 
         HashGridCache_Visibility visibility = VisibilityOf(hit, direction);
-        // Where the cache has nothing for a rough surface's hit, it is shaded as the diffuse rays shade theirs: under the blur its
+        // Where the cache has nothing for a Ray-traced or a rough surface's hit, it is shaded as the diffuse rays shade theirs: under the blur its
         // specular light and normal map do not show, and matte it reads neither, may leave out a dim sun's ray (SunRayChance)
         // and ends at its diffuse bounce, with no specular ray of its own.
-        HitMaterial material = HitMaterialOf(visibility, cone.x + travelled * cone.y, ray == 1 && isRough);
+        HitMaterial material = HitMaterialOf(visibility, cone.x + travelled * cone.y, ray == 1 && (isRough || !isPathTraced));
         light += throughput * material.emission;
         if (material.isSelfLit) return light;
 

@@ -19,12 +19,12 @@ struct Instance;
 
 // NVIDIA's Real-Time Denoisers (NRD) on the ray-traced scene's Direct3D 12 device for the traced light DLSS Ray
 // Reconstruction does not denoise (docs/DEVELOPMENT.md, "Ray-traced reflections and direct lighting"): RELAX's
-// specular denoiser on the reflections and the game's reflection map, and its diffuse SH denoiser on direct
+// specular denoiser on the reflections (glass, mirrors and water's too) and the game's reflection map, and its diffuse SH denoiser on direct
 // lighting's lamps, with the guides they share.
 namespace phantom_fx::radiance_denoiser
 {
 // What a denoiser takes. Each has an NRD instance, and so a history, of its own: one that pauses restarts alone.
-enum class Signal { Reflections, Lamps };
+enum class Signal { Reflections, Lamps, Surfaces };
 
 // The guides the denoisers share, in the unordered access state between their dispatches.
 class Guides
@@ -61,6 +61,8 @@ struct Textures
     ID3D12Resource* lampDirection{};    // Its second output: where that light comes from
     ID3D12Resource* lampOutput{};       // RELAX_BackEnd_UnpackSh
     ID3D12Resource* lampDirectionOutput{};
+    ID3D12Resource* surfaceInput{};     // RELAX_FrontEnd_PackRadianceAndHitDist: what glass, mirrors and water reflect
+    ID3D12Resource* surfaceOutput{};    // RELAX_BackEnd_UnpackRadiance
 };
 
 class Denoiser

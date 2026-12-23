@@ -185,7 +185,7 @@ and are handed over: once, a context starting empty after its finish or at a gon
 run inside a deferred context joining its notes in the order they run, a forgotten list, notes expiring
 at the fourth present, the next frame recorded during a present, and the lists waiting at the kick.
 `tests/kick_traces_tests.cpp`: what a kick traces, from settings through the effect plan and what the kick
-finds: traced light keeping the rays of what it replaces, reflections on their own and waiting for Ray Reconstruction, the lamps waiting
+finds: traced light keeping the rays of what it replaces, reflections on their own, with and without Ray Reconstruction, the lamps waiting
 for the game's tables, a kick without a sun or lights, a cost measurement leaving the light out, the scene
 view and the glass's targets. `tests/shared_textures_tests.cpp`: a shared output on a WARP device: nothing to
 read until written, the same size keeping what it holds, a new size or a replaced texture leaving it unwritten.
@@ -331,7 +331,7 @@ what draws it, when that is the feature's own.
 | `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12, with the old AMD FidelityFX path kept for the live comparison (`shaders/gi_shadow_ffx.hlsl`, `shaders/gi_shadow_filter.hlsl`). `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
 | `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces") |
 | `global_illumination/` | `river_light.*`: a river's own light under the global illumination. `gi_light.*`, `shaders/gi_light.hlsl`: the light on Direct3D 12, its rays, the denoiser's inputs and the render size (see "Global illumination"); their hits' light and the hash grid cache in `passes/ray_tracing/shaders/gi_hit_light.hlsli`. `gi_denoiser.*`: NVIDIA NRD's RELAX denoiser without NRI. `gi_lighting.*`: the game's sky and sun in the light's terms. `light_combine.*`: the traced light in place of the game's probe light at the resolve |
-| `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), while DLSS Ray Reconstruction denoises. `sky_capture.*`: the game's sky drawn again for the rays |
+| `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays, quality and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), with or without Ray Reconstruction. `sky_capture.*`: the game's sky drawn again for the rays |
 | `direct_lighting/` | `settings.*`: Traced light's settings under **Sun and lamp light**, lamp rays and self-lit surfaces. `direct_lighting.*`: the lamps' light added at the draw point and the masks' atlas (see "Ray-traced reflections and direct lighting"). `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`: those draws. `lamp_rays.*`: its passes on Direct3D 12. `shaders/direct_light.hlsl`: the point and spot lights, and their light back from `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off |
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
@@ -446,7 +446,7 @@ A new lighting effect takes:
 
 1. Its folder in `src/features/`: `settings.cpp` and `settings.hpp` with its settings and
    `describe()`, which gives their `PhantomFX.ini` keys, ranges, controls and menu text, and what
-   the effect replaces or builds on (`needs`, `needsRayReconstruction`: it runs only while that runs); and what draws it. The settings file goes in `PHANTOM_FX_FEATURES` and the
+   the effect replaces or builds on (`needs`: it runs only while that runs); and what draws it. The settings file goes in `PHANTOM_FX_FEATURES` and the
    renderer's in `add_library` (`CMakeLists.txt`), its settings in `Settings` and `forEachFeature`
    (`src/phantom_fx_settings.hpp`), and its `Effect` in the lighting step that switches it on (`effectsAddedBy`):
    the step's menu shows its item. Two effects the player switches as one, such as the
@@ -2137,7 +2137,12 @@ reflections, with its own switch like the other ray-traced effects; **Sun and la
 (`ray_traced_shadows`, `ray_traced_lights`), which can each be unticked, and **Traced light** (`direct_lighting=1`,
 `Effect::DirectLighting`) traces the sun and every point and spot light in place of their shaders and replaces both shadow effects while on. Both
 build on the global illumination (`FeatureInfo::needs`: without it the plan has them `Lacking`, and their
-budget lines say what they need). Both trace the same with or without DLSS Ray Reconstruction; only the
+budget lines say what they need). **Reflections** has two qualities: **Ray-traced** (`reflections_mode=ray_traced`, the
+default, `g_Frame.rayCounts.w = 0`) casts one reflection ray a pixel and shades its hit from the bounce light's cache,
+its own glow or the sky, tracing further only at a hit the cache has nothing for, and independent of Direct lighting, Self-lit surfaces, Steady
+rough reflections and Ray Reconstruction; **Path-traced** (`reflections_mode=path_traced`, `rayCounts.w = 1`) keeps
+the multi-bounce path below, for reflections in reflections and bounced light inside them. Reflection rays still
+averages 1, 2 or 4 of them a pixel in either. Both trace the same with or without DLSS Ray Reconstruction; only the
 denoiser changes. With it, it denoises them. Without it, NRD does (`passes/ray_tracing/radiance_denoiser.*`), an instance
 for each on guides they share (`PrepareDenoiseGuides`). An instance stays while its effect runs, whether or not a
 frame has something for it, and a gap restarts its history alone. RELAX's specular denoiser takes the reflections,
@@ -2149,7 +2154,9 @@ packs it). `ApplyLampDenoise` then works the lamps' specular light out again fro
 specular table, as much of it as the denoised diffuse light: one lamp, in a sense, at the light's mean direction,
 scaled by the lamps' highlight scales at the pixel (weighted by their unshadowed diffuse light,
 so without noise). The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
-rivers' reflections still wait for Ray Reconstruction. The frames Ray Reconstruction denoised before take its noisy path
+rivers' reflections trace with or without Ray Reconstruction too: without it their signal runs its own RELAX specular
+denoiser, an instance made once the first of them is drawn, denoising from the frame after (`radiance_denoiser::Signal::Surfaces`), with guides from the surfaces' depth and normals (`PrepareSurfaceReflectionDenoise` /
+`ApplySurfaceReflectionDenoise`). The frames Ray Reconstruction denoised before take its noisy path
 (`kick_traces::KickTraces::isForReconstruction`, `ray_tracing::isForReconstruction`), while
 `isDirectLighting` and `isReflecting` run whether or not it is on. Primary visibility stays the G-buffer, as
 in Cyberpunk 2077's path tracing. An old `path_tracing=1` switch turns both on.
@@ -2171,13 +2178,19 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
 - **Reflections** (`TraceReflections`, `src/features/ray_traced_reflections/shaders/reflections.hlsl`): `g_Frame.rayCounts.y`
   rays a render pixel (**Reflection rays**, 1, 2 or 4, one by default) along a reflection the surface's roughness spreads (GGX's visible normals, Heitz 2018, roughness squared,
   from Ray Reconstruction's normal guide), averaged, whose alpha test reads cut-outs at the ray's cone, spread by the roughness
-  as its hits' textures are (`PixelCone`). On a surface of roughness 0.5 and up (`RoughSurface`), most of what
+  as its hits' textures are (`PixelCone`). In **Ray-traced** quality (`reflections_mode=ray_traced`, the default,
+  `g_Frame.rayCounts.w = 0`) each ray stops at its first hit: a self-lit mesh gives its glow (`HitMaterialOf`), any other
+  hit takes the light cache's light (`CachedLight`), and a ray that gets away takes the sky (`SkySeen`). A hit the cache
+  has nothing for is shaded matte, as a rough surface's below, with its shadow rays and diffuse ray: left dark, a hit
+  nearer than a cell is wide was black for good, where things touch. It reads neither **Steady rough reflections** nor
+  Direct lighting's self-lit switch or Ray Reconstruction. In **Path-traced** quality (`reflections_mode=path_traced`,
+  `rayCounts.w = 1`) the path below runs: on a surface of roughness 0.5 and up (`RoughSurface`), most of what
   the game draws, a reflection is a faint blur: the ray looks as far as the global illumination's diffuse rays
   (`LightRayReach`, 100 m with **Short rays**) and takes the sky past it, and its hit takes the light cache's light for
   its place (`CachedLight`), one ray a pixel; where no ray has lit that cell yet, at a self-lit mesh, and nearer than the cell is wide, it is
   shaded as below, but matte (`isMatte`, as the diffuse rays shade their hits): no specular light or normal map, the
   sun's ray left out by chance in dim light (`SunRayChance`), and the diffuse lobe's ray only, as the blur shows none of
-  the rest. A cell is a tile deep along the ray's main axis, a metre at a room's distance, through a wall:
+  the rest (unless **Steady rough reflections**, `tracesRoughHits`, `reconstruction.w = 1`, traces its hits' light). A cell is a tile deep along the ray's main axis, a metre at a room's distance, through a wall:
   until 2026-11-06 the rays from a dark room's wall beside a pipe 2 cm off it read the cell at the pipe's back, which
   held light the pipe lit afresh had none of, and drew a pale line along it at 4 to 10 times the wall's light, and
   dotted white blobs on a box (a debug case: recorded in 7 sessions the line lit 199 to 400 of 400 rows,

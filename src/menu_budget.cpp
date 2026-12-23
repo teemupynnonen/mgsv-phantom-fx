@@ -112,10 +112,7 @@ std::string_view lineOf(Effect effect)
 std::string needsOf(Effect effect)
 {
     const auto& feature = featureOf(effect);
-    std::string needs = feature.needs ? featureOf(*feature.needs).name : "";
-    if (feature.needsRayReconstruction) needs += std::string(needs.empty() ? "" : " and ") + "DLSS Ray Reconstruction";
-
-    return "Needs " + needs + " on.";
+    return std::string("Needs ") + (feature.needs ? featureOf(*feature.needs).name : "") + " on.";
 }
 
 // A lighting effect's line state, and its message.

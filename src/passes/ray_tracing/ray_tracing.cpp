@@ -88,7 +88,8 @@ struct Options
 
     bool logOften{};   // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
     bool selfLit{true}; // Self-lit meshes light what is around them (Direct lighting's switch)
-    bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's
+    bool tracesRoughHits{}; // In path-traced mode, a rough surface's reflection traces its hits' light, not the cache's
+    bool pathTracedReflections{}; // Reflections continue through bounces; without, one ray and the light cache
 };
 
 // MotionBlurCameraVelocity reads the game's velocity for its moving meshes here, right after the
@@ -665,7 +666,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     std::vector<local_lights::TracedLight> tracedLights;
     if (kick_traces::takesLights(asked)) tracedLights = local_lights::takeForTrace(*sceneCamera);
     forward_surfaces::SurfaceTextures surfaces;
-    if (kick_traces::isReflecting(asked) && isForReconstruction) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
+    if (kick_traces::isReflecting(asked)) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
     const auto traces = kick_traces::tracesOf(asked,
         {.isDenoisedByReconstruction = isDenoisedByReconstruction,
             .hasSun = sun.has_value(),
@@ -876,7 +877,8 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     // Self-lit meshes glow wherever the rays see them; they light others, diffusely, only through Direct lighting.
     frame.emissionScale = traces.isDirectLighting || traces.isReflecting ? SelfLitShare * LightScale : 0;
     frame.selfLitLights = traces.isDirectLighting && options.selfLit;
-    frame.tracesRoughHits = options.tracesRoughHits;
+    frame.tracesRoughHits = options.tracesRoughHits && options.pathTracedReflections;
+    frame.pathTracedReflections = options.pathTracedReflections;
     frame.emissionCap = MostEmission * LightScale;
     frame.selfLight = remaster::tuneFileSelfLight;
     frame.selfLightVersion = remaster::rulesVersion();
@@ -1039,6 +1041,7 @@ void configure(const Configuration& configuration) noexcept
         .logOften = diagnostics.logGlobalIlluminationOften,
         .selfLit = settings.directLighting.selfLit,
         .tracesRoughHits = settings.rayTracedReflections.tracesRoughHits,
+        .pathTracedReflections = settings.rayTracedReflections.mode == ReflectionMode::PathTraced,
     };
 
     latch.set(options);

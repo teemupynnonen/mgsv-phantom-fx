@@ -8,9 +8,10 @@
 #include <span>
 #include <utility>
 
-// Ray-traced reflections on Direct3D 11 (docs/DEVELOPMENT.md, "Ray-traced reflections"). While DLSS Ray
-// Reconstruction denoises and the global illumination runs, the ray-traced scene's kick traces the
-// reflections too (reflection_rays.hpp), and the game's own make way for them:
+// Ray-traced reflections on Direct3D 11 (docs/DEVELOPMENT.md, "Ray-traced reflections and direct lighting"). While
+// the global illumination runs, the ray-traced scene's kick traces the reflections too (reflection_rays.hpp), in
+// Ray-traced quality one hit or in Path-traced quality the paths through what they reflect, and the game's own make
+// way for them:
 //
 // - the resolve adds the reflections to the game's specular light (addReflections), and the rain's resolve
 //   leaves its sky's reflection out (indirect_light_pass.cpp);
@@ -25,12 +26,12 @@ void detach() noexcept;
 // Applies from the frame recorded after the next present.
 void configure(const Configuration& configuration) noexcept;
 void present() noexcept;
-// For the budget: waiting for Ray Reconstruction, or unavailable.
+// For the budget: waiting for what it needs, or unavailable.
 Health health();
 // The reflections take the place of the game's: the last kick traced them, and the sun pass can leave its sky reflection
 // out. On any thread.
 bool isReflecting() noexcept;
-// The reflections of glass, mirrors and rivers are traced too: only while DLSS Ray Reconstruction denoises them.
+// The reflections of glass, mirrors and rivers are traced too, with or without DLSS Ray Reconstruction.
 bool isTracingSurfaces() noexcept;
 // The menu's strength of the reflections.
 float reflectionStrength() noexcept;

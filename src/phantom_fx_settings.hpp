@@ -14,7 +14,7 @@
 #include "features/direct_lighting/settings.hpp"
 #include "features/photo_mode/settings.hpp"
 #include "features/ray_traced_lights/settings.hpp"
-#include "features/path_tracing/settings.hpp"
+#include "features/ray_traced_reflections/settings.hpp"
 #include "features/ray_traced_shadows/settings.hpp"
 #include "features/sea/settings.hpp"
 #include "features/setting_visitor.hpp"
@@ -201,8 +201,8 @@ struct LeftOut
     bool globalLight{};
 };
 
-// What an effect is: the first of these that applies. Lacking: what it builds on (FeatureInfo::needs,
-// needsRayReconstruction) does not run, or is not asked for.
+// What an effect is: the first of these that applies. Lacking: what it builds on (FeatureInfo::needs)
+// does not run, or is not asked for.
 enum class EffectState : std::uint8_t { Off, Unsupported, Held, Replaced, LeftOut, Lacking, Running };
 
 struct EffectPlan
