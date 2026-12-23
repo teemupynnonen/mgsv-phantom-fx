@@ -113,7 +113,7 @@ struct GuideParameters
     float jitter[2];
     std::uint32_t width, height, hasAlbedo, hasSpecular, hasTables;
     float skyReflectionFloor;
-    std::uint32_t hasSea, padding[3];
+    std::uint32_t hasSea, isReflecting, padding[2];
 };
 
 // The light the global illumination keeps in its caches is the game's before exposure, scaled by
@@ -338,7 +338,7 @@ void pack(ID3D11ShaderResourceView* depth, const SceneConstants& scene)
 
 // DLSS Ray Reconstruction's guides from the G-buffer, at the depth's size; on the immediate context, call
 // with executionMutex held.
-void makeGuides(ID3D11ShaderResourceView* depth, const SceneConstants& scene, float skyReflectionFloor)
+void makeGuides(ID3D11ShaderResourceView* depth, const SceneConstants& scene, float skyReflectionFloor, bool isReflecting)
 {
     const auto [width, height] = sizeOf(depth);
     if (guideNormals.width != width || guideNormals.height != height)
@@ -367,6 +367,7 @@ void makeGuides(ID3D11ShaderResourceView* depth, const SceneConstants& scene, fl
     parameters.hasSpecular = specular != nullptr;
     parameters.hasTables = tables.lobe && tables.fresnel && tables.materials;
     parameters.skyReflectionFloor = skyReflectionFloor;
+    parameters.isReflecting = isReflecting;
     const auto seaDepth = sea::surfaceDepth(width, height);
     parameters.hasSea = seaDepth != nullptr;
     check(write(immediate.Get(), guideParameters.Get(), parameters), "Writing the Ray Reconstruction guides' constants");
@@ -656,7 +657,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     const auto& asked = options.asked;
     // Ray Reconstruction's guides are also what the traced reflections and lamps shade with.
     const bool makeGuideTextures = asked.asksRayReconstruction || asked.runsReflections || asked.runsDirectLighting;
-    if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0);
+    if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0, asked.runsReflections);
     const auto reconstructedFrames = reconstructions.load(std::memory_order_relaxed);
     const bool isDenoisedByReconstruction = reconstructedFrames != reconstructionsAtKick;
     const bool isForReconstruction = asked.asksRayReconstruction && isDenoisedByReconstruction;

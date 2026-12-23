@@ -2108,6 +2108,16 @@ otherwise DLSS runs, and the upscaler's status line says why.
   of day, a scale for the sky map rather than for the material. Where the sky is: no normal or roughness,
   albedo 0.5, no specular albedo. The sun pass's `t9` and `t10` give the tables
   (`indirect_light_pass::materialTables`).
+- **The painted reflections** (`view_reflection.*`, `guides.cs.hlsl`). The game's `*_vr` G-buffer shaders ("view
+  reflection": bare metal, and variants for paint, skin and eyes, 49 pixel shaders) blend a cube map (`t11`, 256 x 256,
+  the same hillside everywhere) into the albedo. From the disassembly of `fox3ddf_blin_vr_ps` and eleven others (2026-12-23), with
+  `s` the SRM's red, `b` its blue, `v` the material table's row 0.75 `z` and `k = b + (1 - b) v`: the base colour is
+  dimmed by `1 - (s + (1 - s) v) v k`, and the cube map, at mip `5 (1 - b)`, is added times `s v k`, `F0 k` and the table's
+  colour. The normal target's alpha holds `b`. While the reflections are traced those draws leave `t11` unbound, and the
+  guides add that weight to the specular albedo, with the roughness whose lobe is as wide as a texel of that mip
+  (0.06 to 0.31) in the normals' `w`. The lamps and the game's reflection blend keep the G-buffer's roughness, from the
+  lobe guide's `w` and the specular albedo's alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is
+  also the inside of its lamp. What the rays hit does not have this weight yet: a metal seen in a reflection is duller than itself.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame

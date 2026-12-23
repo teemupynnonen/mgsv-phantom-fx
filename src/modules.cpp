@@ -14,6 +14,7 @@
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
+#include "features/ray_traced_reflections/view_reflection.hpp"
 #include "features/ray_traced_reflections/water.hpp"
 #include "features/photo_mode/focus.hpp"
 #include "features/photo_mode/photo_mode.hpp"
@@ -71,6 +72,7 @@ constexpr Module Modules[]{
     {.attach = withDevice<direct_lighting::attach>, .configure = direct_lighting::configure, .detach = direct_lighting::detach},
     {.attach = withDevice<forward_surfaces::attach>, .present = forward_surfaces::present, .detach = forward_surfaces::detach},
     {.attach = withDevice<water::attach>, .detach = water::detach},
+    {.detach = view_reflection::detach},
     {.attach = withDevice<river_light::attach>, .detach = river_light::detach},
     {.attach = withDevice<sky_capture::attach>, .present = sky_capture::present, .detach = sky_capture::detach},
     {.attach = withDevice<visibility_bitmask::attach>, .configure = visibility_bitmask::configure, .detach = visibility_bitmask::detach},

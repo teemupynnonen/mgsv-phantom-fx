@@ -16,7 +16,7 @@
 #include "gi_hit_light.hlsli"
 
 Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
-Texture2D<float4> g_Guide_SpecularAlbedo : register(t19);  // The share of light the surface reflects towards the eye; a: 0 on the sea
+Texture2D<float4> g_Guide_SpecularAlbedo : register(t19);  // The share of light the surface reflects towards the eye; a: the G-buffer's roughness, 0 on the sea
 RWTexture2D<float4> g_Reflection : register(u93);          // The reflected light times the specular albedo and the exposure; a: how far across the screen its hit is
 RWTexture2D<float> g_ReflectionDistance : register(u94);   // The ray's hit distance; FP16's largest where it got away
 RWTexture2D<float4> g_ReflectionMap : register(u98);       // The hit as the game's reflection map holds it (ReflectionBlend): rgb its light, a how much it blends
@@ -299,7 +299,8 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
     PixelRayStart(surface, surface.normal, origin, tolerance);
     float2 cone = PixelCone(world, g_Frame.rayCone.x + alpha);
     bool isRough = normalRoughness.w >= RoughSurface;
-    float fresnel = GameFresnel(normalRoughness.w, saturate(dot(normal, toEye)));
+    // The game's blend goes by the G-buffer's roughness, not by the sharper one a painted reflection gives the ray.
+    float fresnel = GameFresnel(specularAlbedo.a, saturate(dot(normal, toEye)));
     float3 reflectedLight = 0.0f;
     float3 reflectionMapRadiance = 0.0f;
     float reflectionMapAlpha = 0.0f;
@@ -334,7 +335,7 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
             float rayTravel = ScreenTravel(world, origin + rayHitDistance * direction);
             if (rayTravel < BehindTheEye)
             {
-                float fade = GameReflectionFade(world, normal, direction, normalRoughness.w, fresnel);
+                float fade = GameReflectionFade(world, normal, direction, specularAlbedo.a, fresnel);
                 reflectionMapRadiance += min(exposed, BrightestHit) * fresnel * fade;
                 reflectionMapAlpha += fade;
                 travel += rayTravel;

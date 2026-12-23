@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
+  **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
+  rays reflect as strongly and as sharply as the material asks.
 - **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
   another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
   rivers kept the game's own reflections. Both releases are now recognised.
