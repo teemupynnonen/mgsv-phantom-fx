@@ -64,18 +64,11 @@ Any GPU.
 
 #### Ray traced
 
-NVIDIA RTX, AMD Radeon RX 6000 and newer, or Intel Arc.
+A GPU that traces rays: NVIDIA RTX, AMD Radeon RX 6000 and newer, or Intel Arc.
 
-- **Sun shadows:** traced in place of the game's shadow map, which still shades leaves and grass.
-- **Shadows for every lamp, spotlight and flashlight.**
+- **Sun and lamp light:** one item and one choice: **Off**; **Shadows only**, where the sun and lamps cast traced shadows in place of the game's shadow map (which still shades leaves and grass) and for every lamp, spotlight and flashlight, with the game's shaders still shading them and **Sun** and **Lamps** each to untick; or **Traced light**, where the sun and every lamp shade surfaces from the rays, with each material's roughness and shine, and is denoised by DLSS Ray Reconstruction when it is on and by NVIDIA NRD otherwise. **Lamp rays** and **Flashlight brightness** sit under both traced choices; **Self-lit surfaces** is Traced light's switch for glowing bulbs and signs lighting what is around them.
 - **Global illumination:** traced bounce light, denoised with NVIDIA NRD.
-
-#### Ray traced: Ultra
-
-Path tracing for NVIDIA RTX, with DLSS Ray Reconstruction.
-
-- **Reflections** on every surface, sharp on smooth ones and spread on rough ones, with the game's sky.
-- **Sunlight and lamplight** from the rays, with each material's roughness and shine.
+- **Reflections:** on every surface, sharp on smooth ones and spread on rough ones, with the game's sky, denoised by DLSS Ray Reconstruction when it is on and by NVIDIA NRD otherwise. Glass, mirrors and water's traced reflections need Ray Reconstruction.
 
 ### World
 

@@ -1,11 +1,11 @@
 // The forward surfaces' shared half on Direct3D 11; forward_surfaces.hpp describes it.
-#include "features/path_tracing/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
 
 #include "command_list_notes.hpp"
 #include "d3d11_helpers.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "features/path_tracing/path_tracing_shaders.hpp"
-#include "features/path_tracing/surface_shaders.hpp"
+#include "features/ray_traced_reflections/surface_shaders.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
 #include "performance.hpp"
@@ -84,7 +84,7 @@ bool ensurePipeline()
 
     try
     {
-        fullScreenShader = vertexShader(device.Get(), path_tracing::shaders::FullScreen, "surfaces-full-screen");
+        fullScreenShader = vertexShader(device.Get(), reflections::shaders::FullScreen, "surfaces-full-screen");
         compositeParameters = makeConstantBuffer(device.Get(), sizeof(CompositeParameters), "Creating the surfaces' constants");
 
         guidesShader = computeShader(device.Get(), surface_shaders::ReconstructionGuides, "surfaces-guides");
@@ -295,7 +295,7 @@ void note(ID3D11DeviceContext* context, game_shaders::DrawnShader& shader) noexc
     try
     {
         const auto* row = shader.row();
-        if (!row || row->pass != game_shaders::GamePass::Exposure || !path_tracing::isReflecting()) return;
+        if (!row || row->pass != game_shaders::GamePass::Exposure || !reflections::isTracingSurfaces()) return;
 
         notes.note(reinterpret_cast<std::uint64_t>(context), [](Notes& contextNotes) { contextNotes.isSceneEnd = true; });
     }
@@ -455,8 +455,8 @@ void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
         if (!target || !ray_tracing::traceSurfaces()) return;
 
         std::lock_guard lock(resourceMutex);
-        const performance::Timed timed(context, performance::Pass::PathTracedLight);
-        composite(context, target.Get(), path_tracing::reflectionStrength());
+        const performance::Timed timed(context, performance::Pass::AddReflections);
+        composite(context, target.Get(), reflections::reflectionStrength());
         hasReflected = true;
         logOnce("The forward surfaces: their reflections are traced, in place of the game's.");
     }

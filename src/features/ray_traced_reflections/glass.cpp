@@ -1,10 +1,10 @@
 // Glass and mirrors on Direct3D 11; glass.hpp describes them. What their draws share with the water - the surface
 // targets, the trace and the composite - is forward_surfaces'.
-#include "features/path_tracing/glass.hpp"
+#include "features/ray_traced_reflections/glass.hpp"
 
 #include "d3d11_helpers.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 
 namespace phantom_fx::glass
 {
@@ -26,7 +26,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     try
     {
         const auto* row = shader.row();
-        if (!row || (row->pass != GamePass::Glass && row->pass != GamePass::Mirror) || !path_tracing::isReflecting()) return false;
+        if (!row || (row->pass != GamePass::Glass && row->pass != GamePass::Mirror) || !reflections::isTracingSurfaces()) return false;
 
         // A smaller camera's view of the same targets (the intro's mirror) is no main view: its pixels are not the frame's.
         if (!viewportFillsTarget(context)) return false;

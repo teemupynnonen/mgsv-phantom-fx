@@ -16,6 +16,10 @@ namespace phantom_fx
 // Developer (dev_tools.hpp).
 enum class Section : std::uint8_t { Lighting, Image, World, Camera, Sandbox, Budget, Diagnostics, Developer };
 
+// The item and budget line the sun's and lamps' traced shadows and traced light share (FeatureInfo::menuId):
+// one choice of Off, Shadows only or Traced light on it.
+inline constexpr const char* SunAndLampMenuId = "sunAndLampLight";
+
 struct FeatureInfo
 {
     // Its item's and its budget line's. A feature with the id of the one before it shares that one's
@@ -25,7 +29,6 @@ struct FeatureInfo
     Section section;
     const char* name;
     const char* tech{};
-    const char* tag{};
     const char* tip{};
     const char* summary{};
     const char* keywords{}; // More words the menu's search finds it by

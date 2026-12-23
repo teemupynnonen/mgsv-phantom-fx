@@ -95,15 +95,19 @@ std::optional<ReconstructionGuides> reconstructionGuides(UINT width, UINT height
 // Ray Reconstruction denoised a frame. While it does, frame after frame, the kicks leave the light and the
 // shadows noisy for it: the light a sample a render pixel without its denoiser, the shadows unfiltered.
 void reconstructed() noexcept;
-// Path tracing (path_tracing.hpp): the effect plan runs it for the frame being recorded, and the last kick traced
-// it. The passes recorded meanwhile leave the reflections to it: the sun pass's sky reflection, the indoor sky
-// specular, the screen-space reflections' march on the G-buffer's surfaces.
-bool isPathTracing() noexcept;
+// Direct lighting (direct_lighting.hpp): the effect plan runs it for the frame being recorded, and the last kick traced
+// it. The passes recorded meanwhile let it shade the sun and lamps: the sun pass's ray shadow, the lamps' light.
+bool isDirectLighting() noexcept;
+// Ray-traced reflections (reflections.hpp): the effect plan runs them for the frame being recorded, and the last kick
+// traced them. The passes recorded meanwhile leave them the sky reflections and the screen-space reflections' march.
+bool isReflecting() noexcept;
+// The last kick left its noise for DLSS Ray Reconstruction; false without it, when NRD and the game's denoisers run.
+bool isForReconstruction() noexcept;
 // The reflections the last kick traced, at the render size, for the resolve to add to the specular light:
 // R16G16B16A16_FLOAT, the reflected light times the specular albedo and the exposure, and in alpha how far across
 // the screen a ray's hit is. Null while off.
 ID3D11ShaderResourceView* reflection(UINT width, UINT height) noexcept;
-// Their hits as the game's reflection map holds them, for its blend (path_tracing::draw): R16G16B16A16_FLOAT, rgb the
+// Their hits as the game's reflection map holds them, for its blend (reflections::draw): R16G16B16A16_FLOAT, rgb the
 // light by the game's Fresnel, alpha how much it blends. Null while off.
 ID3D11ShaderResourceView* reflectionMap(UINT width, UINT height) noexcept;
 // Their hit distance, R16_FLOAT, for Ray Reconstruction (ray_reconstruction.hpp). Null while off.
@@ -112,14 +116,14 @@ ID3D11UnorderedAccessView* reflectionDistanceAccess(UINT width, UINT height) noe
 // On the immediate context, once the game drew this frame's glass and mirrors (forward_surfaces.hpp): their reflections, on the scene the
 // kick built, waited for before anything after runs. False when the kick traced no reflections.
 bool traceSurfaces() noexcept;
-// The point and spot lights' light the last kick path traced (direct_light.hlsl), at the render size,
+// The point and spot lights' light the last kick traced (direct_light.hlsl), at the render size,
 // R16G16B16A16_FLOAT times the exposure.
 struct LampLight
 {
     ID3D11ShaderResourceView* diffuse;
     ID3D11ShaderResourceView* specular;
 };
-// For the light targets at the draw point (path_tracing::addLampLight); none while path tracing does not light
+// For the light targets at the draw point (direct_lighting::addLampLight); none while direct lighting does not light
 // them.
 std::optional<LampLight> lampLight(UINT width, UINT height) noexcept;
 // The G-buffer's depth as the last kick packed it, R32_FLOAT, reversed-Z; null before one at this size.

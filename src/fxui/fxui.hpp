@@ -166,7 +166,6 @@ struct ItemSpec
     const char* id{};
     const char* name{};
     const char* tech{};     // Its technical name, dim beside the name
-    const char* tag{};      // An outlined tag, such as "Experimental", before the summary
     const char* tip{};      // The long explanation, on the name's tooltip
     const char* summary{};  // One plain line, first when it folds out
     const char* keywords{}; // More words a search finds it by, such as its settings' labels

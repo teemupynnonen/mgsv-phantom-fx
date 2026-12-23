@@ -9,9 +9,11 @@
 #include "d3d11_helpers.hpp"
 #include "dev_tools.hpp"
 #include "features/global_illumination/gi_lighting.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/path_tracing.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/direct_lighting/lamp_rays.hpp"
+#include "features/direct_lighting/direct_lighting.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/reflection_rays.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
@@ -70,8 +72,8 @@ struct Options
     int sunRays{1};     // The sun's shadow rays a pixel: 1, 2 or 4
     float sunSize{0.53f}; // The sun's angular diameter for the shadows and the light's hits, in degrees
     int lightPixelRays{2}; // The light's rays a light pixel (a 2 x 2 of render pixels): 1, 2 or 4
-    int reflectionRays{1}; // Path tracing's reflection rays a render pixel: 1, 2 or 4
-    int lampRays{2}; // Lights path tracing's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
+    int reflectionRays{1}; // Reflections' rays a render pixel: 1, 2 or 4
+    int lampRays{2}; // Lights direct lighting's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
     bool usesShortLightRays{true}; // The light's rays look LightRayReach metres (gi_renderer.cpp), not without end
     float lightCacheReach{4}; // Diagnostics: from how far a light ray's first hit takes its light from the cache, in cells (0: never)
     float hashMaxSamples{16};  // Diagnostics: the cache's samples a cell averages over
@@ -85,7 +87,7 @@ struct Options
     gi_renderer::LightDebugView lightDebugView{}; // Diagnostics: over the image (lightDebug)
 
     bool logOften{};   // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
-    float emission{1}; // The menu's strength of self-lit meshes' light
+    bool selfLit{true}; // Self-lit meshes light what is around them (Direct lighting's switch)
     bool tracesRoughHits{}; // A rough surface's reflection traces its hits' light, not the cache's
 };
 
@@ -174,7 +176,7 @@ using SharedTexture = ComputeTexture;
 FrameLatch<Options> latch;
 // The scene runs (for the light, the shadows or the point and spot lights), the light runs, the sun's
 // shadows run, the point and spot lights' shadows run.
-std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksPathTracing{}, failed{};
+std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, asksReflecting{}, failed{};
 
 CommandListNotes<Notes> notes;
 
@@ -202,7 +204,7 @@ std::array<float, 4> shadowRange{};
 ComPtr<ID3D11ShaderResourceView> normals, albedo;
 ComPtr<ID3D11ComputeShader> packShader, guideShader;
 ComPtr<ID3D11Buffer> packParameters, guideParameters;
-// DLSS Ray Reconstruction's guides at the render size, and the kick that made them; path tracing's material
+// DLSS Ray Reconstruction's guides at the render size, and the kick that made them; the traced materials'
 // guides (guideMaterial, guideLobe), the materials' specular colours and the game's specular table with them,
 // shared like the others.
 ComputeTexture guideNormals, guideDiffuse, guideSpecular, guideMaterial, guideLobe, materialSpecular, specularTable;
@@ -344,8 +346,8 @@ void makeGuides(ID3D11ShaderResourceView* depth, const SceneConstants& scene, fl
         guideNormals = makeShared(device.Get(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the Ray Reconstruction normals");
         guideDiffuse = makeShared(device.Get(), width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating the Ray Reconstruction diffuse albedo");
         guideSpecular = makeShared(device.Get(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the Ray Reconstruction specular albedo");
-        guideMaterial = makeShared(device.Get(), width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating path tracing's material guide");
-        guideLobe = makeShared(device.Get(), width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating path tracing's lobe guide");
+        guideMaterial = makeShared(device.Get(), width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating the traced materials' guide");
+        guideLobe = makeShared(device.Get(), width, height, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating the lobe guide");
         materialSpecular = makeShared(device.Get(), 256, 1, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the materials' specular colours");
         specularTable = makeShared(device.Get(), 64, 256, DXGI_FORMAT_R8G8B8A8_UNORM, "Creating the game's specular table");
     }
@@ -599,10 +601,22 @@ std::uint64_t sinceKick()
     return last ? GetTickCount64() - last : UINT64_MAX;
 }
 
-// The last kick's path tracing, while its results are fresh.
-bool wasPathTraced() noexcept
+// The last kick's direct lighting, while its results are fresh.
+bool wasDirectLighting() noexcept
 {
-    return lastTraces.load(std::memory_order_relaxed).isPathTraced && !failed && sinceKick() < 1000;
+    return lastTraces.load(std::memory_order_relaxed).isDirectLighting && !failed && sinceKick() < 1000;
+}
+
+// The last kick's reflections, while their results are fresh.
+bool wasReflecting() noexcept
+{
+    return lastTraces.load(std::memory_order_relaxed).isReflecting && !failed && sinceKick() < 1000;
+}
+
+// The last kick left its noisy traces for Ray Reconstruction, while they are fresh.
+bool wasForReconstruction() noexcept
+{
+    return lastTraces.load(std::memory_order_relaxed).isForReconstruction && !failed && sinceKick() < 1000;
 }
 
 // The frame's kick, before the list with the probe upscale runs; call with executionMutex held.
@@ -639,16 +653,19 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
 
     pack(depth, *sceneCamera);
     const auto& asked = options.asked;
-    if (asked.asksRayReconstruction) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0);
+    // Ray Reconstruction's guides are also what the traced reflections and lamps shade with.
+    const bool makeGuideTextures = asked.asksRayReconstruction || asked.runsReflections || asked.runsDirectLighting;
+    if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0);
     const auto reconstructedFrames = reconstructions.load(std::memory_order_relaxed);
     const bool isDenoisedByReconstruction = reconstructedFrames != reconstructionsAtKick;
+    const bool isForReconstruction = asked.asksRayReconstruction && isDenoisedByReconstruction;
 
-    // The point and spot lights recorded for this frame, a bit each in their shadow mask. Path tracing lights
+    // The point and spot lights recorded for this frame, a bit each in their shadow mask. Direct lighting lights
     // them itself, with their masks.
     std::vector<local_lights::TracedLight> tracedLights;
-    if (kick_traces::takesLights(asked, isDenoisedByReconstruction)) tracedLights = local_lights::takeForTrace(*sceneCamera);
+    if (kick_traces::takesLights(asked)) tracedLights = local_lights::takeForTrace(*sceneCamera);
     forward_surfaces::SurfaceTextures surfaces;
-    if (kick_traces::isPathTraced(asked, isDenoisedByReconstruction)) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
+    if (kick_traces::isReflecting(asked) && isForReconstruction) surfaces = forward_surfaces::beginFrame(immediate.Get(), depthOut.width, depthOut.height);
     const auto traces = kick_traces::tracesOf(asked,
         {.isDenoisedByReconstruction = isDenoisedByReconstruction,
             .hasSun = sun.has_value(),
@@ -688,7 +705,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     ID3D11Texture2D* reflection{};
     ID3D11Texture2D* reflectionDistance{};
     ID3D11Texture2D* reflectionMap{};
-    if (traces.isPathTraced)
+    if (traces.isReflecting)
     {
         std::lock_guard lock(lightMutex);
         resizeShared(reflectionOutput, device.Get(), depthOut.width, depthOut.height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the reflections");
@@ -699,7 +716,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
         reflectionMap = reflectionMapOutput.texture.Get();
     }
 
-    auto* lampMasks = traces.isPathTraced ? path_tracing::packMasks(immediate.Get(), tracedLights) : nullptr;
+    auto* lampMasks = traces.isDirectLighting ? direct_lighting::packMasks(immediate.Get(), tracedLights) : nullptr;
     std::vector<gi_renderer::LocalLight> localLightsToTrace;
     for (const auto& each : tracedLights) localLightsToTrace.push_back(each.light);
 
@@ -757,7 +774,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
 
     frame.terrainPatchMesh = patchMesh.vertices.empty() ? nullptr : &patchMesh;
     frame.seaLevel = sea::planeLevel();
-    auto* skyCube = traces.isPathTraced ? sky_capture::update(immediate.Get(), LightScale) : nullptr;
+    auto* skyCube = traces.isReflecting ? sky_capture::update(immediate.Get(), LightScale) : nullptr;
 
     // The game's velocity for its moving meshes, for the shadows' and the light's denoisers: only this
     // frame's, drawn before this list, at the render size.
@@ -782,21 +799,29 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
         .velocity = velocityCopied ? objectVelocityCopy.Get() : nullptr,
         .velocityFormat = velocityFormat,
         .lightDebug = lightDebug};
-    if (traces.isPathTraced)
+    if (makeGuideTextures && (traces.isDirectLighting || traces.isReflecting))
     {
         auto& textures = frame.textures;
         textures.guideNormals = guideNormals.texture.Get();
         textures.guideSpecular = guideSpecular.texture.Get();
-        textures.reflection = reflection;
-        textures.reflectionDistance = reflectionDistance;
-        textures.reflectionMap = reflectionMap;
         textures.guideMaterial = guideMaterial.texture.Get();
         textures.guideLobe = guideLobe.texture.Get();
         textures.specularTable = specularTable.texture.Get();
+        textures.materialSpecular = materialSpecular.texture.Get();
+    }
+    if (traces.isDirectLighting)
+    {
+        auto& textures = frame.textures;
         textures.lampMasks = lampMasks;
         textures.lampDiffuse = lampDiffuse;
         textures.lampSpecular = lampSpecular;
-        textures.materialSpecular = materialSpecular.texture.Get();
+    }
+    if (traces.isReflecting)
+    {
+        auto& textures = frame.textures;
+        textures.reflection = reflection;
+        textures.reflectionDistance = reflectionDistance;
+        textures.reflectionMap = reflectionMap;
         textures.skyCube = skyCube;
         textures.surfaceDepth = surfaces.depth;
         textures.surfaceNormal = surfaces.normal;
@@ -848,7 +873,9 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.frameIndex = ++kicks;
     if (asked.asksRayReconstruction) guidesKick = kicks;
     frame.traces = traces;
-    frame.emissionScale = traces.isPathTraced ? options.emission * SelfLitShare * LightScale : 0;
+    // Self-lit meshes glow wherever the rays see them; they light others, diffusely, only through Direct lighting.
+    frame.emissionScale = traces.isDirectLighting || traces.isReflecting ? SelfLitShare * LightScale : 0;
+    frame.selfLitLights = traces.isDirectLighting && options.selfLit;
     frame.tracesRoughHits = options.tracesRoughHits;
     frame.emissionCap = MostEmission * LightScale;
     frame.selfLight = remaster::tuneFileSelfLight;
@@ -858,8 +885,8 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.showScene = asked.showsScene;
     frame.logOften = options.logOften;
     // Without the shadow map's shadow the rays have no range to leave anything to (BeyondShadowMap).
-    // Path tracing's sun reads the rays' shadow alone (sun_light_pass.cpp): nothing is left to the shadow map.
-    frame.shadowRange = options.withShadowMap && !traces.isPathTraced ? shadowRange : std::array<float, 4>{};
+    // Direct lighting's sun reads the rays' shadow alone (sun_light_pass.cpp): nothing is left to the shadow map.
+    frame.shadowRange = options.withShadowMap && !traces.isDirectLighting ? shadowRange : std::array<float, 4>{};
     frame.sunTangent = std::tan(options.sunSize * 0.5f * 3.14159265f / 180);
     frame.debugShadows = shadowDebug != nullptr;
     frame.shadowStarts = options.shadowStarts;
@@ -994,8 +1021,8 @@ void configure(const Configuration& configuration) noexcept
         .sunRays = settings.rayTracedShadows.raysPerPixel,
         .sunSize = settings.sun.diameterDegrees,
         .lightPixelRays = settings.globalIllumination.raysPerLightPixel,
-        .reflectionRays = settings.pathTracing.reflectionRays,
-        .lampRays = settings.pathTracing.lampRays,
+        .reflectionRays = settings.rayTracedReflections.raysPerPixel,
+        .lampRays = settings.directLighting.lampRays,
         .usesShortLightRays = settings.globalIllumination.usesShortRays,
         .lightCacheReach = diagnostics.lightCacheReach,
         .hashMaxSamples = diagnostics.hashMaxSamples,
@@ -1010,8 +1037,8 @@ void configure(const Configuration& configuration) noexcept
                           : diagnostics.debugView == DebugView::LightValidation ? gi_renderer::LightDebugView::Validation
                                                                                 : gi_renderer::LightDebugView::None,
         .logOften = diagnostics.logGlobalIlluminationOften,
-        .emission = settings.pathTracing.emission,
-        .tracesRoughHits = settings.pathTracing.tracesRoughHits,
+        .selfLit = settings.directLighting.selfLit,
+        .tracesRoughHits = settings.rayTracedReflections.tracesRoughHits,
     };
 
     latch.set(options);
@@ -1295,9 +1322,19 @@ void reconstructed() noexcept
     reconstructions.fetch_add(1, std::memory_order_relaxed);
 }
 
-bool isPathTracing() noexcept
+bool isDirectLighting() noexcept
 {
-    return asksPathTracing.load(std::memory_order_relaxed) && wasPathTraced();
+    return asksDirectLighting.load(std::memory_order_relaxed) && wasDirectLighting();
+}
+
+bool isReflecting() noexcept
+{
+    return asksReflecting.load(std::memory_order_relaxed) && wasReflecting();
+}
+
+bool isForReconstruction() noexcept
+{
+    return wasForReconstruction();
 }
 
 bool traceSurfaces() noexcept
@@ -1333,7 +1370,7 @@ bool traceSurfaces() noexcept
 
 ID3D11ShaderResourceView* reflection(UINT width, UINT height) noexcept
 {
-    if (!wasPathTraced()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionOutput.width == width && reflectionOutput.height == height ? reflectionOutput.view.Get() : nullptr;
@@ -1341,7 +1378,7 @@ ID3D11ShaderResourceView* reflection(UINT width, UINT height) noexcept
 
 ID3D11ShaderResourceView* reflectionMap(UINT width, UINT height) noexcept
 {
-    if (!wasPathTraced()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionMapOutput.width == width && reflectionMapOutput.height == height ? reflectionMapOutput.view.Get() : nullptr;
@@ -1349,7 +1386,7 @@ ID3D11ShaderResourceView* reflectionMap(UINT width, UINT height) noexcept
 
 std::optional<LampLight> lampLight(UINT width, UINT height) noexcept
 {
-    if (!lastTraces.load(std::memory_order_relaxed).tracesLampLight || !wasPathTraced()) return std::nullopt;
+    if (!lastTraces.load(std::memory_order_relaxed).tracesLampLight || !wasDirectLighting()) return std::nullopt;
 
     std::lock_guard lock(lightMutex);
     if (lampDiffuseOutput.width != width || lampDiffuseOutput.height != height) return std::nullopt;
@@ -1370,7 +1407,7 @@ ID3D11UnorderedAccessView* reflectionDistanceAccess(UINT width, UINT height) noe
 
 ID3D11Texture2D* reflectionDistance(UINT width, UINT height) noexcept
 {
-    if (!wasPathTraced()) return nullptr;
+    if (!wasReflecting()) return nullptr;
 
     std::lock_guard lock(lightMutex);
     return reflectionDistanceOutput.width == width && reflectionDistanceOutput.height == height ? reflectionDistanceOutput.texture.Get() : nullptr;
@@ -1471,7 +1508,8 @@ void present() noexcept
     lighting = on && asked.runsGlobalIllumination;
     shadowing = on && asked.needsSunRays();
     localShadowing = on && asked.needsLampRays();
-    asksPathTracing = asked.runsPathTracing;
+    asksDirectLighting = asked.runsDirectLighting;
+    asksReflecting = asked.runsReflections;
     if (enabled.exchange(on) && !on)
     {
         // Off gives the GPU memory back.

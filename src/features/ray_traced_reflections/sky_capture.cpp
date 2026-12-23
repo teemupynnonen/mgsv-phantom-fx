@@ -1,5 +1,5 @@
 // The sky as the rays see it; sky_capture.hpp describes it.
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 
 #include "constant_capture.hpp"
 #include "d3d11_helpers.hpp"
@@ -149,7 +149,7 @@ bool ensurePipeline()
         parameterBuffer = makeConstantBuffer(device.Get(), sizeof(Parameters), "Creating the sky's parameters");
         toRayUnits = computeShader(device.Get(), ToRayUnitsCode, "sky-to-ray-units");
         cube = shared;
-        log("Path tracing: the sky is captured for the rays.");
+        log("Reflections: the sky is captured for the rays.");
 
         return true;
     }
@@ -157,7 +157,7 @@ bool ensurePipeline()
     {
         pipelineFailed = true;
         cube.Reset();
-        log(std::string("Path tracing: the rays keep the sky's light: ") + error.what());
+        log(std::string("Reflections: the rays keep the sky's light: ") + error.what());
 
         return false;
     }
@@ -325,7 +325,7 @@ void present() noexcept
 
 bool isWanted() noexcept
 {
-    return ray_tracing::isPathTracing();
+    return ray_tracing::isReflecting();
 }
 
 void capture(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call) noexcept
@@ -374,7 +374,7 @@ void capture(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call) no
         setBoth(WorkSlot, workBuffer.Get());
         if (object) setBoth(ObjectSlot, objectBuffer.Get());
 
-        const performance::Timed timed(context, performance::Pass::PathTracedLight);
+        const performance::Timed timed(context, performance::Pass::AddReflections);
         if (call.indexed) context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
         else context->DrawInstanced(call.count, call.instances, call.first, call.firstInstance);
 
@@ -387,7 +387,7 @@ void capture(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call) no
         std::lock_guard lock(resourceMutex);
         pipelineFailed = true;
         cube.Reset();
-        log(std::string("Path tracing: the rays keep the sky's light: ") + error.what());
+        log(std::string("Reflections: the rays keep the sky's light: ") + error.what());
     }
     catch (...)
     {
@@ -420,7 +420,7 @@ ID3D11Texture2D* update(ID3D11DeviceContext* immediate, float lightScale) noexce
     }
     catch (const std::exception& error)
     {
-        log(std::string("Path tracing: the sky's cube: ") + error.what());
+        log(std::string("Reflections: the sky's cube: ") + error.what());
         return nullptr;
     }
 }

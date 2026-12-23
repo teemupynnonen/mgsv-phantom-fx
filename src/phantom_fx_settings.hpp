@@ -11,9 +11,10 @@
 #include "features/hdr/settings.hpp"
 #include "features/indirect_light/settings.hpp"
 #include "features/motion_blur/settings.hpp"
-#include "features/path_tracing/settings.hpp"
+#include "features/direct_lighting/settings.hpp"
 #include "features/photo_mode/settings.hpp"
 #include "features/ray_traced_lights/settings.hpp"
+#include "features/path_tracing/settings.hpp"
 #include "features/ray_traced_shadows/settings.hpp"
 #include "features/sea/settings.hpp"
 #include "features/setting_visitor.hpp"
@@ -43,7 +44,8 @@ struct Settings
     ContactShadows contactShadows;
     RayTracedLights rayTracedLights;
     GlobalIllumination globalIllumination;
-    PathTracing pathTracing;
+    RayTracedReflections rayTracedReflections;
+    DirectLighting directLighting;
     AmbientOcclusion ambientOcclusion;
     IndirectLight indirectLight;
     VolumetricFog volumetricFog;
@@ -68,9 +70,10 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.frameGeneration);
     visit(settings.frameRate);
     visit(settings.sun);
-    visit(settings.pathTracing);
+    visit(settings.rayTracedReflections);
     visit(settings.rayTracedShadows);
     visit(settings.rayTracedLights);
+    visit(settings.directLighting);
     visit(settings.softShadows);
     visit(settings.contactShadows);
     visit(settings.globalIllumination);
@@ -115,18 +118,29 @@ const FeatureInfo& featureOf(Effect effect);
 bool& switchOf(Settings& settings, Effect effect);
 
 // How the game is lit, each step replacing the one before: the game's own light, the screen-space
-// effects, the ray-traced ones, and Ultra's traced reflections and light (path tracing).
-enum class LightingStep : std::uint8_t { Game, ScreenSpace, RayTraced, Ultra, Count };
+// effects, and the ray-traced ones, with their reflections and direct lighting.
+enum class LightingStep : std::uint8_t { Game, ScreenSpace, RayTraced, Count };
 
 // The lighting effects a step switches on, beside those of the steps before it.
 std::span<const Effect> effectsAddedBy(LightingStep step);
+// Sun and lamp light: the game's own, traced shadows with the game's shading, or traced light (Direct lighting) in
+// place of both. One structural choice, in one menu item.
+enum class SunAndLampLight : std::uint8_t { Off, ShadowsOnly, TracedLight, Count };
+// The choice the settings have: Traced light when direct lighting is on, Shadows only when either traced shadow is.
+SunAndLampLight sunAndLampLightOf(const Settings& settings);
+// The settings switched to the choice: Off, both traced shadows, or traced light and the shadows it replaces.
+void applySunAndLampLight(Settings& settings, SunAndLampLight light);
 // Switches the step's lighting effects on and the others off. Ray traced keeps the screen-space effects
-// on beneath it, so each ray-traced effect switched off leaves its screen-space one; Ultra keeps both and
-// asks for DLSS Ray Reconstruction, which it needs, and leaving Ultra gives that back. The effects' own
-// settings (radius, strength, ray quality) stay as they are.
+// on beneath it, so each ray-traced effect switched off leaves its screen-space one. The sun and lamps'
+// choice is its own: as the settings have it (Off, Shadows only or Traced light). Each effect stays a
+// switch of its own: DLSS Ray Reconstruction is not asked for here. The effects' own settings (radius,
+// strength, ray quality) stay as they are.
 void applyLightingStep(Settings& settings, LightingStep step);
 // The furthest step with an effect on.
 LightingStep lightingStepOf(const Settings& settings);
+// The settings with their step's effects on, but for the sun and lamps: Off, Shadows only and Traced light are each a
+// way to have Ray traced, so the one chosen stays, with whichever of the sun's and lamps' shadows are on.
+Settings asLightingStep(const Settings& settings);
 // The lighting effects are switched as their step switches them: no effect of it switched off.
 bool isLightingAsStep(const Settings& settings);
 // A first launch, without a settings file: screen-space lighting, upscaled at Quality, the frame rate
@@ -212,7 +226,7 @@ struct EffectConditions
 
 // A replaced effect stays off while a replacer's setting is on, with what that one needs, even when the
 // replacer is left out or waits. Replacers chain (soft shadows by the ray-traced shadows, those by path
-// tracing): the farthest along that is on takes the place.
+// traced light): the farthest along that is on takes the place.
 EffectPlan planEffects(const Settings& settings, const EffectConditions& conditions);
 
 // What each module configures itself from (its configure): core.cpp passes it to them all whenever any
