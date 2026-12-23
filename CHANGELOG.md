@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
+  another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
+  rivers kept the game's own reflections. Both releases are now recognised.
 - **Upscaling in borderless at a lower resolution now targets the chosen resolution.** When the game's window was larger than
   the resolution set in its settings, the upscaler and the UI took the window's size as their output; they now follow the
   chosen resolution, as DLAA and the game itself do, and the game stretches the frame to the window.

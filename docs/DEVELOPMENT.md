@@ -4489,7 +4489,9 @@ screen-space reflections, the global illumination and path tracing take it as an
   `536ed28c18bb66d2828795bdcf5fc3d5`, Fill `9291bd0ac69ab6cdeae6244f778c4ddb`, 24h
   `15813be2f09855201bece13ee4ad0ee4`, Base `fa14008376499401986af5774bccce68`; the float scene takes TppTonemap
   out of them (see "HDR"), and the frame log names them after the patched code (`0b289738...`, `10ece44e...`,
-  `51218f2d...`, `bbc39752...`, `28488df6...`). `game_shaders.hpp` has both of HQ, LQ and Fill (`GamePass::Sea`).
+  `51218f2d...`, `bbc39752...`, `28488df6...`). Another release of the game's data (2026-12-23) has HQ `075de7da...`, LQ
+  `bc43dc0a...` and Fill `ae7fd74f...`, patched `8cd79784...`, `572d068f...` and `676c4955...`. `game_shaders.hpp` has all
+  of HQ, LQ and Fill (`GamePass::Sea`).
 - **Its level and wind.** The near patches' material constants (`cVSMaterial`, `b4`): `c0.z` the level, `c1.xy`
   the wind's direction, `c1.w` a tile's size, `c0.xy` a scroll that moves with the wind. Read back at Mother
   Base: `c0.z` -23.4, as the patches' world matrices place them (`cVSObject` `c5.w`), the wind towards
@@ -4623,7 +4625,9 @@ it belongs to `forward_water_pass` (`src/passes/`), which composes them: the riv
 (`water::drawRiver`), its caustics (`water_caustics::draw`), then the surface (`forward_surfaces::record`). What the
 shaders over those draws read of the game's is in `src/shaders/forward_scene_common.hlsli`.
 
-All twelve river shaders are rows of the table (`Prim_TppPrimRiver*`, `Prim_TppRiverModel*`). From their disassembly:
+All twelve river shaders are rows of the table (`Prim_TppPrimRiver*`, `Prim_TppRiverModel*`), each twice: some installs of
+the same game build hold other compiles of the rivers and the oceans (2026-12-23), with the same slots, constants and inputs.
+No "Identified" line for a water shader in `PhantomFX.log` means a third release. From their disassembly:
 the cube map at `t2`, the scene's copy at `t3`, the ripples at `t6` (`t4` in `Prim_TppRiverModelSh*Rpl`), the fog at `t12`, the depth at `t13`, the shadow map
 at `t14` with `s15`; `cPSMaterial` at `b4`, whose `[0]` holds the normal map's two scrolled offsets, and `cPSObject` at
 `b5`, whose `m_localParam[1]` is the sun's colour and `[2].x` the shore's fade. `b6` and up and `t7` to `t11` are free.
