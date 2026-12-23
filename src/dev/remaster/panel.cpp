@@ -80,6 +80,9 @@ float tuneHeight{};
 std::array<char, 96> labelText{};
 std::optional<std::uint32_t> labelFor;
 std::optional<std::array<float, 3>> lampLabelFor;
+std::array<float, 3> prefabChosenAt{};
+std::uint64_t prefabChosenModel{};
+bool prefabChosen{};
 std::uint64_t seenRestores{}; // The undos and redos the label field has reloaded after
 bool isCompareDrawn{};
 
@@ -392,6 +395,12 @@ std::string lampPlace(const std::array<float, 3>& at)
     return std::format("{:.1f}, {:.1f}, {:.1f}", at[0], at[1], at[2]);
 }
 
+// The prefab picked in the combo for the lamp at `at`.
+std::optional<std::uint64_t> chosenPrefab(const std::array<float, 3>& at)
+{
+    return prefabChosen && prefabChosenAt == at ? std::optional(prefabChosenModel) : std::nullopt;
+}
+
 void drawLampTune(const LampRow& lamp)
 {
     text(ImGui::GetCursorScreenPos(), colour::TextDim, std::format("Lamp at {}{}", lampPlace(lamp.at), lamp.isDrawn ? "" : ", not drawn now"));
@@ -426,24 +435,82 @@ void drawLampTune(const LampRow& lamp)
     ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(10)});
     if (isChanged) editLamp(lamp, brightness);
 
+    // The lamp's prefab: its light's place inside the model, moved for every placement.
+    auto candidates = prefabCandidatesOf(lamp.at);
+    bool hasPrefabRule = false, hasActivePrefab = false;
+    PrefabCandidate active;
+    if (!candidates.empty())
+    {
+        hasActivePrefab = true;
+        const auto chosen = chosenPrefab(lamp.at);
+        const auto picked = std::ranges::find_if(candidates, [&](const PrefabCandidate& c) { return chosen == c.model; });
+        const auto withRule = std::ranges::find_if(candidates, [](const PrefabCandidate& c) { return c.hasRule; });
+        active = picked != candidates.end() ? *picked : withRule != candidates.end() ? *withRule : candidates.front();
+        for (const auto& c : candidates) hasPrefabRule |= c.hasRule;
+
+        rowLabel("Prefab");
+        ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
+        const auto preview = std::format("{:x}", active.model);
+        if (ImGui::BeginCombo("##lampPrefab", preview.c_str()))
+        {
+            for (const auto& c : candidates)
+            {
+                const auto name = std::format("{:x} at ({:.2f}, {:.2f}, {:.2f})", c.model, c.at[0], c.at[1], c.at[2]);
+                if (ImGui::Selectable(name.c_str(), c.model == active.model))
+                {
+                    prefabChosenAt = lamp.at;
+                    prefabChosenModel = c.model;
+                    prefabChosen = true;
+                }
+            }
+            ImGui::EndCombo();
+        }
+        ImGui::PushStyleColor(ImGuiCol_Text, colour::TextDim);
+        text(ImGui::GetCursorScreenPos(), colour::TextDim,
+            std::format("Light at local ({:.2f}, {:.2f}, {:.2f})", active.at[0], active.at[1], active.at[2]));
+        ImGui::PopStyleColor();
+        ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(8)});
+
+        float offset[3]{active.offset[0], active.offset[1], active.offset[2]};
+        const char* const axes[]{"Move X", "Move Y", "Move Z"};
+        const char* const ids[]{"##prefabMoveX", "##prefabMoveY", "##prefabMoveZ"};
+        for (int axis = 0; axis < 3; ++axis)
+        {
+            rowLabel(axes[axis]);
+            if (track(ids[axis], offset[axis], -2.0f, 2.0f, 0.0f, false))
+                editPrefab(active, {offset[0], offset[1], offset[2]});
+            ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(LabelWidth + 10));
+            text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:+.2f} m", offset[axis]));
+            ImGui::Dummy({1, ImGui::GetTextLineHeight()});
+        }
+
+        float brightness = active.brightness;
+        rowLabel("Brightness");
+        if (track("##prefabBrightness", brightness, 0.05f, 2.0f, 1.0f, false)) editPrefabBrightness(active, brightness);
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(LabelWidth + 10));
+        text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:.2g} x", brightness));
+        ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(10)});
+    }
+
     ImGui::EndDisabled();
 
     isCompareDrawn = true;
     const bool isKeyHeld = ImGui::IsKeyDown(ImGuiKey_C) && !ImGui::GetIO().WantTextInput && !isMoving;
+    const bool canCompare = lamp.isTuned || hasPrefabRule;
     rowLabel("Compare");
-    ImGui::BeginDisabled(!lamp.isTuned);
+    ImGui::BeginDisabled(!canCompare);
     ImGui::Button("Hold for original");
     const bool isHeld = ImGui::IsItemActive() || isKeyHeld;
     ImGui::EndDisabled();
     ImGui::SetCursorPosY(ImGui::GetCursorPosY() + px(10));
-    holdOriginalLamp(lamp, isHeld && lamp.isTuned);
+    holdOriginalLamp(lamp, isHeld && canCompare);
 
-    if (!lamp.isTuned) return;
+    if (!canCompare) return;
 
     const ImVec2 at = ImGui::GetCursorScreenPos();
     ImGui::SetCursorScreenPos({at.x + ImGui::GetContentRegionAvail().x - widthOf("Back to original"), at.y});
     ImGui::BeginDisabled(isComparing());
-    if (actionWord("Back to original")) resetLamp(lamp);
+    if (actionWord("Back to original")) resetLamp(lamp, hasActivePrefab ? std::optional(active.model) : std::nullopt);
     ImGui::EndDisabled();
     ImGui::SetCursorScreenPos({at.x, at.y + ImGui::GetTextLineHeight()});
 }
@@ -540,7 +607,7 @@ void pickKeys(const std::vector<Pick>& picks)
     const bool isReset = ImGui::IsKeyPressed(ImGuiKey_R, false);
     if (const auto lamp = selectedLamp())
     {
-        if (isReset) resetLamp(*lamp);
+        if (isReset) resetLamp(*lamp, chosenPrefab(lamp->at));
         else if (isOff) editLamp(*lamp, 0);
         else if (step) editLamp(*lamp, lamp->brightness > 0 ? lamp->brightness * step : FromOff);
 
@@ -931,6 +998,34 @@ void drawLampRules(const std::vector<LampRuleRow>& rows)
     }
 }
 
+void drawPrefabRules(const std::vector<PrefabRuleRow>& rows)
+{
+    for (std::size_t i = 0; i < rows.size(); ++i)
+    {
+        const auto& [rule, saved, state] = rows[i];
+        if (!isShown(state)) continue;
+
+        const bool isRemoved = state == RuleState::Removed, isSaved = state == RuleState::Saved;
+        std::string note = isSaved ? std::format("{:+.2f}, {:+.2f}, {:+.2f} m", rule.offset[0], rule.offset[1], rule.offset[2]) : std::string(stateText(state));
+        if (isSaved && rule.brightness != 1) note += std::format(" {:.2g}x", rule.brightness);
+        const RowLook look{.name = rule.label.empty() ? std::format("{:x}", rule.model) : rule.label,
+            .nameInk = isRemoved ? colour::TextFaint : colour::Text,
+            .note = note,
+            .noteInk = isSaved ? colour::TextFaint : colour::Warn,
+            .action = isSaved ? "Remove" : "Revert"};
+
+        ImGui::PushID("prefab");
+        ImGui::PushID(static_cast<int>(i));
+        const auto hits = listRow(look, false, !isRemoved);
+        ImGui::PopID();
+        ImGui::PopID();
+
+        if (!hits.isActionPressed) continue;
+        if (isSaved) removePrefabRule(rule);
+        else revertPrefabRule(rows[i]);
+    }
+}
+
 void drawMaterialRules(const std::vector<RuleRow>& rows)
 {
     const auto selected = selectedMaterial();
@@ -958,14 +1053,15 @@ bool drawRules()
 {
     const auto rows = ruleRows();
     const auto lamps = lampRuleRows();
+    const auto prefabs = prefabRuleRows();
     const auto savedOf = [](const auto& list) { return static_cast<std::size_t>(std::ranges::count(list, RuleState::Saved, [](const auto& row) { return row.state; })); };
     const auto shownOf = [](const auto& list) { return std::ranges::any_of(list, [](const auto& row) { return isShown(row.state); }); };
-    const std::size_t saved = savedOf(rows) + savedOf(lamps), unsaved = rows.size() + lamps.size() - saved;
+    const std::size_t saved = savedOf(rows) + savedOf(lamps) + savedOf(prefabs), unsaved = rows.size() + lamps.size() + prefabs.size() - saved;
 
     drawRuleCaption(saved, unsaved);
 
-    const bool hasLamps = shownOf(lamps), hasMaterials = shownOf(rows);
-    if (!hasLamps && !hasMaterials)
+    const bool hasLamps = shownOf(lamps), hasMaterials = shownOf(rows), hasPrefabs = shownOf(prefabs);
+    if (!hasLamps && !hasMaterials && !hasPrefabs)
     {
         drawRulesEmpty(saved + unsaved != 0);
         return false;
@@ -975,6 +1071,9 @@ bool drawRules()
     {
         if (hasLamps) sectionLine("Lamps");
         drawLampRules(lamps);
+
+        if (hasPrefabs) sectionLine("Prefabs");
+        drawPrefabRules(prefabs);
 
         if (hasMaterials) sectionLine("Materials");
         drawMaterialRules(rows);

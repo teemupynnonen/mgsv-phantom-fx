@@ -184,6 +184,8 @@ struct State
         std::uint32_t frameIndex{};
     };
     std::optional<SurfaceTrace> surfaceTrace;
+    // Glass, a mirror or water was drawn since the reflections last needed NRD: the targets alone do not say so.
+    bool hasSeenSurfaces{};
     HANDLE event{};
     std::uint64_t frames{};
 
@@ -1072,6 +1074,7 @@ Result render(Frame& frame)
         dropDenoiser(s.reflectionDenoiser);
         dropDenoiser(s.surfaceDenoiser);
     }
+    if (!keepsReflections) s.hasSeenSurfaces = false;
     if (!keepsLamps || !fitsGuides) dropDenoiser(s.lampDenoiser);
     if ((!keepsReflections && !keepsLamps) || !fitsGuides) dropDenoiser(s.denoiseGuides);
     if ((keepsReflections || keepsLamps) && !s.denoiseGuides)
@@ -1081,8 +1084,8 @@ Result render(Frame& frame)
         log(std::string("The ") + name + " denoiser at " + std::to_string(frame.width) + "x" + std::to_string(frame.height) + ".");
     };
     if (keepsReflections && !s.reflectionDenoiser) makeDenoiser(s.reflectionDenoiser, radiance_denoiser::Signal::Reflections, "reflections'");
-    // Not before there is glass, a mirror or water to denoise.
-    if (keepsReflections && traces.tracesGlass && !s.surfaceDenoiser) makeDenoiser(s.surfaceDenoiser, radiance_denoiser::Signal::Surfaces, "forward surfaces'");
+    // Not before there is glass, a mirror or water to denoise: its first frame goes undenoised.
+    if (keepsReflections && s.hasSeenSurfaces && !s.surfaceDenoiser) makeDenoiser(s.surfaceDenoiser, radiance_denoiser::Signal::Surfaces, "forward surfaces'");
     if (keepsLamps && !s.lampDenoiser) makeDenoiser(s.lampDenoiser, radiance_denoiser::Signal::Lamps, "lamps'");
 
     {
@@ -1512,6 +1515,7 @@ bool traceSurfaces(std::uint64_t waitValue, std::uint64_t signalValue)
     check(s.surfaceAllocators[trace.slot]->Reset(), "Resetting a command allocator");
     check(s.surfaceList->Reset(s.surfaceAllocators[trace.slot].Get(), nullptr), "Resetting the command list");
     auto& list = *s.surfaceList.Get();
+    s.hasSeenSurfaces = true;
     try
     {
         const auto bind = [&] { bindFrame(s, list, trace.binding); };

@@ -25,6 +25,7 @@ struct DrawnLight
     game_constants::LampLightConstants light{};
     game_constants::LampMaterialConstants material{};
     D3D11_VIEWPORT viewport{};
+    float highlight{1}; // Share of its specular a remastering rule keeps
 };
 
 // A point or spot light for its shadow rays and the global illumination's hits (GILocalLight), world

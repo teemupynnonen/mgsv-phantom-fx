@@ -108,6 +108,33 @@ void sunAndLampLightChoice()
     expect(sunAndLampLightOf(settings) == SunAndLampLight::ShadowsOnly && isLightingAsStep(settings), "The sun's shadow alone is Shadows only.");
 }
 
+void oldPartialFileKeepsOldDefaults(const fs::path& root)
+{
+    const auto path = settingsPath(root);
+    {
+        std::ofstream file(path);
+        file << "soft_shadows=1\n";
+    }
+    const Settings settings = loadSettings(path);
+    expect(!settings.clouds.on && settings.clouds.quality == CloudQuality::High && !settings.relief.on,
+        "An old file without the Clouds and POM keys keeps them as they were.");
+    expect(settings.softShadows.on, "The keys it has are read.");
+
+    {
+        std::ofstream file(path);
+        file << "clouds=1\n";
+    }
+    expect(loadSettings(path).clouds.quality == CloudQuality::High, "An old file with Clouds on but no quality keeps High.");
+}
+
+void firstLaunchDefaults()
+{
+    const Settings settings = firstLaunchSettings();
+    expect(settings.clouds.on && settings.clouds.quality == CloudQuality::Medium, "Clouds start on at Medium quality.");
+    expect(settings.relief.on, "POM starts on.");
+    expect(!settings.physicalSky.on, "Physical sky starts off.");
+}
+
 void invalidSettingsAreNotSaved(const fs::path& root)
 {
     class Outside final : public SettingVisitor
@@ -153,6 +180,8 @@ int main()
         everySettingSurvivesASaveAndLoad(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);
+        oldPartialFileKeepsOldDefaults(root);
+        firstLaunchDefaults();
         invalidSettingsAreNotSaved(root);
         fs::remove_all(root);
         std::cout << "Settings tests passed.\n";

@@ -51,5 +51,8 @@
     { "label": "Quarantine platform, lamp 4 at 3.8, 4.0, 9.6", "location": 55, "at": [3.8488739,4.018775,9.648205], "brightness": 0.0 },
     { "label": "Quarantine platform, lamp 4 at 0.3, 4.0, 9.6", "location": 55, "at": [0.27640033,4.0361376,9.641823], "brightness": 0.0 },
     { "label": "Quarantine platform, lamp 4 at 0.3, 4.0, 24.0", "location": 55, "at": [0.27640343,4.0361376,24.031134], "brightness": 0.0 }
+  ],
+  "lightKinds": [
+    { "label": "Mother Base, caged wall lamp", "color": [60.14, 110.08, 64.93], "forward": 0.95, "down": 0.5, "brightness": 0.2, "wide": true }
   ]
 }

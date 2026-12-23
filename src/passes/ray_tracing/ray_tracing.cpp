@@ -741,6 +741,14 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     gi_renderer::Frame frame;
     engine_scene::Snapshot engineScene;
     engine_scene::take(engineScene, gi_inputs::takeDrawnBones(*sceneCamera));
+    if (engineScene.instancesUpdated)
+    {
+        std::vector<remaster::PrefabPlacement> placements;
+        placements.reserve(engineScene.instances.size());
+        for (const auto& instance : engineScene.instances)
+            placements.push_back({.model = instance.hash, .transform = instance.transform, .boxLow = instance.boxLow, .boxHigh = instance.boxHigh, .hasBox = instance.hasBox});
+        remaster::setPrefabPlacements(placements);
+    }
     for (const auto& model : engineScene.newModels)
         for (const auto& part : model->parts)
         {
