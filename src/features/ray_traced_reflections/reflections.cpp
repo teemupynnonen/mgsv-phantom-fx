@@ -132,7 +132,7 @@ void present() noexcept
 
 bool isReflecting() noexcept
 {
-    return ray_tracing::isReflecting() && !sun_light_pass::failed();
+    return ray_tracing::isReflecting() && !pipelineFailed && !sun_light_pass::failed();
 }
 
 bool isTracingSurfaces() noexcept

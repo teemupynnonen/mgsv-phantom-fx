@@ -2114,10 +2114,12 @@ otherwise DLSS runs, and the upscaler's status line says why.
   `s` the SRM's red, `b` its blue, `v` the material table's row 0.75 `z` and `k = b + (1 - b) v`: the base colour is
   dimmed by `1 - (s + (1 - s) v) v k`, and the cube map, at mip `5 (1 - b)`, is added times `s v k`, `F0 k` and the table's
   colour. The normal target's alpha holds `b`. While the reflections are traced those draws leave `t11` unbound, and the
-  guides add that weight to the specular albedo, with the roughness whose lobe is as wide as a texel of that mip
-  (0.06 to 0.31) in the normals' `w`. The lamps and the game's reflection blend keep the G-buffer's roughness, from the
-  lobe guide's `w` and the specular albedo's alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is
-  also the inside of its lamp. What the rays hit does not have this weight yet: a metal seen in a reflection is duller than itself.
+  guides add that weight to the specular albedo, and interpolate the normals' `w` roughness from the G-buffer's towards
+  the sharper roughness whose lobe is as wide as a texel of that mip (0.06 to 0.31), in proportion to the painted part's
+  share of the total reflectance; the interpolated roughness can therefore exceed 0.31 when the G-buffer's is larger. The
+  lamps and the game's reflection blend keep the G-buffer's roughness, from the lobe guide's `w` and the specular albedo's
+  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. What the rays hit
+  does not have this weight yet: a metal seen in a reflection is duller than itself.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame

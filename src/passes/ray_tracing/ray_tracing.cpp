@@ -13,6 +13,7 @@
 #include "features/direct_lighting/direct_lighting.hpp"
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
 #include "features/ray_traced_reflections/reflection_rays.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
@@ -177,7 +178,7 @@ using SharedTexture = ComputeTexture;
 FrameLatch<Options> latch;
 // The scene runs (for the light, the shadows or the point and spot lights), the light runs, the sun's
 // shadows run, the point and spot lights' shadows run.
-std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, asksReflecting{}, failed{};
+std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, reflectingFrame{}, failed{};
 
 CommandListNotes<Notes> notes;
 
@@ -657,7 +658,7 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     const auto& asked = options.asked;
     // Ray Reconstruction's guides are also what the traced reflections and lamps shade with.
     const bool makeGuideTextures = asked.asksRayReconstruction || asked.runsReflections || asked.runsDirectLighting;
-    if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0, asked.runsReflections);
+    if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0, reflections::isReflecting());
     const auto reconstructedFrames = reconstructions.load(std::memory_order_relaxed);
     const bool isDenoisedByReconstruction = reconstructedFrames != reconstructionsAtKick;
     const bool isForReconstruction = asked.asksRayReconstruction && isDenoisedByReconstruction;
@@ -959,6 +960,7 @@ void attach(ID3D11Device* gameDevice, ID3D11DeviceContext* gameImmediate) noexce
 void detach() noexcept
 {
     enabled = false;
+    reflectingFrame = false;
     gi_inputs::setActive(false);
     engine_scene::setActive(false);
     gi_inputs::detach();
@@ -1333,7 +1335,8 @@ bool isDirectLighting() noexcept
 
 bool isReflecting() noexcept
 {
-    return asksReflecting.load(std::memory_order_relaxed) && wasReflecting();
+    // Fixed at present so the G-buffer, the guides and the resolve agree while the reflection state cannot expire mid-frame.
+    return reflectingFrame.load(std::memory_order_relaxed) && !failed;
 }
 
 bool isForReconstruction() noexcept
@@ -1513,7 +1516,7 @@ void present() noexcept
     shadowing = on && asked.needsSunRays();
     localShadowing = on && asked.needsLampRays();
     asksDirectLighting = asked.runsDirectLighting;
-    asksReflecting = asked.runsReflections;
+    reflectingFrame = kick_traces::isReflecting(asked) && wasReflecting();
     if (enabled.exchange(on) && !on)
     {
         // Off gives the GPU memory back.
