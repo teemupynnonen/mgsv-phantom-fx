@@ -2118,10 +2118,11 @@ otherwise DLSS runs, and the upscaler's status line says why.
   the sharper roughness whose lobe is as wide as a texel of that mip (0.06 to 0.31), in proportion to the painted part's
   share of the total reflectance; the interpolated roughness can therefore exceed 0.31 when the G-buffer's is larger. The
   lamps and the game's reflection blend keep the G-buffer's roughness, from the lobe guide's `w` and the specular albedo's
-  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. The rays' hits
-  carry the same weight from the material table's row 0.75 `z` (in the guides' material alpha) and the SRM's blue
-  sharpness: a shiny material seen inside a reflection reflects as strongly as itself, while its own direct light stays
-  the base material's.
+  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. A Path-traced hit
+  that takes its material (a glossy surface's first hit and its later bounces, not the matte hits of rough surfaces or
+  Ray-traced quality's cached first hit) carries the same painted weight from the material table's row 0.75 `z` (in
+  the guides' material alpha) and the SRM's blue sharpness: a shiny material seen inside a reflection reflects as
+  strongly as itself, while its own direct light stays the base material's.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame
