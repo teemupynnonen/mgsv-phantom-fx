@@ -59,6 +59,13 @@ struct LocalLight
     std::array<std::array<float, 4>, 3> maskRows{};
     bool isMasked{};
     std::uint32_t maskTile{};
+    // A glow the game draws, lit as a lamp (GlowLook in gi_common.hlsli); a half width of 0 for the game's own lights.
+    struct Glow
+    {
+        float halfWidth{}, alpha{};
+        std::uint32_t model{}, texture{}; // The low halves of the path hashes of the model it sits on, 0 for none, and of its texture
+    } glow;
+    bool hasOwnRay{}; // Direct lighting always traces it, apart from the lights it picks among
 };
 
 // The bounds a light's volume had in the world: lowest, then highest corner.

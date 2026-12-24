@@ -5,6 +5,8 @@
 - **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
   **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
   rays reflect as strongly and as sharply as the material asks.
+- **Self-lit surfaces now visibly light what is around them.** Glowing panels and lamps gave so little light that the
+  switch seemed to do nothing; they now give half their full strength, which can make interiors noticeably brighter.
 - **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
   another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
   rivers kept the game's own reflections. Both releases are now recognised.

@@ -606,7 +606,7 @@ float ChooseLocalLight(float3 world, float3 normal, inout Random random, out flo
     uint4 nearby = LightsNear(world);
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
     {
-        GILocalLight candidate = g_Frame.localLights[i];
+        GILocalLight candidate = FrameLight(i);
         float3 toLight;
         float lightDistance;
         float3 reaching = LocalLightReaching(candidate, world, toLight, lightDistance);

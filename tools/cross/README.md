@@ -34,6 +34,13 @@ podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v 
 
 `run.sh` takes the repo root from its own location.
 
+### Hot reload
+
+A `dev` build recompiles the Direct3D 12 kernels as their `.hlsl` files are saved, with the game running
+(`src/dev/hot_kernels.hpp`). The game starts a Windows `dxc.exe` of the same release as the build's and reads this
+checkout and the volumes through Wine's `Z:` drive, so keep both where they were at `configure`. `PhantomFX.log` says
+what was compiled, or why it was not. The Direct3D 11 shaders still need a build.
+
 ### Requirements and notes
 
 - Podman, network, and a host `wine` (11.x) to seed the Wine prefix the first time: Wine's first-run prefix setup
