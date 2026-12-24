@@ -33,15 +33,20 @@ if [ ! -x /sdk/dxc/bin/dxc ]; then
     rm -rf "$tmp"
 fi
 
-if [ ! -f /sdk/dxc-windows/dxc.exe ]; then
+dxc_windows=/sdk/dxc-windows
+if [ ! -f "$dxc_windows/.complete" ] || [ "$(cat "$dxc_windows/.complete")" != "$dxc_windows_sha256" ]; then
     echo "setup: Windows DXC of the same release, for the kernels' hot reload in the game"
     tmp=$(mktemp -d)
     curl -fsSL "$dxc_windows_url" -o "$tmp/dxc.zip"
     echo "$dxc_windows_sha256  $tmp/dxc.zip" | sha256sum -c --quiet
     # The archive has backslashes in its paths, which unzip warns of with an exit code of 1.
     unzip -q "$tmp/dxc.zip" -d "$tmp/x" || [ $? -eq 1 ]
-    mkdir -p /sdk/dxc-windows
-    cp "$tmp/x/bin/x64/dxcompiler.dll" "$tmp/x/bin/x64/dxil.dll" "$tmp/x/bin/x64/dxc.exe" /sdk/dxc-windows/
+    # Publish the complete bundle at once; an interrupted copy never leaves a usable-looking compiler.
+    stage=$(mktemp -d /sdk/.dxc-windows.XXXXXX)
+    cp "$tmp/x/bin/x64/dxcompiler.dll" "$tmp/x/bin/x64/dxil.dll" "$tmp/x/bin/x64/dxc.exe" "$stage/"
+    printf '%s\n' "$dxc_windows_sha256" > "$stage/.complete"
+    rm -rf "$dxc_windows"
+    mv "$stage" "$dxc_windows"
     rm -rf "$tmp"
 fi
 
