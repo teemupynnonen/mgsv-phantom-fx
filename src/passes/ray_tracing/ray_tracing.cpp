@@ -8,6 +8,9 @@
 #include "constant_capture.hpp"
 #include "d3d11_helpers.hpp"
 #include "dev_tools.hpp"
+#if PHANTOM_FX_DEV_TOOLS
+#include "dev/sprite_record.hpp"
+#endif
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/direct_lighting/lamp_rays.hpp"
 #include "features/direct_lighting/direct_lighting.hpp"
@@ -867,6 +870,9 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     const float exposure = cameraExposure > 0 ? cameraExposure : sun ? sun->exposure : 0;
     frame.outputScale = exposure / LightScale;
 
+#if PHANTOM_FX_DEV_TOOLS
+    if (engineScene.instancesUpdated) sprite_record::setModels(engineScene.instances, engineScene.characters);
+#endif
     frame.newModels = std::move(engineScene.newModels);
     frame.modelInstances = std::move(engineScene.instances);
     frame.characters = std::move(engineScene.characters);
@@ -905,6 +911,14 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.lightCacheReach = options.lightCacheReach;
     frame.hashMaxSamples = options.hashMaxSamples;
     frame.lightAblation = options.lightAblation;
+#if PHANTOM_FX_DEV_TOOLS
+    // Prototype: first in the list, which only direct lighting does not index by place.
+    if (traces.isDirectLighting)
+    {
+        const auto glows = sprite_record::takeGlowLights(immediate.Get());
+        localLightsToTrace.insert(localLightsToTrace.begin(), glows.begin(), glows.end());
+    }
+#endif
     // The lights' colours in the sun's units for the hits (gi_light.hlsl, LocalLightAt).
     for (auto& localLight : localLightsToTrace)
         for (auto& value : localLight.color) value *= LightScale;

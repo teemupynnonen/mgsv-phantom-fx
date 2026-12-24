@@ -489,7 +489,8 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
             {{light.maskRows[0][0], light.maskRows[0][1], light.maskRows[0][2], light.maskRows[0][3]},
                 {light.maskRows[1][0], light.maskRows[1][1], light.maskRows[1][2], light.maskRows[1][3]},
                 {light.maskRows[2][0], light.maskRows[2][1], light.maskRows[2][2], light.maskRows[2][3]}},
-            {light.maskTile, 0, 0, 0}};
+            {light.maskTile, light.hasOwnRay ? 1u : 0u, 0, 0},
+            {std::bit_cast<std::uint32_t>(light.glow.halfWidth), std::bit_cast<std::uint32_t>(light.glow.alpha), light.glow.model, light.glow.texture}};
     }
     constants.localLightCount = {static_cast<std::uint32_t>(localLights), frame.localLightRays, 0, 0};
     light_bins::fill(constants);
