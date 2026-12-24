@@ -189,7 +189,6 @@ void Denoiser::describe(gi_d3d12::Descriptors& d) const
     output(binding::LampDenoiseInput, pointers.lampInput);
     output(binding::LampDenoiseDirection, pointers.lampDirection);
     output(binding::LampDenoiseOutput, pointers.lampOutput);
-    output(binding::LampDenoiseDirectionOutput, pointers.lampDirectionOutput);
     output(binding::SurfaceDenoiseInput, pointers.surfaceInput);
     output(binding::SurfaceDenoiseOutput, pointers.surfaceOutput);
 }
