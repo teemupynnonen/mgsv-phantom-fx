@@ -2166,10 +2166,12 @@ without the specular albedo it would blur (`PrepareReflectionDenoise`), and its 
 map: the map's light times how much it blends, with that share and its travel in the SH's second texture, which it
 filters by the same weights. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
 got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
-packs it). `ApplyLampDenoise` then works the lamps' specular light out again from that direction, with the game's
-specular table, as much of it as the denoised diffuse light: one lamp, in a sense, at the light's mean direction,
-scaled by the lamps' highlight scales at the pixel (weighted by their unshadowed diffuse light,
-so without noise). The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
+packs it). `TraceLampLight` also leaves every lamp's own specular light without shadows, so without noise, and
+`ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. The unshadowed light stays before
+exposure in the half-float intermediate, the exposure applied after the shadows' share so a bright lamp's highlight
+cannot overflow it; past the denoiser's range the shadowed specular stays instead. Until 2026-12-23 it drew one
+highlight from the light's mean direction instead, which put bright lines where two lamps are as strong as each other.
+The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
 rivers' reflections trace with or without Ray Reconstruction too: without it their signal runs its own RELAX specular
 denoiser, an instance made once the first of them is drawn, denoising from the frame after (`radiance_denoiser::Signal::Surfaces`), with guides from the surfaces' depth and normals (`PrepareSurfaceReflectionDenoise` /
 `ApplySurfaceReflectionDenoise`). The frames Ray Reconstruction denoised before take its noisy path

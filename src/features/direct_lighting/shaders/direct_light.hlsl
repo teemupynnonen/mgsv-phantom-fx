@@ -5,8 +5,8 @@
 // its specular table). A pixel picks g_Frame.rayCounts.z lights in proportion to their light there without
 // shadows (weighted reservoir sampling over those that can reach it, white noise) and traces a shadow ray to
 // a point on each picked light: an unbiased estimate of all their shadowed light, which Ray Reconstruction
-// denoises. Without it, NRD's RELAX diffuse SH denoiser takes the diffuse light with where it comes from, and
-// ApplyLampDenoise works the specular light out again from that direction. The light goes out times the exposure,
+// denoises. Without it, NRD's RELAX diffuse SH denoiser takes the diffuse light, and ApplyLampDenoise shadows every
+// light's own specular light by how much of the diffuse light is left. The light goes out times the exposure,
 // for the game's light targets.
 #include "gi_shadow.hlsli"
 #include "NRD.hlsli"
@@ -23,7 +23,6 @@ RWTexture2D<float> g_DenoiseViewZ : register(u111);
 RWTexture2D<float4> g_LampDenoiseInput : register(u118);     // RELAX_FrontEnd_PackSh: the diffuse light, its lights' distance
 RWTexture2D<float4> g_LampDenoiseDirection : register(u119); // And where it comes from
 RWTexture2D<float4> g_LampDenoiseOutput : register(u120);
-RWTexture2D<float4> g_LampDenoiseDirectionOutput : register(u121);
 
 // Lights a pixel picks, each with a shadow ray: g_Frame.rayCounts.z, at most MaxPickedLights.
 static const uint MaxPickedLights = 4;
@@ -152,7 +151,8 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
 
     LitSurface surface = SurfaceAt(did, depth);
     // Without shadows, so it has no noise for the denoiser to leave in the specular.
-    float shownDiffuse = 0.0f, shownHighlight = 0.0f;
+    float shownDiffuse = 0.0f;
+    float3 shownSpecular = 0.0f;
 
     // Apart from the global illumination's and the reflections' rays from the same pixel.
     uint pixels = g_Frame.dimensions.x * g_Frame.dimensions.y;
@@ -176,9 +176,8 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
         if (!LampLightAt(FrameLight(i), surface, diffuse, specular, toLight)) continue;
 
         float weight = luminance(diffuse + specular);
-        float4 scales = g_Frame.localLights[i].scales;
         shownDiffuse += luminance(diffuse);
-        shownHighlight += luminance(diffuse) * scales.x / max(scales.y, 1e-3f);
+        shownSpecular += specular;
         if (g_Frame.localLights[i].maskTile.y != 0u)
         {
             ownTotal += weight;
@@ -241,9 +240,12 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 
     g_LampDiffuse[did] = float4(RemoveNaNs(diffuseLight) * g_Frame.nearFar.w, 0.0f);
-    // In alpha, for ApplyLampDenoise: the lamps' highlight scales here, as much of each as its diffuse light.
-    float highlight = shownDiffuse > 0.0f ? shownHighlight / shownDiffuse : 0.0f;
-    g_LampSpecular[did] = float4(RemoveNaNs(specularLight) * g_Frame.nearFar.w, IsDenoisedByNrd() ? highlight : 0.0f);
+    // For ApplyLampDenoise: the specular light without shadows, and in alpha the diffuse light's luminance without them,
+    // both before exposure so a bright lamp's highlight cannot overflow the half-float target before the shadows scale it.
+    // Past the denoiser's range, or without it, the shadowed specular stays here instead.
+    const bool denoise = IsDenoisedByNrd() && toLinearDepth(depth, g_Frame.nearFar.xy) < GI_LIGHT_DENOISING_RANGE;
+    g_LampSpecular[did] = denoise ? float4(RemoveNaNs(shownSpecular), RemoveNaNs(float3(shownDiffuse, 0.0f, 0.0f)).x)
+                                  : float4(min(RemoveNaNs(specularLight) * g_Frame.nearFar.w, 65504.0f), 0.0f);
     if (IsDenoisedByNrd())
     {
         float4 second;
@@ -254,9 +256,9 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 }
 
-// The denoised lamps' light back into the light targets. The diffuse light is the denoiser's; the specular light is
-// the game's light shader's from where that light mostly comes, as much of it as the diffuse light there is: one lamp,
-// in a sense, at the light's own direction, scaled by the lamps' highlight scales there.
+// The denoised lamps' light back into the light targets. The diffuse light is the denoiser's; the specular light is all
+// the lamps' own without shadows, as much of it as the shadows left of their diffuse light. One highlight from the mean
+// direction the light comes from drew bright lines between two lamps, where neither has one.
 [numthreads(8, 8, 1)]
 void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
 {
@@ -265,19 +267,17 @@ void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
     float depth = g_Depth.Load(int3(did, 0));
     if (depth <= 0.0f) return;
 
-    NRD_SG sg = RELAX_BackEnd_UnpackSh(g_LampDenoiseOutput[did], g_LampDenoiseDirectionOutput[did].xyz);
+    // Its colour alone, which does not need the direction.
+    NRD_SG sg = RELAX_BackEnd_UnpackSh(g_LampDenoiseOutput[did], 0.0f);
     float3 diffuse = max(RemoveNaNs(NRD_SG_ExtractColor(sg)), 0.0f);
+    float4 unshadowed = g_LampSpecular[did];
+    float scale = g_Frame.nearFar.w;
     float3 specular = 0.0f;
-    if (any(diffuse > 0.0f))
+    if (unshadowed.a > 0.0f && scale > 0.0f)
     {
-        LitSurface surface = SurfaceAt(did, depth);
-        float3 toLight = NRD_SG_ExtractDirection(sg);
-        float LN = dot(surface.normal, toLight);
-        float wrap = saturate(max(surface.translucencyFloor, surface.translucency * (1.0f - LN * LN) + LN));
-        // As a point: RELAX gives no distance back, and without a size it does not count.
-        // A floor on the wrap keeps a grazing light's specular from growing without bound.
-        float3 perDiffuse = GameSpecular(1.0f, surface, toLight, 1.0f, 0.0f) / max(wrap, 0.1f);
-        specular = diffuse * min(RemoveNaNs(perDiffuse), 16.0f) * g_LampSpecular[did].a;
+        // Both are before exposure: apply the exposure after the shadows' share.
+        float3 lit = unshadowed.rgb * saturate(luminance(diffuse) / (unshadowed.a * scale)) * scale;
+        specular = min(lit, 65504.0f);
     }
 
     g_LampDiffuse[did] = float4(diffuse, 0.0f);
