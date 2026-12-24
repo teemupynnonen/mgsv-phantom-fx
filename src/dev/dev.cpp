@@ -5,6 +5,7 @@
 #include "dev/devkit_link.hpp"
 #include "dev/perf_record.hpp"
 #include "dev/remaster/tool.hpp"
+#include "dev/sprite_record.hpp"
 #include "devkit/cutscenes.hpp"
 #include "devkit/game.hpp"
 #include "devkit/game_lua.hpp"
@@ -185,6 +186,7 @@ void install(const std::filesystem::path& addonDirectory) noexcept
     devkit::setToast([](devkit::Tone tone, std::string_view text, std::string_view detail) { fxui::toast(toneOf(tone), text, detail); });
     devkit::setLogger(&log);
     perf_record::install(addonDirectory / "DevKit" / "perf");
+    sprite_record::install();
     devkit_link::install();
 }
 

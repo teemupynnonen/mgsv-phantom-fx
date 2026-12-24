@@ -166,7 +166,10 @@ struct GILocalLight
     // Path tracing (direct_light.hlsl): x its specular's scale, y its diffuse's (cPSLight c8), z its size (c4.w)
     float4 scales;
     float4 mask[3]; // A masked spot's mask projection from the world: the rows for x, y and w
-    uint4 maskTile; // x: its tile in the mask atlas, from 1; 0 for none
+    uint4 maskTile; // x: its tile in the mask atlas, from 1; 0 for none; y: 1 for a light with a ray of its own (direct_light.hlsl)
+    // A glow made a lamp (FrameLight): x its half diagonal in metres, 0 for the game's own lights, and y its alpha, floats' bits; z the model
+    // it sits on, 0 for none, and w its texture, the low halves of the game's path hashes
+    uint4 glow;
 };
 
 // The self-lit meshes a frame's light rays aim at (SampledEmitterLight in gi_hit_light.hlsli): the strongest near the eye.
