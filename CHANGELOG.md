@@ -5,6 +5,8 @@
 - **No more bright lines between lamps on glossy floors.** With Direct lighting and without DLSS Ray Reconstruction,
   two lamps lighting the same floor drew a streak where their light met, as on Mother Base's helipads. Each lamp now
   keeps its own highlight.
+- **Self-lit surfaces now visibly light what is around them.** Glowing panels and lamps gave so little light that the
+  switch seemed to do nothing; they now give half their full strength, which can make interiors noticeably brighter.
 - **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
   another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
   rivers kept the game's own reflections. Both releases are now recognised.

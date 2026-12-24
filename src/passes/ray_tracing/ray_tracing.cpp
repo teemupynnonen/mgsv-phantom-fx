@@ -8,6 +8,9 @@
 #include "constant_capture.hpp"
 #include "d3d11_helpers.hpp"
 #include "dev_tools.hpp"
+#if PHANTOM_FX_DEV_TOOLS
+#include "dev/sprite_record.hpp"
+#endif
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/direct_lighting/lamp_rays.hpp"
 #include "features/direct_lighting/direct_lighting.hpp"
@@ -123,12 +126,8 @@ constexpr float LightScale = 1.0f / 1024;
 // The most radiance a self-lit mesh lights others with, in the game's units: the sun's light. Their intensities are set
 // for how they look (up to 221,182, a bulb's bloom); their rooms are lit by the lamps placed beside them.
 constexpr float MostEmission = 20000;
-// The share of that intensity a self-lit mesh lights others with at the menu's 1. Read as it looks, a quarantine platform
-// ceiling tube gave 52,462 at a metre, against a median of about 620 (163 to 7,953) from the game's own lamp at the same
-// fixture, 8 pairs; rooms came out 9 to 37 times vanilla's light, blown out (2026-11-04). A hundredth makes a tube about as
-// bright as its lamp, but the lamps already carry the fixtures' light: a corridor with 21 tubes to 8 lamps came out 3.3 times
-// vanilla's. At a third of that, tubes top their lamps up, and both corridors measured were about twice vanilla's.
-constexpr float SelfLitShare = 0.003f;
+// The share of that intensity a self-lit mesh lights others with; 0.003 showed no difference in play, and the full value was a little strong.
+constexpr float SelfLitShare = 0.5f;
 
 // The sky's light as PsWork holds it, before exposure, and the exposure the pass had; whether the
 // probe's light stands in for it (the game gave no sky).
@@ -867,6 +866,9 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     const float exposure = cameraExposure > 0 ? cameraExposure : sun ? sun->exposure : 0;
     frame.outputScale = exposure / LightScale;
 
+#if PHANTOM_FX_DEV_TOOLS
+    if (engineScene.instancesUpdated) sprite_record::setModels(engineScene.instances, engineScene.characters);
+#endif
     frame.newModels = std::move(engineScene.newModels);
     frame.modelInstances = std::move(engineScene.instances);
     frame.characters = std::move(engineScene.characters);
@@ -905,6 +907,14 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.lightCacheReach = options.lightCacheReach;
     frame.hashMaxSamples = options.hashMaxSamples;
     frame.lightAblation = options.lightAblation;
+#if PHANTOM_FX_DEV_TOOLS
+    // Prototype: first in the list, which only direct lighting does not index by place.
+    if (traces.isDirectLighting)
+    {
+        const auto glows = sprite_record::takeGlowLights(immediate.Get());
+        localLightsToTrace.insert(localLightsToTrace.begin(), glows.begin(), glows.end());
+    }
+#endif
     // The lights' colours in the sun's units for the hits (gi_light.hlsl, LocalLightAt).
     for (auto& localLight : localLightsToTrace)
         for (auto& value : localLight.color) value *= LightScale;

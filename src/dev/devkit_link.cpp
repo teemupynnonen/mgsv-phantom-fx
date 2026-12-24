@@ -11,6 +11,7 @@
 #include "dev/inspect_trace.hpp"
 #include "dev/perf_record.hpp"
 #include "dev/remaster/tool.hpp"
+#include "dev/sprite_record.hpp"
 #include "devkit/commands.hpp"
 #include "devkit/extension.hpp"
 #include "features/global_illumination/river_light.hpp"
@@ -451,6 +452,44 @@ void drawnText(DevKitScript* script, std::string_view rest)
     if (seen.empty()) say(script, "no rigid draw there\n");
 }
 
+float spritePoint[3]{}, spriteRadius{};
+
+std::size_t readSprites(void* context, void*, char* out, std::size_t cap, void*)
+{
+    return give(sprite_record::finish(static_cast<ID3D11DeviceContext*>(context), spritePoint, spriteRadius), out, cap);
+}
+
+void sprites(DevKitScript* script, std::string_view rest)
+{
+    std::istringstream numbers{std::string(rest)};
+    if (!(numbers >> spritePoint[0] >> spritePoint[1] >> spritePoint[2] >> spriteRadius))
+    {
+        say(script, "error: sprites <x> <y> <z> <radius>\n");
+        return;
+    }
+
+    sprite_record::start();
+    queue(script, {"wait 6", "sprites_text"});
+}
+
+void spritesText(DevKitScript* script, std::string_view)
+{
+    kit->presentJob(script, &readSprites, nullptr);
+}
+
+void glowLightsLine(DevKitScript* script, std::string_view rest)
+{
+    std::istringstream numbers{std::string(rest)};
+    sprite_record::GlowLight light;
+    if (float value{}; numbers >> value)
+    {
+        light.intensity = value;
+        if (numbers >> value) light.range = value;
+        sprite_record::setGlowLights(light);
+    }
+    say(script, sprite_record::glowLights());
+}
+
 void inspect(DevKitScript* script, std::string_view rest)
 {
     if (rest.empty())
@@ -801,6 +840,9 @@ void plug()
     add("save_texture", &handle<saveTextureLine>);
     add("remaster", &handle<remasterLine>);
     add("game_shadow", &handle<gameShadow>);
+    add("sprites", &handle<sprites>);
+    add("glowlights", &handle<glowLightsLine>);
+    add("sprites_text", &handle<spritesText>);
     add("enhancements", &handle<enhancements>);
     add("reveal", &handle<reveal>);
     add("reveal_now", &handle<revealNow>);

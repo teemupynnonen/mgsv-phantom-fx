@@ -26,6 +26,9 @@ RWTexture2D<float4> g_LampDenoiseOutput : register(u120);
 
 // Lights a pixel picks, each with a shadow ray: g_Frame.rayCounts.z, at most MaxPickedLights.
 static const uint MaxPickedLights = 4;
+// The place after them, for a light with a ray of its own: beside a floodlight it would hardly ever be picked, and the
+// denoiser drops samples that rare.
+static const uint OwnPick = MaxPickedLights;
 // g_lut2 has 16 rows of roughness in each of its 16 slices of anisotropy.
 static const float TableRows = 16.0f, TableSlices = 16.0f;
 
@@ -157,10 +160,10 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
 
     // Reservoirs at once, each light's weight its light's luminance: g_Frame.rayCounts.z of them.
     uint pickedCount = clamp(g_Frame.rayCounts.z, 1u, MaxPickedLights);
-    float total = 0.0f;
-    uint picked[MaxPickedLights];
-    float pickedWeight[MaxPickedLights];
-    [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
+    float total = 0.0f, ownTotal = 0.0f;
+    uint picked[MaxPickedLights + 1];
+    float pickedWeight[MaxPickedLights + 1];
+    [unroll] for (uint k = 0; k <= MaxPickedLights; ++k)
     {
         picked[k] = 0u;
         pickedWeight[k] = 0.0f;
@@ -170,12 +173,23 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
     {
         float3 diffuse, specular, toLight;
-        if (!LampLightAt(g_Frame.localLights[i], surface, diffuse, specular, toLight)) continue;
+        if (!LampLightAt(FrameLight(i), surface, diffuse, specular, toLight)) continue;
 
         float weight = luminance(diffuse + specular);
-        total += weight;
         shownDiffuse += luminance(diffuse);
         shownSpecular += specular;
+        if (g_Frame.localLights[i].maskTile.y != 0u)
+        {
+            ownTotal += weight;
+            if (random.rand() * ownTotal < weight)
+            {
+                picked[OwnPick] = i;
+                pickedWeight[OwnPick] = weight;
+            }
+            continue;
+        }
+
+        total += weight;
         [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
             if (k < pickedCount && random.rand() * total < weight)
             {
@@ -188,15 +202,15 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     // For the denoiser: where the diffuse light comes from and how far, weighted by its luminance.
     float3 lightDirections = 0.0f;
     float lightDistances = 0.0f, weightSum = 0.0f;
-    if (total > 0.0f)
+    if (total + ownTotal > 0.0f)
     {
         PixelSurface shadowSurface = PixelSurfaceAt(did, surface.world, DecodeNormal(g_Normal.Load(int3(did, 0))));
         float2 cone = PixelCone(surface.world, 0.0f);
-        [unroll] for (uint k = 0; k < MaxPickedLights; ++k)
+        [unroll] for (uint k = 0; k <= MaxPickedLights; ++k)
         {
-            if (k >= pickedCount || pickedWeight[k] <= 0.0f) continue;
+            if ((k >= pickedCount && k != OwnPick) || pickedWeight[k] <= 0.0f) continue;
 
-            GILocalLight light = g_Frame.localLights[picked[k]];
+            GILocalLight light = FrameLight(picked[k]);
             float3 diffuse, specular, toLight;
             LampLightAt(light, surface, diffuse, specular, toLight);
 
@@ -215,7 +229,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
                 isBlocked = SurfaceRayBlocked(origin, facing, tolerance, direction, rayLength, cone, true, 0.0f, ShadowRayTowards(RayTowardsLamp), random,
                     blocker, transmittance, light.position.xyz);
 
-            float scale = (isBlocked ? 0.0f : transmittance) * total / (pickedWeight[k] * pickedCount);
+            float scale = (isBlocked ? 0.0f : transmittance) * (k == OwnPick ? ownTotal : total / pickedCount) / pickedWeight[k];
             diffuseLight += diffuse * scale;
             specularLight += specular * scale;
             float weight = luminance(diffuse * scale);

@@ -647,6 +647,49 @@ void MaxDiagnostic(uint counter, float3 value)
 }
 
 // ---- Point and spot lights ----
+// How a lamp made from one of the game's glows looks: its light at a metre, its reach, its lamp's size, which softens its
+// shadows, and how far short of it its shadow rays end, metres.
+struct GlowLook
+{
+    float strength, reach, radius, clearance;
+};
+
+static const GlowLook BeaconLook = {350.0f, 11.3f, 0.28f, 0.57f};
+static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f};
+static const GlowLook RadioLook = {1.6f, 1.1f, 0.03f, 0.05f};
+static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f};
+
+// The low halves of the game's path hashes (`glowlights` lists them), for each kind of lamp.
+static const uint BeaconModel = 0x4a5102acu, ClaymoreModel = 0xfb628122u, RadioModel = 0xf4387f77u;
+// A radio's shelf can be taken for what its light sits on.
+static const uint RadioShelfModel = 0xbf393eabu, SmallLightTexture = 0xc89d7fc6u;
+
+// By the model the glow sits on: each kind of lamp has a look of its own. Any other glow gives no light: a claymore's beam sits on none.
+GlowLook LookOf(uint model, uint texture)
+{
+    if (model == BeaconModel) return BeaconLook;
+    if (model == ClaymoreModel) return ClaymoreLook;
+    if (model == RadioModel || (model == RadioShelfModel && texture == SmallLightTexture)) return RadioLook;
+    return NoLook;
+}
+
+// The frame's light `i`. A glow's arrives as its colour and place, and is made a lamp here.
+GILocalLight FrameLight(uint i)
+{
+    GILocalLight light = g_Frame.localLights[i];
+    if (light.glow.x == 0u) return light;
+
+    GlowLook look = LookOf(light.glow.z, light.glow.w);
+    float reach = min(look.reach, light.position.w);
+    light.position.w = reach;
+    light.color.rgb *= look.strength;
+    light.color.w = 1.0f / (reach * reach * reach * reach);
+    light.shape.x = look.clearance;
+    light.falloff.w = look.radius;
+    light.scales.z = look.radius;
+    return light;
+}
+
 // A point or spot light's light reaching `world`, without shadows, as the game's light shaders work it out
 // (Lighting_*_NA, SSLighting2_*), in the sun colour's units, before the surface's cosine: its falloff, a
 // spot's cone, and the game's volume for it; its direction and distance in `toLight` and `lightDistance`. A

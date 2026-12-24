@@ -33,7 +33,7 @@ void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
         float3 toLight;
         float lightDistance;
         float total = 0.0f;
-        for (uint i = 0; i < g_Frame.localLightCount.x; ++i) total += luminance(LocalLightAt(g_Frame.localLights[i], position, normal, toLight, lightDistance));
+        for (uint i = 0; i < g_Frame.localLightCount.x; ++i) total += luminance(LocalLightAt(FrameLight(i), position, normal, toLight, lightDistance));
 
         if (total > 0.0f)
         {
@@ -54,7 +54,7 @@ void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
             uint traced = 0;
             for (uint i = 0; i < g_Frame.localLightCount.x && traced < rays; ++i)
             {
-                GILocalLight light = g_Frame.localLights[i];
+                GILocalLight light = FrameLight(i);
                 running += luminance(LocalLightAt(light, position, normal, toLight, lightDistance));
                 while (traced < rays && threshold < running)
                 {
@@ -176,7 +176,7 @@ void ProbeLocalLights()
         {
             float3 toLight;
             float lightDistance;
-            GILocalLight light = g_Frame.localLights[i];
+            GILocalLight light = FrameLight(i);
             float amount = luminance(LocalLightAt(light, position, normal, toLight, lightDistance));
             if (!(amount > 0.0f)) continue;
 
