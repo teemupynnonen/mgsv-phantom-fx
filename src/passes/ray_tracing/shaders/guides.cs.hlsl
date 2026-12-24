@@ -11,6 +11,8 @@
 // game's reflection blend (reflections.hlsl); 0 on the sea, which the blend leaves to its own reflectance, and on the sky.
 // A material the game paints a cube map on (view_reflection.hpp) reflects the rays at the cube map's weight and sharpness
 // besides, so the roughness in the normals' w is the reflection's, and the lobe's w keeps the G-buffer's for the lamps.
+#include "painted_reflections.hlsli"
+
 Texture2D<float> g_Depth : register(t0);
 Texture2D<float4> g_Normal : register(t1);    // a: how sharp the cube map a *_vr material paints is, from its SRM's blue
 Texture2D<float4> g_Albedo : register(t2);    // Through an sRGB view: linear
@@ -24,7 +26,7 @@ RWTexture2D<float4> g_DiffuseAlbedo : register(u1);
 RWTexture2D<float4> g_SpecularAlbedo : register(u2);
 RWTexture2D<float4> g_Material : register(u3); // Path tracing's: rgb the specular colour; a the translucency
 RWTexture2D<float4> g_Lobe : register(u4);     // x the light through the leaves' floor, the translucency times the material's; y F0; z the anisotropy; w the G-buffer's roughness
-RWTexture2D<float4> g_MaterialSpecular : register(u5); // Each material's specular colour at normal incidence, for the rays' hits (HitMaterialOf)
+RWTexture2D<float4> g_MaterialSpecular : register(u5); // Each material's specular colour at normal incidence and painted cube-map share, for hits (HitMaterialOf)
 RWTexture2D<float4> g_SpecularTable : register(u6); // g_lut2's slices one below the other, which Direct3D 12's lamps read (direct_light.hlsl)
 
 cbuffer Parameters : register(b0)
@@ -75,26 +77,17 @@ float WaterReflectance(float toEyeN, float roughness)
     return 0.02 * ab.x + ab.y;
 }
 
-// The share of the cube map a *_vr shader blends into the albedo (fox3ddf_blin_vr_ps' disassembly, 2026-12-23).
-float3 PaintedReflectance(float3 specularColor, float F0, float shown, float sharpness)
-{
-    float strength = lerp(sharpness, 1, shown);
-    return specularColor * (F0 * shown * strength * strength);
-}
-
-// The roughness whose lobe is as wide as a texel of the mip it samples, 5 * (1 - sharpness), of a face of 256.
-float PaintedRoughness(float sharpness)
-{
-    return sqrt(0.7854 / 256 * exp2(5 * (1 - sharpness)));
-}
-
 [numthreads(8, 8, 1)]
 void main(uint2 id : SV_DispatchThreadID)
 {
     if (any(id >= g_Size)) return;
 
     if (g_HasTables && id.y == 0 && id.x < 256)
-        g_MaterialSpecular[uint2(id.x, 0)] = float4(g_Materials.Load(int3(id.x, 0, 0)).rgb * FresnelAt(1, g_Materials.Load(int3(id.x, 1, 0)).x), 1);
+    {
+        const float4 color = g_Materials.Load(int3(id.x, 0, 0));
+        const float4 row = g_Materials.Load(int3(id.x, 1, 0));
+        g_MaterialSpecular[uint2(id.x, 0)] = float4(color.rgb * FresnelAt(1, row.x), row.z);
+    }
     if (g_HasTables && id.x < 64 && id.y < 256) g_SpecularTable[id] = g_SpecularLobe.Load(int4(id.x, id.y % 16, id.y / 16, 0));
 
     float depth = g_Depth.Load(int3(id, 0));

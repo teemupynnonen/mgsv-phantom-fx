@@ -2118,8 +2118,10 @@ otherwise DLSS runs, and the upscaler's status line says why.
   the sharper roughness whose lobe is as wide as a texel of that mip (0.06 to 0.31), in proportion to the painted part's
   share of the total reflectance; the interpolated roughness can therefore exceed 0.31 when the G-buffer's is larger. The
   lamps and the game's reflection blend keep the G-buffer's roughness, from the lobe guide's `w` and the specular albedo's
-  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. What the rays hit
-  does not have this weight yet: a metal seen in a reflection is duller than itself.
+  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. The rays' hits
+  carry the same weight from the material table's row 0.75 `z` (in the guides' material alpha) and the SRM's blue
+  sharpness: a shiny material seen inside a reflection reflects as strongly as itself, while its own direct light stays
+  the base material's.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame
@@ -2321,8 +2323,8 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
   count at `+7` and first at `+10`, block 7's entries as a texture's (name, then index), each index four floats into
   section 1's part 0. The textures are copied as the base textures are (`gi_textures.cpp`), as data, not sRGB. Each
   row of the table becomes its specular colour at normal incidence in the guides' pass (`g_MaterialSpecular`,
-  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out),
-  which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
+  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out), with
+  its painted cube-map share (row 0.75 `z`) in alpha, which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
   pool after a mesh's other bytes, 16 bytes a vertex (`GIGeometry::normalOffset`); `Skin` turns a character's with its
   pose. Normal maps and the SRM are read at the level of detail of the ray's cone; the reflections' cone spreads
   with the surface's roughness, so a sharp reflection reads sharp textures. Only the reflections read all this: to

@@ -230,19 +230,29 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         tolerance = CopyTolerance(material.world);
         light += throughput * HitOwnLight(material, toEye, origin, tolerance, random);
 
-        // Which lobe's ray goes on, by what each reflects.
+        // Which lobe's ray goes on, by what each reflects. The hit's own light above uses its base material; its reflection
+        // lobe also carries the painted cube map's weight and sharpness, as the primary guide adds them.
         float cosine = saturate(dot(material.normal, toEye));
-        float3 fresnel = material.specularColor + (1.0f - material.specularColor) * pow(1.0f - cosine, 5.0f);
-        bool hasSpecular = any(material.specularColor > 0.0f) && material.roughness < RoughSurface;
+        float3 baseFresnel = material.specularColor + (1.0f - material.specularColor) * pow(1.0f - cosine, 5.0f);
+        float3 fresnel = baseFresnel;
+        float reflectionRoughness = material.roughness;
+        if (any(material.painted > 0.0f))
+        {
+            float3 baseReflectance = saturate(baseFresnel * ((1.0f - material.roughness) * 0.5f));
+            float share = dot(material.painted, 1) / max(dot(material.painted + baseReflectance, 1), 1e-5f);
+            reflectionRoughness = lerp(material.roughness, min(material.roughness, material.paintedRoughness), share);
+            fresnel = saturate(baseFresnel + material.painted);
+        }
+        bool hasSpecular = any(material.specularColor > 0.0f) && reflectionRoughness < RoughSurface;
         float specularShare = hasSpecular ? clamp(luminance(fresnel) / max(luminance(fresnel) + luminance(material.albedo), 1e-4f), 0.05f, 0.95f) : 0.0f;
         if (ray == SpecularRays) specularShare = 0.0f;
 
         if (random.rand() < specularShare)
         {
-            float alpha = max(material.roughness * material.roughness, 1e-3f);
+            float alpha = max(reflectionRoughness * reflectionRoughness, 1e-3f);
             float cosineToEye;
             direction = SpecularDirection(material.normal, toEye, alpha, random.rand2(), cosineToEye);
-            float3 weight = material.specularColor + (1.0f - material.specularColor) * pow(1.0f - cosineToEye, 5.0f);
+            float3 weight = saturate(material.specularColor + (1.0f - material.specularColor) * pow(1.0f - cosineToEye, 5.0f) + material.painted);
             throughput *= weight * (SmithMasking(saturate(dot(material.normal, direction)), alpha) / specularShare);
             if (dot(direction, material.geometric) <= 0.0f) return light;
 
