@@ -5,6 +5,8 @@ set -euo pipefail
 
 export WINEDEBUG=-all
 dxc_url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/linux_dxc_2026_11_25.x86_x64.tar.gz"
+dxc_windows_url="https://github.com/microsoft/DirectXShaderCompiler/releases/download/v1.10.2611/dxc_2026_11_26.zip"
+dxc_windows_sha256=c3a3a2ae487b80907671eb2b141749a875fe316f50de228d1bf20eb96374f113
 
 if [ ! -f /sdk/wine/system.reg ] || [ ! -d /sdk/wine/drive_c/windows/system32 ]; then
     echo "setup: no /sdk/wine prefix; prepare one (tools/cross/run.sh setup seeds it from host wine when present)" >&2
@@ -28,6 +30,18 @@ if [ ! -x /sdk/dxc/bin/dxc ]; then
     curl -fsSL "$dxc_url" -o "$tmp/dxc.tar.gz"
     mkdir -p /sdk/dxc
     tar xzf "$tmp/dxc.tar.gz" -C /sdk/dxc
+    rm -rf "$tmp"
+fi
+
+if [ ! -f /sdk/dxc-windows/dxc.exe ]; then
+    echo "setup: Windows DXC of the same release, for the kernels' hot reload in the game"
+    tmp=$(mktemp -d)
+    curl -fsSL "$dxc_windows_url" -o "$tmp/dxc.zip"
+    echo "$dxc_windows_sha256  $tmp/dxc.zip" | sha256sum -c --quiet
+    # The archive has backslashes in its paths, which unzip warns of with an exit code of 1.
+    unzip -q "$tmp/dxc.zip" -d "$tmp/x" || [ $? -eq 1 ]
+    mkdir -p /sdk/dxc-windows
+    cp "$tmp/x/bin/x64/dxcompiler.dll" "$tmp/x/bin/x64/dxil.dll" "$tmp/x/bin/x64/dxc.exe" /sdk/dxc-windows/
     rm -rf "$tmp"
 fi
 

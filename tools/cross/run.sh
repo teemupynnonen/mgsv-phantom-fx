@@ -85,6 +85,10 @@ configure)
             [ "$preset" = tools ] && extra+=(-DPHANTOM_FX_TOOLS_ONLY=ON)
             ;;
     esac
+    # The kernels' hot reload runs in the game, which finds the host's files on Wine's Z: drive.
+    volume() { podman volume inspect "$1" --format '{{.Mountpoint}}'; }
+    extra+=("-DPHANTOM_HOT_SOURCE_DIR=Z:$root" "-DPHANTOM_HOT_BINARY_DIR=Z:$(volume phantomfx-cross-build)/$preset"
+        "-DPHANTOM_HOT_DXC=Z:$(volume phantomfx-cross-sdk)/dxc-windows/dxc.exe")
     "$0" shell bash -lc 'set -euo pipefail; /src/tools/cross/setup.sh >/dev/null
         preset="$1"; shift
         cmake -S /src -B "/build/$preset" -G Ninja \
