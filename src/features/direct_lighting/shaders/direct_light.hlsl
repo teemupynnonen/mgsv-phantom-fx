@@ -226,9 +226,12 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     }
 
     g_LampDiffuse[did] = float4(RemoveNaNs(diffuseLight) * g_Frame.nearFar.w, 0.0f);
-    // For ApplyLampDenoise: the specular light without shadows, and in alpha the diffuse light's luminance without them.
-    g_LampSpecular[did] = IsDenoisedByNrd() ? float4(RemoveNaNs(shownSpecular), shownDiffuse) * g_Frame.nearFar.w
-                                            : float4(RemoveNaNs(specularLight) * g_Frame.nearFar.w, 0.0f);
+    // For ApplyLampDenoise: the specular light without shadows, and in alpha the diffuse light's luminance without them,
+    // both before exposure so a bright lamp's highlight cannot overflow the half-float target before the shadows scale it.
+    // Past the denoiser's range, or without it, the shadowed specular stays here instead.
+    const bool denoise = IsDenoisedByNrd() && toLinearDepth(depth, g_Frame.nearFar.xy) < GI_LIGHT_DENOISING_RANGE;
+    g_LampSpecular[did] = denoise ? float4(RemoveNaNs(shownSpecular), RemoveNaNs(float3(shownDiffuse, 0.0f, 0.0f)).x)
+                                  : float4(min(RemoveNaNs(specularLight) * g_Frame.nearFar.w, 65504.0f), 0.0f);
     if (IsDenoisedByNrd())
     {
         float4 second;
@@ -254,7 +257,14 @@ void ApplyLampDenoise(uint2 did : SV_DispatchThreadID)
     NRD_SG sg = RELAX_BackEnd_UnpackSh(g_LampDenoiseOutput[did], 0.0f);
     float3 diffuse = max(RemoveNaNs(NRD_SG_ExtractColor(sg)), 0.0f);
     float4 unshadowed = g_LampSpecular[did];
-    float3 specular = unshadowed.a > 0.0f ? unshadowed.rgb * saturate(luminance(diffuse) / unshadowed.a) : 0.0f;
+    float scale = g_Frame.nearFar.w;
+    float3 specular = 0.0f;
+    if (unshadowed.a > 0.0f && scale > 0.0f)
+    {
+        // Both are before exposure: apply the exposure after the shadows' share.
+        float3 lit = unshadowed.rgb * saturate(luminance(diffuse) / (unshadowed.a * scale)) * scale;
+        specular = min(lit, 65504.0f);
+    }
 
     g_LampDiffuse[did] = float4(diffuse, 0.0f);
     g_LampSpecular[did] = float4(specular, 0.0f);

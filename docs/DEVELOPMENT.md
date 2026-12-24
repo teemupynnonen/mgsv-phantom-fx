@@ -2153,8 +2153,10 @@ map: the map's light times how much it blends, with that share and its travel in
 filters by the same weights. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
 got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
 packs it). `TraceLampLight` also leaves every lamp's own specular light without shadows, so without noise, and
-`ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. Until 2026-12-23 it drew one highlight
-from the light's mean direction instead, which put bright lines where two lamps are as strong as each other.
+`ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. The unshadowed light stays before
+exposure in the half-float intermediate, the exposure applied after the shadows' share so a bright lamp's highlight
+cannot overflow it; past the denoiser's range the shadowed specular stays instead. Until 2026-12-23 it drew one
+highlight from the light's mean direction instead, which put bright lines where two lamps are as strong as each other.
 The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
 rivers' reflections trace with or without Ray Reconstruction too: without it their signal runs its own RELAX specular
 denoiser, an instance made once the first of them is drawn, denoising from the frame after (`radiance_denoiser::Signal::Surfaces`), with guides from the surfaces' depth and normals (`PrepareSurfaceReflectionDenoise` /
