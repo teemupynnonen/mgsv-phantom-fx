@@ -9,6 +9,11 @@
 #include "gi_common.hlsli"
 #include "painted_reflections.hlsli"
 
+// The most radiance a self-lit mesh lights others with or shows in a reflection: 1,000 game units (the 1/1024 scale of
+// the rays). MostEmission in ray_tracing.cpp is the 20,000-unit upper bound; a 50% share would otherwise let a desk
+// lamp's bulb light its room like the sun.
+static const float SelfLitCeiling = 1000.0f / 1024.0f;
+
 // ---- Bindings, after gi_common.hlsli's ----
 
 RWStructuredBuffer<uint> g_HashGridCache_HashBuffer : register(u16);
@@ -434,10 +439,13 @@ float3 HitAlbedo(float3 world, HashGridCache_Visibility visibility)
 float3 EmissionAt(SceneTriangle t, float2 barycentrics)
 {
     float3 light = t.geometry.emission.rgb * g_Frame.emission.x;
-    if (!t.geometry.texture || !(t.geometry.flags & GI_GEOMETRY_UV)) return light;
+    if (t.geometry.texture && (t.geometry.flags & GI_GEOMETRY_UV))
+    {
+        Texture2D<float4> texture = g_SceneTextures[NonUniformResourceIndex(t.geometry.texture - 1)];
+        light *= texture.SampleLevel(g_WrapSampler, TriangleUV(t.geometry, t.indices, barycentrics), 0.0f).rgb;
+    }
 
-    Texture2D<float4> texture = g_SceneTextures[NonUniformResourceIndex(t.geometry.texture - 1)];
-    return light * texture.SampleLevel(g_WrapSampler, TriangleUV(t.geometry, t.indices, barycentrics), 0.0f).rgb;
+    return min(light, min(g_Frame.emission.y, SelfLitCeiling));
 }
 
 // The surface's normal at a hit, as the G-buffer has it: its vertices' normals and its normal map. On the side the
@@ -585,7 +593,7 @@ float3 DiffuseRayEmission(HashGridCache_Visibility visibility, float3 emission)
 {
     if (g_Frame.emission.z <= 0.0f || !any(emission > 0.0f) || IsAimedAt(visibility.instanceIndex, visibility.geometryIndex)) return 0.0f;
 
-    return min(emission, g_Frame.emission.y);
+    return min(emission, min(g_Frame.emission.y, SelfLitCeiling));
 }
 
 // A hit's mesh's flags (GI_GEOMETRY_*).
@@ -715,7 +723,7 @@ float3 EmitterLightTowards(float3 world, float3 normal, uint chosen, float chanc
         if (dot(facing, direction) > 0.0f) return 0.0f;
     }
 
-    float3 radiance = min(EmissionAt(t, barycentrics), g_Frame.emission.y);
+    float3 radiance = min(EmissionAt(t, barycentrics), min(g_Frame.emission.y, SelfLitCeiling));
     if (!any(radiance > 0.0f)) return 0.0f;
 
     rayLength = max(pointDistance - 0.01f, 0.0f);

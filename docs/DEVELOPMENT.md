@@ -2351,7 +2351,8 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
   character, gives its light to the diffuse rays that meet it. The intensities are set for how a bulb looks, and
   rooms are lit by the lamps placed beside them: a mesh lights others with half its intensity (`SelfLitShare`,
   0.3% until 2026-12-23, which showed no difference in play),
-  at most the sun's radiance (`MostEmission`). Traced light's **Self-lit surfaces** switch (`self_lit_surfaces`, on by
+  at most 1,000 game units (`SelfLitCeiling` in `gi_hit_light.hlsli`; `MostEmission` in `ray_tracing.cpp` is the 20,000-unit
+  upper bound), which also caps the light a bulb shows in a reflection. Traced light's **Self-lit surfaces** switch (`self_lit_surfaces`, on by
   default; an old `path_traced_emission` of 0 turns it off) says whether they light others: off, no emitter goes in the
   constants and the diffuse rays take none of their light (`g_Frame.emission.z`), while the specular rays still see them
   glow. Taken whole, a quarantine platform ceiling tube gave 52,462 at a metre against a median of about 620
