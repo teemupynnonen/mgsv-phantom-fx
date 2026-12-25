@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
+- **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.
 - **Bright self-lit bulbs no longer blow out their rooms or reflections.** With **Self-lit surfaces** at half strength, a
   desk lamp's bulb could light its room like the sun and make polished surfaces flare white; emitted light is now capped
   at 1,000 game units, keeping the lamp's normal pool while glowing panels still light their surroundings.
