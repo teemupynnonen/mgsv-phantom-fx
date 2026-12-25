@@ -657,16 +657,18 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         static std::uint32_t drawCount = 0;
         static float weatherCover = -1;
         const auto now = std::chrono::steady_clock::now();
-        const float seconds = lastDraw.time_since_epoch().count() && !weather::isGamePaused() ? std::min(std::chrono::duration<float>(now - lastDraw).count(), 0.1f) : 0;
+        const float elapsed = lastDraw.time_since_epoch().count() && !weather::isGamePaused() ? std::chrono::duration<float>(now - lastDraw).count() : 0;
+        const float seconds = std::min(elapsed, 0.1f);
         lastDraw = now;
         const float coverTarget = CoverOf(weather::state().requested.value_or(weather::Type::Sunny));
         weatherCover = weatherCover < 0 ? coverTarget : weatherCover + (coverTarget - weatherCover) * std::min(seconds / 30, 1.0f);
         // The game's clock sets the pace: normal time drifts them at the wind's own speed, faster time (a sleep, the cigar) faster, a
         // stopped clock not at all. A jump of the clock (set from the menu, or a mission's) is capped so they do not leap.
-        // The ACC's clock does not advance, so there the wind follows real time, unless the game is paused.
+        // The ACC's clock does not advance, so there the wind follows real time, unless the game is paused; a longer stall
+        // (a load or a menu) is capped so the deck does not leap.
         static float lastClock = -1;
         const auto sky = weather::state();
-        float driftSeconds = seconds;
+        float driftSeconds = atDome ? std::min(elapsed, 0.5f) : seconds;
         if (sky.available)
         {
             float passed = lastClock < 0 ? 0 : sky.clock - lastClock;

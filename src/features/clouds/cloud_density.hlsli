@@ -115,7 +115,7 @@ static const float ShadowExtent = 30000, ShadowSize = 1024;
 // The distance the clouds have travelled, in metres (clouds.cpp, cloud-wind): the game's own cloud offset, a change at a time, so
 // they move only with game time and its wind, never while the game is paused.
 StructuredBuffer<float4> CloudWindState : register(t17);
-// The ACC's deck sits close around the eye; scale its real-time drift up so it reads as moving at the weather's pace.
+// The ACC's deck sits close around the eye; scale its real-time drift to twice the world's so it does not read as sluggish.
 static const float SkyOnlyWindScale = 2;
 float CloudWindScale() { return g_cloudSkyOnly > 0.5 ? SkyOnlyWindScale : 1; }
 float2 CloudWindXZ() { return CloudWindState[0].xy * CloudWindScale() * 0.00005; }
