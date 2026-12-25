@@ -99,7 +99,8 @@ void reconstructed() noexcept;
 // it. The passes recorded meanwhile let it shade the sun and lamps: the sun pass's ray shadow, the lamps' light.
 bool isDirectLighting() noexcept;
 // Ray-traced reflections (reflections.hpp): the effect plan runs them for the frame being recorded, and the last kick
-// traced them. The passes recorded meanwhile leave them the sky reflections and the screen-space reflections' march.
+// traced them. Held from one present to the next so the G-buffer, the guides and the resolve agree on them; the passes
+// recorded meanwhile leave them the sky reflections and the screen-space reflections' march.
 bool isReflecting() noexcept;
 // The last kick left its noise for DLSS Ray Reconstruction; false without it, when NRD and the game's denoisers run.
 bool isForReconstruction() noexcept;

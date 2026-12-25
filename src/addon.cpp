@@ -25,6 +25,7 @@
 #include "features/motion_blur/motion_blur.hpp"
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
 #include "features/ray_traced_reflections/glass.hpp"
+#include "features/ray_traced_reflections/view_reflection.hpp"
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
@@ -265,6 +266,7 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             game_shaders::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             terrain_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             model_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            view_reflection::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
             game_shaders::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
@@ -336,8 +338,10 @@ bool onDrawIndexed(command_list* list, uint32_t indices, uint32_t instances, uin
     game_shaders::DrawnShader shader(context);
     ray_tracing::note(context, call, shader);
     sea::note(context, call, shader);
+    // Whoever draws it.
+    const view_reflection::WithoutCubeMap withoutCubeMap(context, shader);
     // The one order among the owners that matters is a light's two draws (registerDrawOwners).
-    if (hiddenUi(list) || drawIndexedOwners.run(context, call, shader) != nullptr)
+    if (hiddenUi(list) || drawIndexedOwners.run(context, call, shader) != nullptr || withoutCubeMap.draw(call))
         return true;
 
     // The sky's dome and clouds, then again for the rays.

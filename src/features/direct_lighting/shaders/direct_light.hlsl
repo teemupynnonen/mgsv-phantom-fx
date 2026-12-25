@@ -11,10 +11,10 @@
 #include "gi_shadow.hlsli"
 #include "NRD.hlsli"
 
-Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
+Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the reflections' roughness in w (ray_tracing::ReconstructionGuides)
 Texture2D<float4> g_LampMasks : register(t20);             // The masks: GI_LAMP_MASK_TILES tiles across
 Texture2D<float4> g_Guide_Material : register(t21);        // rgb: the specular colour; a: the translucency
-Texture2D<float4> g_Guide_Lobe : register(t22);            // x: the light through the leaves' floor, the translucency times the material's; y: F0; z: the anisotropy
+Texture2D<float4> g_Guide_Lobe : register(t22);            // x: the light through the leaves' floor, the translucency times the material's; y: F0; z: the anisotropy; w: the roughness
 Texture2D<float4> g_SpecularTable : register(t25);         // The game's g_lut2, its slices one below the other (ReconstructionGuides)
 RWTexture2D<float4> g_LampDiffuse : register(u95);         // The lights' diffuse light, times the exposure
 RWTexture2D<float4> g_LampSpecular : register(u96);        // Their specular light
@@ -115,7 +115,7 @@ LitSurface SurfaceAt(uint2 did, float depth)
     surface.world = DepthPosition(did, depth);
     surface.normal = normalize(normalRoughness.xyz);
     surface.toEye = normalize(g_Frame.eye.xyz - surface.world);
-    surface.roughness = normalRoughness.w;
+    surface.roughness = lobe.w; // Not the normal guide's, which is the reflections'
     surface.specularColor = material.rgb;
     surface.F0 = lobe.y;
     surface.anisotropy = lobe.z;

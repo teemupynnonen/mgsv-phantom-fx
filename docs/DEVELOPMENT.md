@@ -2108,6 +2108,21 @@ otherwise DLSS runs, and the upscaler's status line says why.
   of day, a scale for the sky map rather than for the material. Where the sky is: no normal or roughness,
   albedo 0.5, no specular albedo. The sun pass's `t9` and `t10` give the tables
   (`indirect_light_pass::materialTables`).
+- **The painted reflections** (`view_reflection.*`, `guides.cs.hlsl`). The game's `*_vr` G-buffer shaders ("view
+  reflection": bare metal, and variants for paint, skin and eyes, 49 pixel shaders) blend a cube map (`t11`, 256 x 256,
+  the same hillside everywhere) into the albedo. From the disassembly of `fox3ddf_blin_vr_ps` and eleven others (2026-12-23), with
+  `s` the SRM's red, `b` its blue, `v` the material table's row 0.75 `z` and `k = b + (1 - b) v`: the base colour is
+  dimmed by `1 - (s + (1 - s) v) v k`, and the cube map, at mip `5 (1 - b)`, is added times `s v k`, `F0 k` and the table's
+  colour. The normal target's alpha holds `b`. While the reflections are traced those draws leave `t11` unbound, and the
+  guides add that weight to the specular albedo, and interpolate the normals' `w` roughness from the G-buffer's towards
+  the sharper roughness whose lobe is as wide as a texel of that mip (0.06 to 0.31), in proportion to the painted part's
+  share of the total reflectance; the interpolated roughness can therefore exceed 0.31 when the G-buffer's is larger. The
+  lamps and the game's reflection blend keep the G-buffer's roughness, from the lobe guide's `w` and the specular albedo's
+  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. A Path-traced hit
+  that takes its material (a glossy surface's first hit and its later bounces, not the matte hits of rough surfaces or
+  Ray-traced quality's cached first hit) carries the same painted weight from the material table's row 0.75 `z` (in
+  the guides' material alpha) and the SRM's blue sharpness: a shiny material seen inside a reflection reflects as
+  strongly as itself, while its own direct light stays the base material's.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame
@@ -2311,8 +2326,8 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
   count at `+7` and first at `+10`, block 7's entries as a texture's (name, then index), each index four floats into
   section 1's part 0. The textures are copied as the base textures are (`gi_textures.cpp`), as data, not sRGB. Each
   row of the table becomes its specular colour at normal incidence in the guides' pass (`g_MaterialSpecular`,
-  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out),
-  which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
+  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out), with
+  its painted cube-map share (row 0.75 `z`) in alpha, which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
   pool after a mesh's other bytes, 16 bytes a vertex (`GIGeometry::normalOffset`); `Skin` turns a character's with its
   pose. Normal maps and the SRM are read at the level of detail of the ray's cone; the reflections' cone spreads
   with the surface's roughness, so a sharp reflection reads sharp textures. Only the reflections read all this: to

@@ -43,8 +43,8 @@ RWStructuredBuffer<uint4> g_GeometryAlbedo : register(u6); // Sums of linear alb
 Texture2D<float4> g_ObjectVelocity : register(t17);
 
 // Path tracing's hits (gi_hit_light.hlsli): each row of the game's material table as its specular colour at normal
-// incidence (the guides' pass, ray_tracing.cpp); and the sky as the game draws it, from every side (sky_capture.hpp),
-// in the same units as the sky's light.
+// incidence in rgb (the guides' pass, ray_tracing.cpp), and the painted cube map's share (row 0.75 z) in alpha; and the
+// sky as the game draws it, from every side (sky_capture.hpp), in the same units as the sky's light.
 Texture2D<float4> g_MaterialSpecular : register(t23);
 TextureCube<float4> g_SkyCube : register(t24);
 Texture2D<float> g_CloudShadow : register(t28); // The sun's transmittance through the clouds, over a square of the world (g_Frame.cloudShadow)

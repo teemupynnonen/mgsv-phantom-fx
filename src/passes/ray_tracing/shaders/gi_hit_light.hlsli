@@ -7,6 +7,7 @@
 
 #include "ggx_specular.hlsli"
 #include "gi_common.hlsli"
+#include "painted_reflections.hlsli"
 
 // ---- Bindings, after gi_common.hlsli's ----
 
@@ -487,6 +488,8 @@ struct HitMaterial
     float3 albedo;
     float3 specularColor; // At normal incidence, as the game's table and SRM give it
     float roughness;
+    float3 painted;       // Painted cube-map reflection at normal incidence, for the reflection lobe and its bounce
+    float paintedRoughness; // The roughness of the painted reflection's lobe
     float3 emission;      // A self-lit mesh's light
     bool isSelfLit;
     bool isLeaf;
@@ -503,6 +506,8 @@ HitMaterial HitMaterialOf(HashGridCache_Visibility visibility, float footprint, 
     material.albedo = 0.0f;
     material.specularColor = 0.0f;
     material.roughness = 1.0f;
+    material.painted = 0.0f;
+    material.paintedRoughness = 1.0f;
     material.emission = 0.0f;
     material.isSelfLit = (t.geometry.flags & GI_GEOMETRY_EMISSIVE) != 0;
     material.isLeaf = (t.geometry.flags & GI_GEOMETRY_LEAF) != 0;
@@ -548,11 +553,17 @@ HitMaterial HitMaterialOf(HashGridCache_Visibility visibility, float footprint, 
 
     if (t.geometry.specularTexture && (t.geometry.flags & GI_GEOMETRY_UV))
     {
-        // fox3ddf_blin's G-buffer: r the specular rate, g the roughness.
+        // fox3ddf_blin's G-buffer: r the specular rate, g the roughness, b the painted cube map's sharpness.
         Texture2D<float4> srm = g_SceneTextures[NonUniformResourceIndex(t.geometry.specularTexture - 1)];
-        float2 rateAndRoughness = srm.SampleLevel(g_WrapSampler, TriangleUV(t.geometry, t.indices, visibility.barycentrics), HitLevel(srm, t, footprint)).rg;
-        material.specularColor = rateAndRoughness.x * g_MaterialSpecular.Load(int3(t.geometry.materialIndex, 0, 0)).rgb;
-        material.roughness = rateAndRoughness.y;
+        float4 srmSample = srm.SampleLevel(g_WrapSampler, TriangleUV(t.geometry, t.indices, visibility.barycentrics), HitLevel(srm, t, footprint));
+        float4 materialSpecular = g_MaterialSpecular.Load(int3(t.geometry.materialIndex, 0, 0));
+        material.specularColor = srmSample.r * materialSpecular.rgb;
+        material.roughness = srmSample.g;
+        if (materialSpecular.a > 0.0f)
+        {
+            material.painted = material.specularColor * PaintedWeight(materialSpecular.a, srmSample.b);
+            material.paintedRoughness = PaintedRoughness(srmSample.b);
+        }
     }
 
     return material;

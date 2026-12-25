@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
+  **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
+  rays reflect as strongly and as sharply as the material asks.
 - **No more bright lines between lamps on glossy floors.** With Direct lighting and without DLSS Ray Reconstruction,
   two lamps lighting the same floor drew a streak where their light met, as on Mother Base's helipads. Each lamp now
   keeps its own highlight.

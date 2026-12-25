@@ -2,6 +2,7 @@
 
 #include "constant_capture.hpp"
 #include "features/clouds/clouds.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "d3d11_helpers.hpp"
 #include "dev/game_shadow.hpp"
 #include "dev_tools.hpp"
@@ -212,7 +213,7 @@ bool isDirectLighting(ID3D11DeviceContext* context)
 
 bool isReflecting(ID3D11DeviceContext* context)
 {
-    return ray_tracing::isReflecting() && viewportFillsTarget(context);
+    return reflections::isReflecting() && viewportFillsTarget(context);
 }
 
 namespace
