@@ -656,7 +656,10 @@ struct GlowLook
 
 static const GlowLook BeaconLook = {350.0f, 11.3f, 0.28f, 0.57f};
 static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f};
-static const GlowLook RadioLook = {1.6f, 1.1f, 0.03f, 0.05f};
+// The radio's indicator keeps the brightness it has in a dark room: its strength is scaled by the frame's output scale
+// (g_Frame.nearFar.w, exposure / LightScale) so daylight does not dim it. 150 is about half the old 1.6 at a dark room's
+// output scale of 199.
+static const GlowLook RadioLook = {150.0f, 1.1f, 0.03f, 0.05f};
 static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f};
 
 // The low halves of the game's path hashes (`glowlights` lists them), for each kind of lamp.
@@ -682,7 +685,11 @@ GILocalLight FrameLight(uint i)
     GlowLook look = LookOf(light.glow.z, light.glow.w);
     float reach = min(look.reach, light.position.w);
     light.position.w = reach;
-    light.color.rgb *= look.strength;
+    float strength = look.strength;
+    // The radio's small indicator stays visible in daylight: undo the frame's exposure before lighting with it.
+    if (light.glow.z == RadioModel || (light.glow.z == RadioShelfModel && light.glow.w == SmallLightTexture))
+        strength /= max(g_Frame.nearFar.w, 1e-4f);
+    light.color.rgb *= strength;
     light.color.w = 1.0f / (reach * reach * reach * reach);
     light.shape.x = look.clearance;
     light.falloff.w = look.radius;
