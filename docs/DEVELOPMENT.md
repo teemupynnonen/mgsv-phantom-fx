@@ -4474,8 +4474,8 @@ game's clouds untouched.
   cloud shadow stands.
 - **The wind and a pause.** The game's cloud offset (`cPSMaterial` `c5.zw`) moves only with game time, so a
   stopped clock froze the clouds. Their drift is now the weather's own wind (the sea's table, 4 to 14 m/s)
-  times 2, over the real time since the last draw; the direction is fixed, as the
-  game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
+  times 2, over the real time since the last draw (the ACC, whose clock does not advance, uses real time directly and
+  doubles the drift); the direction is fixed, as the game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
   to a structured buffer (`t17`); its x and y offset the group lookup (x 0.00005) and the 3D noise
   (x 0.00022). The game's pause (`weather::isGamePaused`, the sea's own check) stops the step, so a pause
   menu, photo mode or a frozen frame holds them, and 0% freezes them.

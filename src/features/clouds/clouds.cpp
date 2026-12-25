@@ -613,9 +613,6 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. The game's cloud material is not
         // bound at this draw: without the physical sky the light is the one the world's last cloud draw kept (cloud_wind.cs.hlsl).
         atDome = true;
-        // Without the physical sky this dome is the ACC's only sky: it is drawn as the game draws it, and the deck over it.
-        if (isOn.load(std::memory_order_relaxed) && !atmosphere::skyParametersView())
-            context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance);
     }
     else if (CloudChecksum != row->checksum) return false;
 
@@ -666,6 +663,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         weatherCover = weatherCover < 0 ? coverTarget : weatherCover + (coverTarget - weatherCover) * std::min(seconds / 30, 1.0f);
         // The game's clock sets the pace: normal time drifts them at the wind's own speed, faster time (a sleep, the cigar) faster, a
         // stopped clock not at all. A jump of the clock (set from the menu, or a mission's) is capped so they do not leap.
+        // The ACC's clock does not advance, so there the wind follows real time, unless the game is paused.
         static float lastClock = -1;
         const auto sky = weather::state();
         float driftSeconds = seconds;
@@ -673,7 +671,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         {
             float passed = lastClock < 0 ? 0 : sky.clock - lastClock;
             if (passed < -SecondsPerDay / 2) passed += SecondsPerDay; // Past midnight
-            driftSeconds = seconds > 0 ? std::clamp(passed / NormalClockRate, 0.0f, seconds * MostClockSpeedUp) : 0;
+            if (!atDome) driftSeconds = seconds > 0 ? std::clamp(passed / NormalClockRate, 0.0f, seconds * MostClockSpeedUp) : 0;
             lastClock = sky.clock;
         }
         else lastClock = -1;

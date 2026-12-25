@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
+- **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.
+
 - **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
   **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
   rays reflect as strongly and as sharply as the material asks.

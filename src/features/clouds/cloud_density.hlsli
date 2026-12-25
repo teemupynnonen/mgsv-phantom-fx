@@ -35,12 +35,11 @@ cbuffer cCloudSettings : register(b7)
     float g_cloudSkyOnly; // 1 when drawn at the dome of a sky with no world under it, the ACC's (clouds.cpp, atDome)
 };
 
-// Where the clouds are seen from. The ACC keeps its cabin 1.2 km up, inside the layer, and its windows looked out on a white
-// wall; the world outside is only a sky, so the eye is put where a helicopter flies, just under the deck. At 300 m the windows,
-// which look about level, met the deck only 60 km out or more, where it fades into the sky: they showed none of it.
-static const float SkyOnlyEyeHeight = 700;
-// The ACC's least cover (CloudBaseCover), short of an overcast's 0.55.
-static const float SkyOnlyCover = 0.45;
+// Where the ACC sees the clouds from. Its cabin is 1.2 km up with only sky around it: the deck is shifted down and the
+// eye put inside it so clouds hang below the horizon and fill the windows instead of ending halfway down them.
+static const float SkyOnlyEyeHeight = 2500;
+// The ACC's least cover (CloudBaseCover), so a fair day still fills most of its windows.
+static const float SkyOnlyCover = 0.70;
 float3 CloudEye()
 {
     float3 eye = m_scene[20].xyz;
@@ -103,6 +102,9 @@ static const float SkyErosion = 0.3;
 static const float WindSpeed = 1;
 // World heights, not the eye's: a mountain or an aircraft can climb into the layer.
 static const float LayerBase = 900, LayerTop = 6000;
+// The ACC has no ground under it: its layer starts lower, so clouds hang below the eye and fill the windows to their bottom.
+static const float SkyOnlyLayerBase = -1500;
+float CloudLayerBase() { return g_cloudSkyOnly > 0.5 ? SkyOnlyLayerBase : LayerBase; }
 // Extinction per metre at density 1, the same for the view and the sun: one cloud, one opacity.
 static const float Extinction = 0.012;
 
@@ -113,8 +115,11 @@ static const float ShadowExtent = 30000, ShadowSize = 1024;
 // The distance the clouds have travelled, in metres (clouds.cpp, cloud-wind): the game's own cloud offset, a change at a time, so
 // they move only with game time and its wind, never while the game is paused.
 StructuredBuffer<float4> CloudWindState : register(t17);
-float2 CloudWindXZ() { return CloudWindState[0].xy * 0.00005; }
-float3 CloudWind() { float2 travelled = CloudWindState[0].xy; return float3(travelled.x, 0, travelled.y) * 0.00022; }
+// The ACC's deck sits close around the eye; scale its real-time drift up so it reads as moving at the weather's pace.
+static const float SkyOnlyWindScale = 2;
+float CloudWindScale() { return g_cloudSkyOnly > 0.5 ? SkyOnlyWindScale : 1; }
+float2 CloudWindXZ() { return CloudWindState[0].xy * CloudWindScale() * 0.00005; }
+float3 CloudWind() { float2 travelled = CloudWindState[0].xy * CloudWindScale(); return float3(travelled.x, 0, travelled.y) * 0.00022; }
 // The weather's cover (clouds.cpp, CoverOf) on a fair day, and how far each step above it pulls the sky towards an overcast:
 // cloudy (0.85) about two thirds of the way, fog (0.9) three quarters, rain (1) all of it, a sandstorm (0.7) a quarter. Rain
 // pulled only two thirds and left the sky overhead mostly clear (measured at Mother Base, 2026-11-29).
@@ -139,8 +144,7 @@ float CloudBaseCover(float domeAlpha)
     // The weather's pull, not the game's coverage alone: that is 1 for both a cloudy and a rainy sky.
     float pull = saturate((g_cloudWeather - FairWeather) * WeatherPull);
     float cover = saturate((chosen + pull * (1 - chosen)) * domeAlpha);
-    // The ACC's windows show a narrow band of sky just over the horizon: a fair day's few clouds seldom fell in it, and the windows
-    // showed bare sky. There it has at least this much cover, short of an overcast's.
+    // The ACC shows only sky: a fair day's few clouds left its windows mostly bare, so there it has at least this much cover.
     if (g_cloudSkyOnly > 0.5) cover = max(cover, SkyOnlyCover);
     return cover;
 }
@@ -175,7 +179,7 @@ float CloudPresent(float3 p, float cover, float lod, float height)
 
 float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, float footprint, bool coarse = false)
 {
-    float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
+    float height = saturate((where.y - CloudLayerBase()) / (LayerTop - CloudLayerBase()));
     // Larger clouds from the same volume: a smaller frequency, so a cell spans more of the sky. Anchored on the world, so a cloud
     // stays where it is as the camera moves.
     float frequency = 1.0 / clamp(g_cloudSize, 0.25, 4.0);
@@ -266,6 +270,6 @@ float2 CloudShadowCentre(float3 eye)
 // Where in the map a world point's cloud shadow is: along its ray to the sun up to the layer's base.
 float2 CloudShadowUV(float3 world, float3 towardsSun, float2 centre)
 {
-    float3 entry = world + towardsSun * ((LayerBase - world.y) / max(towardsSun.y, 0.05));
+    float3 entry = world + towardsSun * ((CloudLayerBase() - world.y) / max(towardsSun.y, 0.05));
     return (entry.xz - centre) / ShadowExtent + 0.5;
 }
