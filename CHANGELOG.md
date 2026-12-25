@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **Bright self-lit bulbs no longer blow out their rooms or reflections.** With **Self-lit surfaces** at half strength, a
+  desk lamp's bulb could light its room like the sun and make polished surfaces flare white; emitted light is now capped
+  at 1,000 game units, keeping the lamp's normal pool while glowing panels still light their surroundings.
+- **The radio's red indicator stays visible in daylight.** Its small lamp now compensates for the frame's exposure, so
+  its red glow and the light it casts stay visible up close during the day as well as at night.
 - **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
   **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
   rays reflect as strongly and as sharply as the material asks.
