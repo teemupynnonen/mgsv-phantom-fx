@@ -173,7 +173,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
     {
         float3 diffuse, specular, toLight;
-        if (!LampLightAt(FrameLight(i), surface, diffuse, specular, toLight)) continue;
+        if (!LampLightAt(FrameLight(i, true), surface, diffuse, specular, toLight)) continue;
 
         float weight = luminance(diffuse + specular);
         shownDiffuse += luminance(diffuse);
@@ -210,7 +210,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
         {
             if ((k >= pickedCount && k != OwnPick) || pickedWeight[k] <= 0.0f) continue;
 
-            GILocalLight light = FrameLight(picked[k]);
+            GILocalLight light = FrameLight(picked[k], true);
             float3 diffuse, specular, toLight;
             LampLightAt(light, surface, diffuse, specular, toLight);
 

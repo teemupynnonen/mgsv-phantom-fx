@@ -612,7 +612,7 @@ bool HitIsLeaf(HashGridCache_Visibility visibility)
 // candidate a light that can reach it); no ray is traced. `reaching`: its light before the cosine and the shadow, over the
 // chance it was chosen; `rayLength` is 0 when it needs no ray, and `lamp` its centre (SurfaceRayBlocked). Returns the
 // weights' total: the light all of them give at the hit, cosine included, 0 if none reaches it.
-float ChooseLocalLight(float3 world, float3 normal, inout Random random, out float3 reaching, out float3 towardsLight, out float rayLength,
+float ChooseLocalLight(float3 world, float3 normal, inout Random random, bool compensateExposure, out float3 reaching, out float3 towardsLight, out float rayLength,
     out float3 lamp)
 {
     reaching = 0.0f;
@@ -625,7 +625,7 @@ float ChooseLocalLight(float3 world, float3 normal, inout Random random, out flo
     uint4 nearby = LightsNear(world);
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
     {
-        GILocalLight candidate = FrameLight(i);
+        GILocalLight candidate = FrameLight(i, compensateExposure);
         float3 toLight;
         float lightDistance;
         float3 reaching = LocalLightReaching(candidate, world, toLight, lightDistance);
@@ -808,11 +808,12 @@ float3 SunLight(float3 world, float3 normal, float3 origin, float tolerance, boo
 // light before the cosine, over the chance it was chosen. A lamp and a self-lit mesh each keep their own ray: one ray
 // shared between them, chosen by their light without the shadow (2026-11-27), made the global illumination boil on a
 // still frame under Ray Reconstruction from Mother Base's stairwells to the prologue's hospital (bisected, 2026-12-03).
-float3 SampledLocalLightReaching(float3 world, float3 normal, float3 origin, float tolerance, inout Random random, out float3 towardsLight)
+float3 SampledLocalLightReaching(float3 world, float3 normal, float3 origin, float tolerance, inout Random random, out float3 towardsLight,
+    bool compensateExposure)
 {
     float3 reaching, lamp;
     float rayLength;
-    if (!(ChooseLocalLight(world, normal, random, reaching, towardsLight, rayLength, lamp) > 0.0f)) return 0.0f;
+    if (!(ChooseLocalLight(world, normal, random, compensateExposure, reaching, towardsLight, rayLength, lamp) > 0.0f)) return 0.0f;
 
     float visibility = rayLength > 0.0f ? VisibilityFromSurface(origin, normal, tolerance, towardsLight, rayLength, ShadowRayTowards(RayTowardsLamp), lamp) : 1.0f;
     return reaching * visibility;
@@ -826,7 +827,7 @@ float3 HitOwnLight(HitMaterial material, float3 toEye, float3 origin, float tole
 {
     float3 toSun, toLight;
     float3 sun = SunReaching(material.world, material.geometric, origin, tolerance, material.isLeaf, material.isMatte, random, toSun);
-    float3 lamp = SampledLocalLightReaching(material.world, material.geometric, origin, tolerance, random, toLight);
+    float3 lamp = SampledLocalLightReaching(material.world, material.geometric, origin, tolerance, random, toLight, true);
     float sunCosine = dot(material.normal, toSun);
     float3 light = material.albedo * (sun * (material.isLeaf ? abs(sunCosine) : saturate(sunCosine)) + lamp * saturate(dot(material.normal, toLight)));
     light += material.albedo * SampledEmitterLight(material.world, material.geometric, origin, tolerance, random);
@@ -852,7 +853,8 @@ float3 HitDirectLight(float3 world, float3 normal, float3 albedo, bool leaf, ino
     float tolerance = CopyTolerance(world);
     float3 light = SunLight(world, normal, origin, tolerance, leaf, random);
     float3 toLight;
-    light += SampledLocalLightReaching(world, normal, origin, tolerance, random, toLight) * saturate(dot(normal, toLight));
+    // The cache stores pre-exposure radiance and applies the current exposure when read, so glow lights here use raw strength.
+    light += SampledLocalLightReaching(world, normal, origin, tolerance, random, toLight, false) * saturate(dot(normal, toLight));
     light += SampledEmitterLight(world, normal, origin, tolerance, random);
 
     // The sky through a cosine-weighted ray: its radiance is irradiance over pi for that sample.

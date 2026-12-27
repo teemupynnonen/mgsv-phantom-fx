@@ -648,21 +648,21 @@ void MaxDiagnostic(uint counter, float3 value)
 
 // ---- Point and spot lights ----
 // How a lamp made from one of the game's glows looks: its light at a metre, its reach, its lamp's size, which softens its
-// shadows, and how far short of it its shadow rays end, metres.
+// shadows, how far short of it its shadow rays end, metres, and its raw strength for the pre-exposure GI cache.
 struct GlowLook
 {
-    float strength, reach, radius, clearance;
+    float strength, reach, radius, clearance, bounceStrength;
 };
 
 // The warning beacon keeps its brightness in daylight too, like the radio: its strength is scaled by the frame's output
-// scale so the light stays visible around the beacon in daytime.
-static const GlowLook BeaconLook = {3200.0f, 11.3f, 0.28f, 0.57f};
-static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f};
+// scale so the light stays visible around the beacon in daytime. Its bounce keeps the old raw strength in the GI cache.
+static const GlowLook BeaconLook = {3200.0f, 11.3f, 0.28f, 0.57f, 350.0f};
+static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f, 1.3f};
 // The radio's indicator keeps the brightness it has in a dark room: its strength is scaled by the frame's output scale
 // (g_Frame.nearFar.w, exposure / LightScale) so daylight does not dim it. 150 is about half the old 1.6 at a dark room's
-// output scale of 199.
-static const GlowLook RadioLook = {150.0f, 1.1f, 0.03f, 0.05f};
-static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f};
+// output scale of 199. Its bounce keeps the old raw 1.6 strength in the GI cache.
+static const GlowLook RadioLook = {150.0f, 1.1f, 0.03f, 0.05f, 1.6f};
+static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f, 0.0f};
 
 // The low halves of the game's path hashes (`glowlights` lists them), for each kind of lamp.
 static const uint BeaconModel = 0x4a5102acu, ClaymoreModel = 0xfb628122u, RadioModel = 0xf4387f77u;
@@ -678,8 +678,9 @@ GlowLook LookOf(uint model, uint texture)
     return NoLook;
 }
 
-// The frame's light `i`. A glow's arrives as its colour and place, and is made a lamp here.
-GILocalLight FrameLight(uint i)
+// The frame's light `i`. A glow's arrives as its colour and place, and is made a lamp here. Direct light compensates for
+// exposure so glows stay visible by day; the GI cache keeps raw pre-exposure light so exposure changes do not stale it.
+GILocalLight FrameLight(uint i, bool compensateExposure)
 {
     GILocalLight light = g_Frame.localLights[i];
     if (light.glow.x == 0u) return light;
@@ -687,9 +688,10 @@ GILocalLight FrameLight(uint i)
     GlowLook look = LookOf(light.glow.z, light.glow.w);
     float reach = min(look.reach, light.position.w);
     light.position.w = reach;
-    float strength = look.strength;
+    float strength = compensateExposure ? look.strength : look.bounceStrength;
     // The beacons and the radio's small indicator stay visible in daylight: undo the frame's exposure before lighting with them.
-    if (light.glow.z == BeaconModel || light.glow.z == RadioModel || (light.glow.z == RadioShelfModel && light.glow.w == SmallLightTexture))
+    if (compensateExposure && (light.glow.z == BeaconModel || light.glow.z == RadioModel
+        || (light.glow.z == RadioShelfModel && light.glow.w == SmallLightTexture)))
         strength /= max(g_Frame.nearFar.w, 1e-4f);
     light.color.rgb *= strength;
     light.color.w = 1.0f / (reach * reach * reach * reach);
