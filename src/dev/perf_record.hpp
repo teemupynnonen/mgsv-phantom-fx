@@ -10,9 +10,9 @@
 
 // What frames cost, on file (docs/DEVELOPMENT.md, "Costs on file"), so a play session needs no one watching it.
 // While recording, `perf/<time>.jsonl` beside the automation's commands takes one JSON object a second: the frames' times,
-// each pass and each traced phase, the rays, the lights and the scene, with where the game was and what time it was there.
-// capture() takes the same over a set number of frames into a file of its own, recording or not, to compare one frozen
-// frame under changes (tools/automation/perf.py).
+// the process CPU time a frame, each pass and each traced phase, the rays, the lights and the scene, with where the game
+// was and what time it was there. capture() takes the same over a set number of frames into a file of its own, recording or
+// not, to compare one frozen frame under changes (tools/automation/perf.py).
 namespace phantom_fx::perf_record
 {
 // What a kick traced.

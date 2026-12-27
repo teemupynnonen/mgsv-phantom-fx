@@ -50,6 +50,7 @@ struct Latched
 };
 
 FrameLatch<Latched> latch;
+std::atomic<bool> running{};
 
 // Slots the game shaders leave free (their disassembly: fox3ddf_blin_ps t0-t2, t15, b0, b4; fox3ddf_blin_layer_bl_mu_ps t0-t4, t15,
 // b0, b4, so its heights go elsewhere, HeightSlots; NewTerrain_Decal_ps t0-t2, t15, b3,
@@ -491,8 +492,8 @@ void configure(const Configuration& configuration) noexcept
 
 void present() noexcept
 {
-    latch.present();
-    if (!latch.latest().isRunning) return;
+    running = latch.present().isRunning;
+    if (!running) return;
 
     // The sun, from the game's sun pass, as the ground's relief takes it: the constants remade when it moves by more than a degree.
     if (const auto sun = sun_light_pass::sunDirectionWorld())
@@ -536,6 +537,7 @@ void present() noexcept
 
 void detach() noexcept
 {
+    running = false;
     {
         std::lock_guard lock(namesMutex);
         named.clear();
@@ -589,16 +591,18 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
+    if (!running.load(std::memory_order_relaxed)) return false;
+
     try
     {
-        const auto [settings, isRunning] = latch.frame();
-        if (!isRunning) return false;
-
         auto* bound = shader.object();
         if (!bound) return false;
 
         const std::size_t variant = gameShaders.variantOf(bound).value_or(VariantCount);
         if (variant == VariantCount) return false;
+
+        const auto [settings, isRunning] = latch.frame();
+        if (!isRunning) return false;
 
         ComPtr<ID3D11ShaderResourceView> normalView;
         context->PSGetShaderResources(NormalSlot, 1, normalView.GetAddressOf());

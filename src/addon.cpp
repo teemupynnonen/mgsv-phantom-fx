@@ -382,6 +382,9 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
 
 void onBindPipeline(command_list* list, pipeline_stage stages, pipeline pipeline)
 {
+    if ((stages & pipeline_stage::pixel_shader) == pipeline_stage::pixel_shader)
+        game_shaders::pixelShaderBound(native(list), reinterpret_cast<IUnknown*>(pipeline.handle));
+
     if ((stages & pipeline_stage::vertex_shader) != pipeline_stage::vertex_shader) return;
 
     const auto kind = game_shaders::vertexShaderOf(reinterpret_cast<IUnknown*>(pipeline.handle));
@@ -608,12 +611,14 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
     relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
+    game_shaders::pixelShaderContextFinished(native(secondary));
     sun_contact_shadows::contextFinished(native(secondary));
     lamp_contact_shadows::contextFinished(native(secondary));
 }
 
 void onDestroyCommandList(command_list* list)
 {
+    game_shaders::pixelShaderContextFinished(native(list));
     upscaler::forget(list->get_native());
     performance::forget(list->get_native());
     ray_tracing::forget(list->get_native());

@@ -1947,13 +1947,38 @@ bool biasSamplers(ID3D11DeviceContext* context, unsigned count, ID3D11SamplerSta
     try
     {
         bool replaced{};
-        for (unsigned i = 0; i < count; ++i)
+        std::array<ID3D11SamplerState*, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT> missing{};
+        std::array<unsigned, D3D11_COMMONSHADER_SAMPLER_SLOT_COUNT> missingAt{};
+        unsigned missingCount{};
         {
-            biased[i] = samplers[i];
-            auto* copy = samplers[i] ? biasedCopy(samplers[i], bias) : nullptr;
+            std::shared_lock lock(samplerMutex);
+            for (unsigned i = 0; i < count; ++i)
+            {
+                biased[i] = samplers[i];
+                if (!samplers[i]) continue;
+
+                const auto found = biasedSamplers.find({samplers[i], bias});
+                if (found != biasedSamplers.end())
+                {
+                    if (auto* copy = found->second.biased.Get())
+                    {
+                        biased[i] = copy;
+                        replaced = true;
+                    }
+                    continue;
+                }
+
+                missing[missingCount] = samplers[i];
+                missingAt[missingCount++] = i;
+            }
+        }
+
+        for (unsigned i = 0; i < missingCount; ++i)
+        {
+            auto* copy = biasedCopy(missing[i], bias);
             if (!copy) continue;
 
-            biased[i] = copy;
+            biased[missingAt[i]] = copy;
             replaced = true;
         }
 

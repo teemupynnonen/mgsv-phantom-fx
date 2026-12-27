@@ -67,7 +67,25 @@ struct Tally
     std::uint32_t lightFrames{};
     Kick lastKick;
     std::uint64_t builds{}, builtTriangles{}; // Of all its kicks: most build nothing
+    std::optional<std::uint64_t> cpuStartMs, cpuEndMs; // Process CPU time: all threads, 100 ns converted to ms
+    LONGLONG wallStart{}, wallEnd{};
 };
+
+// The process's kernel and user CPU time, in milliseconds; nullopt when the system cannot say.
+std::optional<std::uint64_t> processCpuMilliseconds() noexcept
+{
+    FILETIME created{}, exited{}, kernel{}, user{};
+    if (!GetProcessTimes(GetCurrentProcess(), &created, &exited, &kernel, &user)) return std::nullopt;
+
+    const auto milliseconds = [](const FILETIME& time) {
+        ULARGE_INTEGER value{};
+        value.LowPart = time.dwLowDateTime;
+        value.HighPart = time.dwHighDateTime;
+        return value.QuadPart / 10000;
+    };
+
+    return milliseconds(kernel) + milliseconds(user);
+}
 
 struct Capture
 {
@@ -94,6 +112,7 @@ Tally row;
 std::optional<Capture> running;
 Place place;
 LONGLONG rowStart{}, lastPresent{}, firstPresent{};
+std::optional<std::uint64_t> lastPresentCpuMs;
 
 // From the presenting thread alone.
 std::ofstream file;
@@ -202,6 +221,14 @@ Json toJson(Tally& tally, const Place& where)
     for (const auto& [counter, name] : CounterNames) counters[name] = tally.counters[counter] / counterFrames;
     result["counters"] = std::move(counters);
 
+    if (tally.cpuStartMs && tally.cpuEndMs && *tally.cpuEndMs >= *tally.cpuStartMs)
+    {
+        const double cpu = static_cast<double>(*tally.cpuEndMs - *tally.cpuStartMs);
+        const double wall = clock::millisecondsOf(tally.wallEnd - tally.wallStart);
+        const double frames = static_cast<double>(std::max<std::size_t>(tally.frameTimes.size(), 1));
+        result["cpu"] = {{"msPerFrame", rounded(cpu / frames)}, {"percent", rounded(wall > 0 ? cpu / wall * 100.0 : 0.0)}};
+    }
+
     return result;
 }
 
@@ -266,6 +293,9 @@ void finishCapture(Capture&& capture, const Place& where)
     {
         auto json = toJson(capture.tally, where);
         const auto gpu = json["gpu"].value("mean", 0.0), frame = json["frame"].value("mean", 0.0);
+        const bool hasCpu = json.contains("cpu");
+        const auto cpu = hasCpu ? json["cpu"].value("msPerFrame", 0.0) : 0.0;
+        const auto cpuPercent = hasCpu ? json["cpu"].value("percent", 0.0) : 0.0;
         std::error_code error;
         std::filesystem::create_directories(capture.file.parent_path(), error);
         auto path = capture.file;
@@ -273,7 +303,8 @@ void finishCapture(Capture&& capture, const Place& where)
         std::ofstream output(path, std::ios::trunc);
         output << json.dump(1);
         output.close();
-        outcome = output ? std::format("{} frames, frame {:.2f} ms, GPU {:.2f} ms", json["frames"].get<std::size_t>(), frame, gpu)
+        outcome = output ? std::format("{} frames, frame {:.2f} ms, GPU {:.2f} ms{}", json["frames"].get<std::size_t>(), frame, gpu,
+                             hasCpu ? std::format(", CPU {:.2f} ms/frame ({:.0f}%)", cpu, cpuPercent) : std::string{})
                          : "error: " + path.string() + " could not be written";
     }
     catch (const std::exception& error)
@@ -383,6 +414,23 @@ void onPresent(const std::optional<performance::FrameCost>& cost) noexcept
 
             // Timed for as long as anything is kept, as while someone looks at the costs.
             if (isOn || running) performance::watch();
+            const auto cpuNow = processCpuMilliseconds();
+
+            if (!rowStart)
+            {
+                const bool fromPrevious = lastPresent && lastPresentCpuMs;
+                rowStart = fromPrevious ? lastPresent : now;
+                if (fromPrevious)
+                {
+                    row.cpuStartMs = *lastPresentCpuMs;
+                    row.wallStart = lastPresent;
+                }
+                else if (cpuNow)
+                {
+                    row.cpuStartMs = cpuNow;
+                    row.wallStart = now;
+                }
+            }
 
             addToTallies([&](Tally& tally) {
                 if (lastPresent) tally.frameTimes.push_back(static_cast<float>(clock::millisecondsOf(now - lastPresent)));
@@ -395,18 +443,33 @@ void onPresent(const std::optional<performance::FrameCost>& cost) noexcept
             // By the GPU's frames: with no one looking, its timing starts with the capture and comes a few frames late.
             if (running && running->tally.gpuFrames.size() >= running->frames)
             {
+                if (cpuNow)
+                {
+                    running->tally.cpuEndMs = cpuNow;
+                    running->tally.wallEnd = now;
+                }
                 finishedCapture = std::move(running);
                 running.reset();
             }
 
             lastPresent = now;
+            lastPresentCpuMs = cpuNow;
             if (!firstPresent) firstPresent = now;
-            if (!rowStart) rowStart = now;
             if (isOn && clock::millisecondsOf(now - rowStart) >= RowMilliseconds)
             {
+                if (cpuNow)
+                {
+                    row.cpuEndMs = cpuNow;
+                    row.wallEnd = now;
+                }
                 finishedRow = std::move(row);
                 row = {};
                 rowStart = now;
+                if (cpuNow)
+                {
+                    row.cpuStartMs = cpuNow;
+                    row.wallStart = now;
+                }
                 seconds = clock::millisecondsOf(now - firstPresent) / 1000.0;
             }
 
@@ -473,6 +536,16 @@ void capture(const std::filesystem::path& into, std::uint32_t frames) noexcept
     guarded([&] {
         std::lock_guard lock(recordMutex);
         running = Capture{.file = into, .frames = std::max(frames, 1u), .tally = {}};
+        if (lastPresent && lastPresentCpuMs)
+        {
+            running->tally.cpuStartMs = *lastPresentCpuMs;
+            running->tally.wallStart = lastPresent;
+        }
+        else
+        {
+            if (const auto cpu = processCpuMilliseconds()) running->tally.cpuStartMs = cpu;
+            running->tally.wallStart = clock::ticksNow();
+        }
     });
 }
 
