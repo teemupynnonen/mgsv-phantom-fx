@@ -656,7 +656,7 @@ struct GlowLook
 
 // The warning beacon keeps its brightness in daylight too, like the radio: its strength is scaled by the frame's output
 // scale so the light stays visible around the beacon in daytime.
-static const GlowLook BeaconLook = {2000.0f, 11.3f, 0.28f, 0.57f};
+static const GlowLook BeaconLook = {3200.0f, 11.3f, 0.28f, 0.57f};
 static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f};
 // The radio's indicator keeps the brightness it has in a dark room: its strength is scaled by the frame's output scale
 // (g_Frame.nearFar.w, exposure / LightScale) so daylight does not dim it. 150 is about half the old 1.6 at a dark room's
