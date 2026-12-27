@@ -63,9 +63,11 @@ def stretch_line(rows):
     place = f"{first['location']} {first['mission']}" + (" frozen" if first["frozen"] else "")
     render = "x".join(str(side) for side in first["render"])
     lights = mean(row["lights"]["traced"] + row["lights"]["overCap"] for row in rows)
+    cpu = mean(row.get("cpu", {}).get("percent", 0) for row in rows)
+    cpuText = f"  CPU {cpu:.0f}%" if any(row.get("cpu") for row in rows) else ""
     head = (f"{first['time']}-{last['time']} {len(rows):4} s  {place}  clock {clock_text(first['clock'])}  render {render}  lights {lights:.0f}  "
         f"frame {mean(row['frame'].get('mean', 0) for row in rows):.1f} ms (p99 {max(row['frame'].get('p99', 0) for row in rows):.1f})  "
-        f"GPU {mean(row['gpu'].get('mean', 0) for row in rows):.1f} ms")
+        f"GPU {mean(row['gpu'].get('mean', 0) for row in rows):.1f} ms{cpuText}")
     return head + "\n    " + costliest(rows)
 
 
@@ -106,8 +108,12 @@ def read_capture(folder, name):
 
 
 def values_of(capture):
-    """Each thing a capture timed, by name, in milliseconds."""
-    values = {"frame": capture["frame"].get("mean", 0.0), "GPU frame": capture["gpu"].get("mean", 0.0), **capture["phases"]}
+    """Each thing a capture timed, by name, in milliseconds; CPU% is the share of one core."""
+    values = {"frame": capture["frame"].get("mean", 0.0), "GPU frame": capture["gpu"].get("mean", 0.0)}
+    if "cpu" in capture:
+        values["CPU ms"] = capture["cpu"].get("msPerFrame", 0.0)
+        values["CPU %"] = capture["cpu"].get("percent", 0.0)
+    values.update(capture["phases"])
     values.update({name: value for name, value in capture["passes"].items() if name not in TRACED_PASSES})
     return values
 
@@ -118,7 +124,8 @@ def report(tests, folder, bases, tried):
     tried_values = [values_of(capture) for capture in tried]
     # The tests' names too: what a test turns on is in no base.
     names = list(dict.fromkeys(name for values in base_values + tried_values for name in values))
-    names.sort(key=lambda name: (name not in ("frame", "GPU frame"), -mean(values.get(name, 0.0) for values in base_values)))
+    order = {"frame": 0, "GPU frame": 1, "CPU ms": 2, "CPU %": 3}
+    names.sort(key=lambda name: (order.get(name, 4), -mean(values.get(name, 0.0) for values in base_values)))
     width = max(len(name) for name in names)
     short = [test.split("|")[0].strip()[:14] for test in tests]
     lines.append(f"{'':{width}} {'base':>7} " + " ".join(f"{label:>14}" for label in short))
@@ -133,6 +140,9 @@ def report(tests, folder, bases, tried):
 
     gpus = [values["GPU frame"] for values in base_values]
     lines.append(f"\nDrift of the base over the run: {max(gpus) - min(gpus):.2f} ms of GPU frame ({' '.join(f'{gpu:.2f}' for gpu in gpus)}). A difference smaller than that says nothing.")
+    if any("CPU ms" in values for values in base_values):
+        cpus = [values.get("CPU ms", 0.0) for values in base_values]
+        lines.append(f"Drift of the base over the run: {max(cpus) - min(cpus):.2f} ms of CPU a frame ({' '.join(f'{cpu:.2f}' for cpu in cpus)}).")
     counters = bases[0].get("counters", {})
     if counters:
         lines.append("\nCounters a frame, millions:")
