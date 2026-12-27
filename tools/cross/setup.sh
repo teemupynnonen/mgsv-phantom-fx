@@ -14,14 +14,21 @@ if [ ! -f /sdk/wine/system.reg ] || [ ! -d /sdk/wine/drive_c/windows/system32 ];
 fi
 mkdir -p /sdk/dxc/bin /sdk/bin
 
-if [ ! -f /sdk/xwin/crt/include/stdio.h ] || [ ! -f /sdk/xwin/sdk/include/10.0.26100/um/Windows.h ]; then
-    echo "setup: xwin splat (Windows SDK and MSVC CRT)"
-    xwin --accept-license --cache-dir /sdk/xwin-cache splat --output /sdk/xwin >/sdk/xwin.log 2>&1 || { tail -20 /sdk/xwin.log >&2; exit 1; }
-fi
+# One setup at a time: every configure runs this, and the containers share the volume.
+exec 9>/sdk/.setup.lock
+flock 9
 
-# xwin adds case symlinks from observed names; headers such as Streamline's <Softpub.h> miss a mixed-case variant.
-if [ -d /sdk/xwin/sdk/include/um ]; then
-    [ -e /sdk/xwin/sdk/include/um/Softpub.h ] || ln -s SoftPub.h /sdk/xwin/sdk/include/um/Softpub.h
+# stdio.h is the Windows SDK's (ucrt), not the CRT's; windows.h is one of the case symlinks xwin makes last.
+xwin_include=/sdk/xwin/sdk/include/10.0.26100
+if [ ! -f /sdk/xwin/crt/include/vcruntime.h ] || [ ! -f "$xwin_include/ucrt/stdio.h" ] || [ ! -f "$xwin_include/um/windows.h" ]; then
+    echo "setup: xwin splat (Windows SDK and MSVC CRT)"
+    # Unpacked aside and published whole: xwin cannot unpack over an interrupted splat.
+    rm -rf /sdk/xwin.new
+    xwin --accept-license --cache-dir /sdk/xwin-cache splat --output /sdk/xwin.new >/sdk/xwin.log 2>&1 || { tail -20 /sdk/xwin.log >&2; exit 1; }
+    # xwin adds case symlinks from observed names; headers such as Streamline's <Softpub.h> miss a mixed-case variant.
+    [ -e /sdk/xwin.new/sdk/include/um/Softpub.h ] || ln -s SoftPub.h /sdk/xwin.new/sdk/include/um/Softpub.h
+    rm -rf /sdk/xwin
+    mv /sdk/xwin.new /sdk/xwin
 fi
 
 if [ ! -x /sdk/dxc/bin/dxc ]; then
