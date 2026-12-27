@@ -228,7 +228,7 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         origin = LiftOffTriangle(material.world, material.geometric);
         normal = material.geometric;
         tolerance = CopyTolerance(material.world);
-        light += throughput * HitOwnLight(material, toEye, origin, tolerance, random);
+        light += throughput * HitOwnLight(material, toEye, origin, tolerance, random, true);
 
         // Which lobe's ray goes on, by what each reflects. The hit's own light above uses its base material; its reflection
         // lobe also carries the painted cube map's weight and sharpness, as the primary guide adds them.

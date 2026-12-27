@@ -823,11 +823,11 @@ float3 SampledLocalLightReaching(float3 world, float3 normal, float3 origin, flo
 // by its albedo, and with path tracing the sun's and the light's specular light by GGX, as the sun pass and the lamps
 // shade what the camera sees; a self-lit mesh's specular light is the specular ray that meets it. `origin` and
 // `tolerance` as LiftOffTriangle and CopyTolerance give them for its triangle.
-float3 HitOwnLight(HitMaterial material, float3 toEye, float3 origin, float tolerance, inout Random random)
+float3 HitOwnLight(HitMaterial material, float3 toEye, float3 origin, float tolerance, inout Random random, bool compensateExposure)
 {
     float3 toSun, toLight;
     float3 sun = SunReaching(material.world, material.geometric, origin, tolerance, material.isLeaf, material.isMatte, random, toSun);
-    float3 lamp = SampledLocalLightReaching(material.world, material.geometric, origin, tolerance, random, toLight, true);
+    float3 lamp = SampledLocalLightReaching(material.world, material.geometric, origin, tolerance, random, toLight, compensateExposure);
     float sunCosine = dot(material.normal, toSun);
     float3 light = material.albedo * (sun * (material.isLeaf ? abs(sunCosine) : saturate(sunCosine)) + lamp * saturate(dot(material.normal, toLight)));
     light += material.albedo * SampledEmitterLight(material.world, material.geometric, origin, tolerance, random);
