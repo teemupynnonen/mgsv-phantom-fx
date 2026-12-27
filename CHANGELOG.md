@@ -8,6 +8,7 @@
 - **Bright self-lit bulbs no longer blow out their rooms or reflections.** With **Self-lit surfaces** at half strength, a
   desk lamp's bulb could light its room like the sun and make polished surfaces flare white; emitted light is now capped
   at 1,000 game units, keeping the lamp's normal pool while glowing panels still light their surroundings.
+- **Warning beacons cast red light in daylight (dev builds).** The red warning lights around Mother Base keep their red pool of light during the day as well as at night.
 - **The radio's red indicator stays visible in daylight.** Its small lamp now compensates for the frame's exposure, so
   its red glow and the light it casts stay visible up close during the day as well as at night.
 - **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
