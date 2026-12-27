@@ -222,6 +222,30 @@ void vertexShaderBySourceName(const Gpu& gpu)
 }
 }
 
+void boundPixelShaderIsCached(const Gpu& gpu)
+{
+    const auto& grade = rowNamed("Tonemap");
+    const auto pixel = pixelShader(gpu, 30);
+    createdFrom(grade, pixel.Get());
+    gpu.context->PSSetShader(nullptr, nullptr, 0);
+    pixelShaderBound(gpu.context.Get(), pixel.Get());
+    {
+        DrawnShader drawn(gpu.context.Get());
+        expect(drawn.row() == &grade && drawn.object() == pixel.Get(), "The bound pixel shader is known without a context query.");
+    }
+    pixelShaderBound(gpu.context.Get(), nullptr);
+    {
+        DrawnShader drawn(gpu.context.Get());
+        expect(!drawn.row() && !drawn.object(), "A bound null pixel shader has no row.");
+    }
+    pixelShaderBound(gpu.context.Get(), pixel.Get());
+    forget();
+    {
+        DrawnShader drawn(gpu.context.Get());
+        expect(!drawn.row() && !drawn.object(), "Forgetting drops the cached pixel shader.");
+    }
+}
+
 int main()
 {
     try
@@ -235,6 +259,7 @@ int main()
         firstCreatedKeepsTheFirst(gpu);
         forgetReleases(gpu);
         vertexShaderBySourceName(gpu);
+        boundPixelShaderIsCached(gpu);
         std::cout << "Game shader tests passed.\n";
 
         return 0;

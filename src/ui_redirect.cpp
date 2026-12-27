@@ -748,15 +748,26 @@ bool copyScene(ID3D11DeviceContext* context, const Targets& output, ID3D11Buffer
 
 BoundShader* slotOf(ID3D11DeviceContext* context, bool add)
 {
+    thread_local BoundShader* lastSlot{};
+    if (lastSlot && lastSlot->context.load(std::memory_order_acquire) == context) return lastSlot;
+
     for (auto& slot : boundShaders)
     {
         auto* owner = slot.context.load(std::memory_order_acquire);
-        if (owner == context) return &slot;
+        if (owner == context)
+        {
+            lastSlot = &slot;
+            return &slot;
+        }
         if (owner) continue;
         if (!add) return nullptr;
 
         ID3D11DeviceContext* empty{};
-        if (slot.context.compare_exchange_strong(empty, context) || empty == context) return &slot;
+        if (slot.context.compare_exchange_strong(empty, context) || empty == context)
+        {
+            lastSlot = &slot;
+            return &slot;
+        }
     }
 
     return nullptr;

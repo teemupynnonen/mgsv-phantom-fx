@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups and skips scene-constant tracking when no upscaler runs. CPU a frame fell 18% at DLAA and 22% at Ultra Performance with the same frame times, keeping high-frame-rate play on Linux and Proton from becoming CPU-bound.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
 - **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.
 - **Bright self-lit bulbs no longer blow out their rooms or reflections.** With **Self-lit surfaces** at half strength, a

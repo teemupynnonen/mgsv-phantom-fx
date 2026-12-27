@@ -382,6 +382,9 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
 
 void onBindPipeline(command_list* list, pipeline_stage stages, pipeline pipeline)
 {
+    if ((stages & pipeline_stage::pixel_shader) == pipeline_stage::pixel_shader)
+        game_shaders::pixelShaderBound(native(list), reinterpret_cast<IUnknown*>(pipeline.handle));
+
     if ((stages & pipeline_stage::vertex_shader) != pipeline_stage::vertex_shader) return;
 
     const auto kind = game_shaders::vertexShaderOf(reinterpret_cast<IUnknown*>(pipeline.handle));

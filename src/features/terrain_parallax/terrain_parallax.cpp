@@ -53,6 +53,7 @@ struct Latched
 };
 
 FrameLatch<Latched> latch;
+std::atomic<bool> running{};
 
 // Slots the game's terrain shaders leave free (their disassembly: t0-t2, t4, t6-t9, b2, b4, b5).
 constexpr UINT ParallaxSlot = 8, HeightSlot = 3;
@@ -420,7 +421,7 @@ void configure(const Configuration& configuration) noexcept
 
 void present() noexcept
 {
-    latch.present();
+    running = latch.present().isRunning;
 #if PHANTOM_FX_DEV_TOOLS
     // A second between looks: a file's time is cheap, but not every frame.
     const auto now = std::chrono::steady_clock::now();
@@ -439,6 +440,7 @@ void present() noexcept
 
 void detach() noexcept
 {
+    running = false;
     {
         std::lock_guard lock(depthStatesMutex);
         depthStates.clear();
@@ -488,17 +490,19 @@ void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) no
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
+    if (!running.load(std::memory_order_relaxed)) return false;
+
     try
     {
-        const auto [settings, isRunning] = latch.frame();
-        if (!isRunning) return false;
-
         auto* bound = shader.object();
         if (!bound) return false;
 
         const auto found = gameShaders.variantOf(bound);
         if (!found) return false;
         const std::size_t variant = *found;
+
+        const auto [settings, isRunning] = latch.frame();
+        if (!isRunning) return false;
 
         const auto object = constant_capture::pixelShaderReads<ObjectConstants>(context);
         if (!object) return false;
