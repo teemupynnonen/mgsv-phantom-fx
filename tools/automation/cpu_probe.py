@@ -2,9 +2,10 @@
 
   python3 tools/automation/cpu_probe.py [--match mgsvtpp] [--interval 1] [--duration 30] [--output cpu.csv]
 
-CPU% is the share of one core: 100% is one core saturated, 200% two. Match is a substring of /proc/<pid>/cmdline
-or /proc/<pid>/comm, so mgsvtpp finds the game under Proton/Wine. Run it beside perf.py ab or a release build to
-see what the add-on costs on Linux. Stops when the process exits or --duration (0 runs until Ctrl-C) is reached.
+CPU% is the share of one core: 100% is one core saturated, 200% two. Match is a substring of the executable name
+from /proc/<pid>/cmdline or /proc/<pid>/comm, so mgsvtpp finds the game under Proton/Wine. Run it beside perf.py ab or
+a release build to see what the add-on costs on Linux. Stops when the process exits or --duration (0 runs until Ctrl-C)
+is reached.
 """
 import argparse
 import os
@@ -44,6 +45,10 @@ def pids_matching(match):
         if process_matches(pid, match):
             pids.append(pid)
     return sorted(pids)
+
+
+def pid_alive(pid):
+    return os.path.isdir(f"/proc/{pid}")
 
 
 def cpu_seconds(pid):
@@ -100,7 +105,7 @@ def main():
             if out:
                 out.write(f"{at - started:.3f},{percent:.1f},{cpu * 1000:.0f},{' '.join(str(pid) for pid in pids)}\n")
             previous, previous_at = current, at
-            if not pids_matching(args.match):
+            if not any(pid_alive(pid) for pid in pids):
                 break
     except KeyboardInterrupt:
         pass
@@ -108,9 +113,9 @@ def main():
         if out:
             out.close()
         if previous_at > started:
-            total = time.monotonic() - started
-            avg = sum(sample[1] for sample in samples) / len(samples) if samples else 0.0
+            total = previous_at - started
             cpu_total = sum(sample[2] for sample in samples)
+            avg = 100.0 * (cpu_total / 1000.0) / total if total > 0 else 0.0
             print(f"summary: {total:.1f} s, {cpu_total:.0f} ms CPU, average {avg:.1f}% of one core ({avg / 100:.2f} cores), max {max((s[1] for s in samples), default=0.0):.1f}%")
 
 

@@ -1992,7 +1992,7 @@ bool biasSamplers(ID3D11DeviceContext* context, unsigned count, ID3D11SamplerSta
 
 void bufferMapped(ID3D11Resource* buffer, void* data) noexcept
 {
-    if (bypass || !data || (!replacing.load(std::memory_order_relaxed) && !ui_redirect::isUpscaling())) return;
+    if (bypass || !data) return;
 
     D3D11_RESOURCE_DIMENSION dimension{};
     buffer->GetType(&dimension);

@@ -63,8 +63,8 @@ def stretch_line(rows):
     place = f"{first['location']} {first['mission']}" + (" frozen" if first["frozen"] else "")
     render = "x".join(str(side) for side in first["render"])
     lights = mean(row["lights"]["traced"] + row["lights"]["overCap"] for row in rows)
-    cpu = mean(row.get("cpu", {}).get("percent", 0) for row in rows)
-    cpuText = f"  CPU {cpu:.0f}%" if any(row.get("cpu") for row in rows) else ""
+    cpu = [row["cpu"].get("percent", 0) for row in rows if "cpu" in row]
+    cpuText = f"  CPU {mean(cpu):.0f}%" if cpu else ""
     head = (f"{first['time']}-{last['time']} {len(rows):4} s  {place}  clock {clock_text(first['clock'])}  render {render}  lights {lights:.0f}  "
         f"frame {mean(row['frame'].get('mean', 0) for row in rows):.1f} ms (p99 {max(row['frame'].get('p99', 0) for row in rows):.1f})  "
         f"GPU {mean(row['gpu'].get('mean', 0) for row in rows):.1f} ms{cpuText}")
@@ -130,19 +130,35 @@ def report(tests, folder, bases, tried):
     short = [test.split("|")[0].strip()[:14] for test in tests]
     lines.append(f"{'':{width}} {'base':>7} " + " ".join(f"{label:>14}" for label in short))
     for name in names:
-        base = mean(values.get(name, 0.0) for values in base_values)
+        base_readings = [values[name] for values in base_values if name in values]
+        base = mean(base_readings) if base_readings else 0.0
         cells = []
         for i, values in enumerate(tried_values):
-            around = mean((base_values[i].get(name, 0.0), base_values[i + 1].get(name, 0.0)))
-            cells.append(f"{values.get(name, 0.0) - around:>+14.2f}")
-        if base >= 0.02 or any(abs(float(cell)) >= 0.02 for cell in cells):
+            if name in values and name in base_values[i] and name in base_values[i + 1]:
+                around = mean((base_values[i][name], base_values[i + 1][name]))
+                cells.append(f"{values[name] - around:>+14.2f}")
+            else:
+                cells.append(f"{'n/a':>14}")
+
+        def significant(cell):
+            try:
+                return abs(float(cell)) >= 0.02
+            except ValueError:
+                return False
+
+        if base >= 0.02 or any(significant(cell) for cell in cells):
             lines.append(f"{name:{width}} {base:7.2f} " + " ".join(cells))
 
     gpus = [values["GPU frame"] for values in base_values]
     lines.append(f"\nDrift of the base over the run: {max(gpus) - min(gpus):.2f} ms of GPU frame ({' '.join(f'{gpu:.2f}' for gpu in gpus)}). A difference smaller than that says nothing.")
-    if any("CPU ms" in values for values in base_values):
-        cpus = [values.get("CPU ms", 0.0) for values in base_values]
-        lines.append(f"Drift of the base over the run: {max(cpus) - min(cpus):.2f} ms of CPU a frame ({' '.join(f'{cpu:.2f}' for cpu in cpus)}).")
+    cpu_bases = [values["CPU ms"] for values in base_values if "CPU ms" in values]
+    if cpu_bases:
+        missing = len(base_values) - len(cpu_bases)
+        drift = (f"Drift of the base over the run: {max(cpu_bases) - min(cpu_bases):.2f} ms of CPU a frame "
+            f"({' '.join(f'{cpu:.2f}' for cpu in cpu_bases)})")
+        if missing:
+            drift += f"; {missing} base capture(s) had no CPU reading"
+        lines.append(drift + ".")
     counters = bases[0].get("counters", {})
     if counters:
         lines.append("\nCounters a frame, millions:")

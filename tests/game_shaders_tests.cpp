@@ -239,6 +239,12 @@ void boundPixelShaderIsCached(const Gpu& gpu)
         expect(!drawn.row() && !drawn.object(), "A bound null pixel shader has no row.");
     }
     pixelShaderBound(gpu.context.Get(), pixel.Get());
+    pixelShaderContextFinished(gpu.context.Get());
+    {
+        DrawnShader drawn(gpu.context.Get());
+        expect(!drawn.row() && !drawn.object(), "Finishing a command list drops the bound pixel shader.");
+    }
+    pixelShaderBound(gpu.context.Get(), pixel.Get());
     forget();
     {
         DrawnShader drawn(gpu.context.Get());

@@ -112,6 +112,7 @@ Tally row;
 std::optional<Capture> running;
 Place place;
 LONGLONG rowStart{}, lastPresent{}, firstPresent{};
+std::optional<std::uint64_t> lastPresentCpuMs;
 
 // From the presenting thread alone.
 std::ofstream file;
@@ -413,12 +414,18 @@ void onPresent(const std::optional<performance::FrameCost>& cost) noexcept
 
             // Timed for as long as anything is kept, as while someone looks at the costs.
             if (isOn || running) performance::watch();
-            const auto cpuNow = (isOn || running) ? processCpuMilliseconds() : std::nullopt;
+            const auto cpuNow = processCpuMilliseconds();
 
             if (!rowStart)
             {
-                rowStart = now;
-                if (cpuNow)
+                const bool fromPrevious = lastPresent && lastPresentCpuMs;
+                rowStart = fromPrevious ? lastPresent : now;
+                if (fromPrevious)
+                {
+                    row.cpuStartMs = *lastPresentCpuMs;
+                    row.wallStart = lastPresent;
+                }
+                else if (cpuNow)
                 {
                     row.cpuStartMs = cpuNow;
                     row.wallStart = now;
@@ -446,6 +453,7 @@ void onPresent(const std::optional<performance::FrameCost>& cost) noexcept
             }
 
             lastPresent = now;
+            lastPresentCpuMs = cpuNow;
             if (!firstPresent) firstPresent = now;
             if (isOn && clock::millisecondsOf(now - rowStart) >= RowMilliseconds)
             {
@@ -528,8 +536,16 @@ void capture(const std::filesystem::path& into, std::uint32_t frames) noexcept
     guarded([&] {
         std::lock_guard lock(recordMutex);
         running = Capture{.file = into, .frames = std::max(frames, 1u), .tally = {}};
-        if (const auto cpu = processCpuMilliseconds()) running->tally.cpuStartMs = cpu;
-        running->tally.wallStart = clock::ticksNow();
+        if (lastPresent && lastPresentCpuMs)
+        {
+            running->tally.cpuStartMs = *lastPresentCpuMs;
+            running->tally.wallStart = lastPresent;
+        }
+        else
+        {
+            if (const auto cpu = processCpuMilliseconds()) running->tally.cpuStartMs = cpu;
+            running->tally.wallStart = clock::ticksNow();
+        }
     });
 }
 
