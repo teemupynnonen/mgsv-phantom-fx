@@ -250,7 +250,8 @@ float3 ShadeLightHit(HashGridCache_Visibility visibility, uint ray, uint rays, u
     float3 hitOrigin = LiftOffTriangle(hitWorld, hitNormal);
     float tolerance = CopyTolerance(hitWorld);
     float3 light = DiffuseRayEmission(visibility, material.emission);
-    if (!(g_Frame.lightRays.w & 2u)) light += HitOwnLight(material, -direction, hitOrigin, tolerance, random);
+    // Raw glow strength here matches the cache cells, so a distant first hit does not change brightness when its cell takes over.
+    if (!(g_Frame.lightRays.w & 2u)) light += HitOwnLight(material, -direction, hitOrigin, tolerance, random, false);
     MaxDiagnostic(GI_COUNTER_MAX_ALBEDO, albedo);
     MaxDiagnostic(GI_COUNTER_MAX_DIRECT, light);
 
