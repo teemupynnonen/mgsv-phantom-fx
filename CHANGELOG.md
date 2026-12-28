@@ -6,6 +6,7 @@
   world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same. In a WIP measurement
   limited to commit `42ba427` (Intel Arc B390): 6.1% less GPU frame over six Mother Base GI-only views and 7.0% less
   over three Africa all-ray-traced views. Ray tracing now needs a graphics card with 16-bit shader types.
+- **Far trees cost less in the ray-traced scene.** Skinned characters and trees farther than 25 m from the eye are now posed and refitted every other frame, their previous pose standing in between, halving that per-frame work without changing near characters or wind-swayed trees up close.
 - **Ray-traced sun shadows are fast with one sun shadow ray.** The default one-ray trace avoids the multi-ray loop, which made it several milliseconds slower in the shader on Intel Arc.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.

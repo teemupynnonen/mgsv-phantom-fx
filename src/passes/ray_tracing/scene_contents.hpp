@@ -224,6 +224,7 @@ private:
         Transform transform{};
         bool isTraced{};
         std::uint32_t built{};
+        std::uint32_t phase{}; // Its turn in the far characters' refits
         scene_description::Rejection rejection{};
     };
 
@@ -285,6 +286,7 @@ private:
     std::vector<ModelInstance> placements;
     std::unordered_map<std::uint64_t, CharacterRecord> characters;
     std::vector<CharacterInstance> characterList;
+    std::uint32_t nextCharacterPhase{};
     std::array<TerrainRing, GI_TERRAIN_RINGS> terrain;
     PatchMeshRecord patchMesh;
     scene_description::SelfLightFilter selfLight{};

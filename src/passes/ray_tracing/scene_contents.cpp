@@ -26,6 +26,9 @@ constexpr std::uint32_t ModelRetentionFrames = 600;
 // A character's structure is refitted to each pose and built again this often; the frame's palettes
 // take this much of the upload buffer at most (characters past it wait for the next frame).
 constexpr std::uint32_t CharacterRebuildFrames = 30;
+// Characters are refitted in alternating frames, except near the eye, so a frame's skinned trees cost half.
+constexpr std::uint32_t CharacterRefitFrames = 2;
+constexpr float CharacterNearDistance = 25.0f;
 constexpr std::uint64_t MaxPaletteBytes = 2ull << 20;
 // The meshes of a model the scene takes at most (GI_HIT_INSTANCE_BITS).
 constexpr std::size_t MaxModelParts = 4096;
@@ -586,7 +589,8 @@ void SceneContents::updateModels(GameScene& frame, Update& update)
 // The frame's characters (GameScene::characters): each one's shown meshes posed into its own room of the
 // pool (a record a mesh into Update::skins for Skin in gi_scene.hlsl, its palette onto Update::palettes),
 // its structure refitted to the pose, or built again when new and every CharacterRebuildFrames (a refit's
-// boxes loosen as limbs move). One that shows other meshes is made again; one gone from the list is
+// boxes loosen as limbs move). Away from the eye characters take turns every CharacterRefitFrames; the
+// last pose stands between them. One that shows other meshes is made again; one gone from the list is
 // let go. Without a newer list the last poses stand.
 void SceneContents::updateCharacters(const GameScene& frame, Update& update)
 {
@@ -661,13 +665,23 @@ void SceneContents::updateCharacters(const GameScene& frame, Update& update)
                 continue;
             }
 
+            const auto phase = nextCharacterPhase++ % CharacterRefitFrames;
             found = characters.emplace(character.id, CharacterRecord{character.hash, std::move(shown), *offset, bytes, *blas}).first;
+            found->second.phase = phase;
         }
 
         auto& record = found->second;
         seen.insert(character.id);
         record.transform = character.transform;
         record.rejection = character.rejection;
+
+        const float dx = record.transform[3] - frame.eye[0];
+        const float dy = record.transform[7] - frame.eye[1];
+        const float dz = record.transform[11] - frame.eye[2];
+        const bool isNear = dx * dx + dy * dy + dz * dz <= CharacterNearDistance * CharacterNearDistance;
+        const bool isDue = isNew || !record.isTraced || isNear || (frame.frameIndex + record.phase) % CharacterRefitFrames == 0;
+        if (!isDue) continue;
+
         const auto firstBone = static_cast<std::uint32_t>(palettes.size() / 12);
         palettes.insert(palettes.end(), character.palette.begin(), character.palette.end());
         std::uint64_t at{};
