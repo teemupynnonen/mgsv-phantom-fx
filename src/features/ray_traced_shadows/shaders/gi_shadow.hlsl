@@ -372,7 +372,7 @@ void ProbeShadows(uint index : SV_GroupIndex)
                 float footprint = LightCone(r.origin).x;
                 for (uint step = 0; step < 4; ++step)
                 {
-                    SceneHit pane = TraceClosest(r.origin, r.direction, step == 0 ? 0.0f : 0.0001f, 1e4f, GI_MASK_SCENE, true, false,
+                    SceneHit pane = TraceClosest(r.origin, r.direction, step == 0 ? 0.0f : 0.0001f, g_Frame.shadowParams.z, GI_MASK_SCENE, true, false,
                         PixelCone(position, 0.0f), true);
                     if (!pane.hit) break;
                     uint row = FirstGeometry(g_Instances[pane.instance]) + pane.geometry;
