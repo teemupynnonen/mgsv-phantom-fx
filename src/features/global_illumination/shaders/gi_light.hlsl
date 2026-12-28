@@ -495,12 +495,21 @@ void UpdateLightCache(uint2 did : SV_DispatchThreadID)
 [numthreads(256, 1, 1)]
 void ResolveLightCache(uint did : SV_DispatchThreadID)
 {
-    SharcResolveParameters parameters = (SharcResolveParameters)0;
-    parameters.cameraPositionPrev = g_Eye;
-    parameters.accumulationFrameNum = g_Frame.lightCache.y;
-    parameters.staleFrameNumMax = g_Frame.lightCache.z;
-    parameters.frameIndex = g_FrameIndex;
-    SharcResolveEntry(did, LightCacheParameters(), parameters);
+    if (g_Frame.lightCacheGrid.w != 0.0f)
+    {
+        g_LightCache_Keys[did] = HASH_GRID_INVALID_HASH_KEY;
+        g_LightCache_Added[did] = SharcZeroAccumulationData();
+        g_LightCache_Light[did] = SharcZeroPackedData();
+    }
+    else
+    {
+        SharcResolveParameters parameters = (SharcResolveParameters)0;
+        parameters.cameraPositionPrev = g_Eye;
+        parameters.accumulationFrameNum = g_Frame.lightCache.y;
+        parameters.staleFrameNumMax = g_Frame.lightCache.z;
+        parameters.frameIndex = g_FrameIndex;
+        SharcResolveEntry(did, LightCacheParameters(), parameters);
+    }
 
     // Diagnostics from a sixteenth of the cells, another each frame: an atomic for every wave took 5 ms.
     if (((did / 256u + g_FrameIndex) & 15u) != 0u || did >= g_Frame.lightCache.x) return;

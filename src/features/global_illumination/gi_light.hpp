@@ -59,7 +59,7 @@ private:
     gi_d3d12::ComPtr<ID3D12Resource> pick, validation;
     // The light cache (light_cache.hlsli): its cells' keys, the frame's light into them and their light.
     gi_d3d12::ComPtr<ID3D12Resource> cacheKeys, cacheAdded, cacheLight;
-    std::optional<std::array<float, 3>> lastEye;
+    std::optional<std::array<float, 3>> lastEye, pendingEye;
     bool emptiesCache{};
     // The first hits TraceLight hands to ShadeLightHits, a light pixel's worth: the hits and their light pixels.
     gi_d3d12::ComPtr<ID3D12Resource> lightHits, lightHitPixels;

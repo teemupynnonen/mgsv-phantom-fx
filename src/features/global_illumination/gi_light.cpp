@@ -69,8 +69,8 @@ Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixe
 void Light::fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames)
 {
     const std::array eye{constants.eye.x, constants.eye.y, constants.eye.z};
+    pendingEye = eye;
     emptiesCache = lastEye && std::hypot(eye[0] - (*lastEye)[0], eye[1] - (*lastEye)[1], eye[2] - (*lastEye)[2]) > CacheMaxEyeJump;
-    lastEye = eye;
 
     // A cell at distance d is between d / 2 and d over the scene scale wide.
     const float height = static_cast<float>(renderHeight), width = static_cast<float>(renderWidth);
@@ -126,6 +126,11 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
         if (frame < 250.0) smoothedFrameMilliseconds += (frame - smoothedFrameMilliseconds) / (1.0 + samples);
     }
     lastRecord = now;
+    if (pendingEye)
+    {
+        lastEye = pendingEye;
+        pendingEye.reset();
+    }
 
     const auto lightPixels = [&](Kernel kernel) {
         r.dispatch(kernel, groups(lightWidth, 8), groups(lightHeight, 8));

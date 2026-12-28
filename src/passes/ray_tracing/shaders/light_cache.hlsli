@@ -51,8 +51,8 @@ SharcHitData LightCacheHit(float3 world, float3 normal)
 bool CachedLight(float3 world, float3 normal, out float3 light)
 {
     light = 0.0f;
-    // Without the global illumination there is no cache.
-    if (g_Frame.lightCache.x == 0u) return false;
+    // Without the global illumination there is no cache, and a reset frame ignores the old cells.
+    if (g_Frame.lightCache.x == 0u || g_Frame.lightCacheGrid.w != 0.0f) return false;
 
     float3 cached = 0.0f;
     if (!SharcGetCachedRadiance(LightCacheParameters(), LightCacheHit(world, normal), cached, true)) return false;

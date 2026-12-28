@@ -2934,17 +2934,18 @@ Now, each frame:
   cache; the light's rays and the reflections read it (`CachedLight`). What differs from NVIDIA's samples, and why:
   - **Compact keys** (`HASH_GRID_COMPACT`): the 64-bit ones need 64-bit atomics (shader model 6.6), which Windows 10's own
     Direct3D 12 lacks, or a lock a cell. A compact key has 8 bits of a cell's position an axis, which tell all the
-    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). After the eye jumps over 5 m in a frame
-    (`CacheMaxEyeJump`) a cell kept from before could pass for one here, so the cache starts over. They rule out SHaRC's responsive lighting,
-    and its blend with the level above on camera movement, which finds that level's cell from the key's position: off
-    (`SHARC_BLEND_ADJACENT_LEVELS`).
+    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). After the eye jumps over 5 m in a recorded
+    frame (`CacheMaxEyeJump`) a cell kept from before could pass for one here, so the cache starts over: that frame fills
+    no paths and its resolve clears every cell. They rule out SHaRC's responsive lighting, and its blend with the level
+    above on camera movement, which finds that level's cell from the key's position: off (`SHARC_BLEND_ADJACENT_LEVELS`).
   - **Radiance scale** 1e5, not 1e3: SHaRC rounds each sample down to a whole step, and the light, in the game's units
     over 1024, can be about a step of 1e-3. A hit's light is capped at 200 (`LIGHT_CACHE_BRIGHTEST`) to keep the
     32-bit sums from wrapping.
   - **The cell size** keeps the old cache's: up to 32 render pixels across, 10 cm at the least (the level bias).
   - **The normal** in the key is the triangle's, towards where the ray came from, so a wall's two sides are apart.
   - A cell averages 16 frames (Developer page, "Light cache"; NVIDIA's sample: 64), and goes after 50 without a path.
-  - It needs 16-bit shader types (`-enable-16bit-types`), which the renderer checks for as it starts.
+  - It needs 16-bit shader types (`-enable-16bit-types`); the shared ray-traced renderer checks for them as it starts,
+    so every ray-traced effect needs them.
 - **Foliage's light by world position** (`RememberFoliageLight`, `UpdateFoliageMemory`). Grass and
   leaves sway and the denoiser starts their light over every few frames, so a cell in the world keeps it
   instead: cells about 16 render pixels across where they lie (power-of-two sizes, 6.25 cm at the least)
