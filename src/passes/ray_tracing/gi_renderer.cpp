@@ -71,7 +71,7 @@ constexpr float AlphaTestedBlocking = 0.5f, ShadowRayLength = 5000;
 // How far global illumination's diffuse rays look for a hit with Short rays, metres (LightRayReach in gi_hit_light.hlsli):
 // what lies further out lights little, and the long rays cost the most to trace.
 constexpr std::uint32_t LightRayReach = 100;
-// The light cache's distance and samples last sent to the rays, for the log.
+// The light cache's distance and frames last sent to the rays, for the log.
 std::uint32_t sentCacheReach{};
 float sentCacheSamples{};
 // Diagnostics: the most phases a frame's list times.
@@ -560,6 +560,11 @@ void start(ID3D11Device* device11, HANDLE sharedFence, bool usesMicromaps)
     s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
     if (options.RaytracingTier < D3D12_RAYTRACING_TIER_1_1) throw std::runtime_error("The GPU or its driver cannot trace rays from compute shaders (DXR 1.1).");
 
+    // The light cache's shaders (SHaRC) use 16-bit types.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 types{};
+    s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &types, sizeof(types));
+    if (!types.Native16BitShaderOpsSupported) throw std::runtime_error("The GPU or its driver has no 16-bit shader types.");
+
     const D3D12_COMMAND_QUEUE_DESC queue{D3D12_COMMAND_LIST_TYPE_COMPUTE};
     check(s->device->CreateCommandQueue(&queue, IID_PPV_ARGS(&s->queue)), "Creating the Direct3D 12 queue");
 
@@ -714,16 +719,13 @@ void logStats(State& s)
 
     const auto value = [&](std::uint32_t counter) { return std::to_string((*counters)[counter]); };
     log("Global illumination's rays: " + value(GI_COUNTER_HITS) + " hits (" + value(GI_COUNTER_NEAR_HITS) + " within 25 cm), "
-        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_VISIBILITY0) + " into the cache, " + value(GI_COUNTER_FULL_BUCKETS)
-        + " without room in it), " + value(GI_COUNTER_VISIBILITY1) + " multibounce rays kept (" + value(GI_COUNTER_MULTIBOUNCE_AWAY)
-        + " of those traced reached the sky), " + value(GI_COUNTER_LIGHTS) + " cache hits lit, " + value(GI_COUNTER_COPIES)
-        + " copies of a surface skipped, " + value(GI_COUNTER_UPDATE_TILES) + " cache tiles updated, " + value(GI_COUNTER_FOLIAGE)
-        + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL) + " without room in the foliage memory), "
-        + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from " + std::to_string(sentCacheReach) + " cells, "
-        + std::to_string(sentCacheSamples) + " samples a cell, as last sent to the rays).");
+        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_BOUNCES_CACHED) + " bounces, the reflections' too, lit by the light cache), "
+        + value(GI_COUNTER_CACHE_HITS_LIT) + " hits lit for the light cache (" + value(GI_COUNTER_CACHE_CELLS) + " cells in use), " + value(GI_COUNTER_COPIES)
+        + " copies of a surface skipped, " + value(GI_COUNTER_FOLIAGE) + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL)
+        + " without room in the foliage memory), " + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from "
+        + std::to_string(sentCacheReach) + " cells, " + std::to_string(sentCacheSamples) + " frames a cell, as last sent to the rays).");
 
-    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a cell's direct light", "a cell's indirect light",
-        "a multibounce", "a ray's light", "a denoised light pixel", "a render pixel"};
+    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a light cache cell", "a ray's light", "a denoised light pixel", "a render pixel"};
     std::string maxima;
     for (std::uint32_t i = 0; i < GI_COUNTER_MAXIMA; ++i)
         maxima += std::string(i ? ", " : "") + MaximumNames[i] + " " + std::to_string(std::bit_cast<float>((*counters)[GI_COUNTER_MAXIMA_FIRST + i]));
@@ -1233,7 +1235,7 @@ Result render(Frame& frame)
 
             constants.terrainPatchMesh = {static_cast<std::uint32_t>(update.patchMeshIndexOffset), static_cast<std::uint32_t>(update.patchMeshVertexOffset), 0, 0};
         }
-        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
+        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};

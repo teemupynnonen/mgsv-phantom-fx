@@ -99,7 +99,7 @@ bool launch(std::size_t kernel, const fs::path& folder, Running& running)
     std::error_code ignored;
     fs::remove(running.dxil, ignored);
 
-    std::wstring command = std::format(LR"("{}" -nologo -T cs_6_5 -E {} -HV 2021 -O3 -WX)", HotDxc, row.entry);
+    std::wstring command = std::format(LR"("{}" -nologo -T cs_6_5 -E {} -HV 2021 -enable-16bit-types -O3 -WX)", HotDxc, row.entry);
     for (const auto* include : HotIncludes) command += std::format(LR"( -I "{}")", include);
     command += std::format(LR"( -Fo "{}" "{}")", running.dxil.wstring(), row.source);
 

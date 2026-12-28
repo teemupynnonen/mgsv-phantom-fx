@@ -80,7 +80,7 @@ struct Options
     int lampRays{2}; // Lights direct lighting's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
     bool usesShortLightRays{true}; // The light's rays look LightRayReach metres (gi_renderer.cpp), not without end
     float lightCacheReach{4}; // Diagnostics: from how far a light ray's first hit takes its light from the cache, in cells (0: never)
-    float hashMaxSamples{16};  // Diagnostics: the cache's samples a cell averages over
+    float hashMaxSamples{16};  // Diagnostics: the frames a cell of the cache averages over
     unsigned lightAblation{};  // Diagnostics: what the light's rays leave out, to time the rest (gi_light.hlsl)
     bool debugShadows{}; // Diagnostics: the shadow debug view and probe (shadowDebug, shadowProbe), with the shadows
     bool shadowStarts{}; // Diagnostics: the debug view shows where the shadow rays leave each pixel

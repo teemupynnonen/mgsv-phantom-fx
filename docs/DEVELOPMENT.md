@@ -222,7 +222,7 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline and the frame generation model |
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
-| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
+| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
 
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
@@ -2423,6 +2423,9 @@ The plan of 2026-11-25 for the cost of path tracing itself, each without changin
 to try. Measure each with `perf.py ab` on a frozen frame (or the MCP's `capture` with `kind: perf`), and check the look
 with `fx.py scenarios`.
 
+The light cache of options 4 to 7 is GI-1.2's hash grid, which NVIDIA's SHaRC replaced on 2026-12-27 (see "Global
+illumination", "The cache"): their numbers and the functions they name (`HashGridCache_*`) are the old cache's.
+
 1. **Overlapping traces** (done; see "Overlapping traces"). The traces no longer wait for each other's last waves.
    A small gain, under the drift between sessions at DLAA and Balanced (0.2 to 0.3 ms of 42 to 58 ms at DLAA). The
    frame's cost is `TraceLight` (27 ms of 58 at night), so start there: options 5 and 2.
@@ -2905,8 +2908,7 @@ Now, each frame:
   times the young history in grass (2026-10-29, NRD's validation layer). The choice goes to `g_Light_Pick`
   for the frame's later passes (`RenderPixelOf`). Checked against the 2 x 2 light pixels around where it
   was, as NRD's own test takes them, it looked worse in game. The
-  first ray's bounce feeds the cache and reads it after its update; the others read their cell as it
-  stands, a frame old (the cache's buffers hold a hit a light pixel). Their light is averaged; their
+  rays' light is averaged; their
   directions, weighed by it, go to the denoiser's spherical harmonics, shorter than 1 where they spread.
   At 1 ray a light pixel, shaded surfaces lit by a few bright openings crawled with leftover noise after
   a full history ("underwater"); 4 rays cleared most of it (2026-10-25), at about four times the rays' cost.
@@ -2923,23 +2925,25 @@ Now, each frame:
   them), times the hit's albedo (`HitAlbedo`).
   Nothing of the hit's own light comes from a history.
 - **Its bounce.** A cosine-weighted ray from the hit (a leaf's to its far side a third of the time,
-  counting 1.5): the sky's light where it gets away, else the hash grid cell's where it lands, direct and
-  indirect (`ResolveLight`, after the cache's update). The cache only ends the path, as NVIDIA's SHaRC
-  does in a path tracer: its lag and coarseness come after a bounce and an albedo.
-- **The cache** (AMD's two-level hash grid of GI-1.2): the bounce hits' cells take up to four of their
-  hits' light a frame (`PopulateCells`: sun, sky and the lights, each through a shadow ray), blended
-  1/16; tiles nothing touched for 50 frames go. 30% of the hits trace on to a third hit
-  (`PopulateMultibounceCells`), whose cell's light, direct and indirect, becomes their cell's indirect
-  light a frame later (`UpdateMultibounceCells`): the cache feeds its own light back, a bounce more each
-  frame, as SHaRC's and DDGI's caches do, and a bounce keeps only its albedo's share, so the sum
-  settles. A ray that gets away counts as bringing no light: the sky is in the direct light already.
-  Until 2026-10-30 it was GI-1.2's as AMD wrote it: the third hit's direct light alone, three bounces in
-  all, averaged over the rays that hit, which made it too bright by the share that got away (1.4 times
-  in the median of the logs, twice in open ground). Compared in game the same day, the two changed the
-  light little: the G-buffer's albedo averages about 0.26 (linear, a 4K frame), about 80% of the
-  multibounce rays hit, so a bounce keeps about a fifth of the one before; the bounces after the third
-  added about what the third had been too bright by (+0.2% in the sun, none seen in a dim room).
-  Bright, closed rooms, where few rays get away, gain the most.
+  counting 1.5): the sky's light where it gets away, else the light cache's where it lands (`BounceHitLight`), or
+  that hit's own light, worked out there, where the cache has none.
+- **The cache** (`light_cache.hlsli`): NVIDIA's SHaRC 1.8.3, its headers unchanged, in place of GI-1.2's two-level hash
+  grid since 2026-12-27. Before the light's rays, `UpdateLightCache` traces a path from one light pixel of each block (4 x 4
+  render pixels), lights each hit as the light's rays light theirs, and gives it to its cell with what the path finds
+  after it; `ResolveLightCache` then takes the frame's light into each cell's average. Only these paths write the
+  cache; the light's rays and the reflections read it (`CachedLight`). What differs from NVIDIA's samples, and why:
+  - **Compact keys** (`HASH_GRID_COMPACT`): the 64-bit ones need 64-bit atomics (shader model 6.6), which Windows 10's own
+    Direct3D 12 lacks, or a lock a cell. A compact key has 8 bits of a cell's position an axis, which tell all the
+    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). They rule out SHaRC's responsive lighting,
+    and its blend with the level above on camera movement, which finds that level's cell from the key's position: off
+    (`SHARC_BLEND_ADJACENT_LEVELS`).
+  - **Radiance scale** 1e5, not 1e3: SHaRC rounds each sample down to a whole step, and the light, in the game's units
+    over 1024, can be about a step of 1e-3. A hit's light is capped at 200 (`LIGHT_CACHE_BRIGHTEST`) to keep the
+    32-bit sums from wrapping.
+  - **The cell size** keeps the old cache's: up to 32 render pixels across, 10 cm at the least (the level bias).
+  - **The normal** in the key is the triangle's, towards where the ray came from, so a wall's two sides are apart.
+  - A cell averages 16 frames (Developer page, "Light cache"; NVIDIA's sample: 64), and goes after 50 without a path.
+  - It needs 16-bit shader types (`-enable-16bit-types`), which the renderer checks for as it starts.
 - **Foliage's light by world position** (`RememberFoliageLight`, `UpdateFoliageMemory`). Grass and
   leaves sway and the denoiser starts their light over every few frames, so a cell in the world keeps it
   instead: cells about 16 render pixels across where they lie (power-of-two sizes, 6.25 cm at the least)

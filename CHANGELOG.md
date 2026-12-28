@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- **Bounce light's cache is now NVIDIA's SHaRC.** Global illumination and reflections reuse light from a cache in the
+  world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same and took 1 to 3 ms
+  less a frame on Mother Base with an Intel Arc B390. Global illumination now needs a graphics card with 16-bit shader
+  types.
 - **Ray-traced sun shadows are fast with one sun shadow ray.** The default one-ray trace avoids the multi-ray loop, which made it several milliseconds slower in the shader on Intel Arc.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
