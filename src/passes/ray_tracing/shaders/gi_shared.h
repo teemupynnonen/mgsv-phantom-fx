@@ -202,7 +202,7 @@ struct GIFrameConstants
     uint4 lightRays;          // x: rays a light pixel, 1, 2 or 4, twice on foliage (TraceLight); y: how far they look, metres (0: no end);
                               // z: from how far a first hit takes its light from the cache, in its cells (0: never);
                               // w: what is left out to time the rest (Diagnostics): 1 the bounce rays, 2 the hits' own light
-    float4 lightCacheGrid;    // SHaRC's: x: scene scale; y: level bias; z: radiance scale
+    float4 lightCacheGrid;    // SHaRC's: x: scene scale; y: level bias; z: radiance scale; w: 1 to empty the cache
     uint4 lightCache;         // x: cells, 0 without the light; y: frames a cell averages over; z: frames it is kept without a path;
                               // w: light pixels across the block a path starts from (UpdateLightCache)
     // The sun's ray-traced shadows (gi_shadow.hlsl).

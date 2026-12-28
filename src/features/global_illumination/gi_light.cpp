@@ -17,6 +17,9 @@ constexpr std::uint32_t CacheCells = 1u << 22, CacheCellsPerGroup = 256;
 constexpr float CacheCellPixels = 32, CacheMinCellSize = 0.1f;
 // SHaRC's compact keys hold 8 bits of a cell's position: past this scale, two cells of one distance could share a key.
 constexpr float CacheMaxSceneScale = 64;
+// They repeat every 256 cells, 25.6 m for the smallest: after a longer jump of the eye than this, metres, a cell kept from
+// before it could pass for one here.
+constexpr float CacheMaxEyeJump = 5;
 // SHaRC sums light in whole steps of 1 / this, rounded down: the light by night is far under its usual 1 / 1000.
 constexpr float CacheRadianceScale = 1e5f;
 constexpr std::uint32_t CacheKeptFrames = 50;
@@ -63,8 +66,12 @@ Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixe
     foliageLight = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 8, "Creating the foliage memory's light");
 }
 
-void Light::fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames) const
+void Light::fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames)
 {
+    const std::array eye{constants.eye.x, constants.eye.y, constants.eye.z};
+    emptiesCache = lastEye && std::hypot(eye[0] - (*lastEye)[0], eye[1] - (*lastEye)[1], eye[2] - (*lastEye)[2]) > CacheMaxEyeJump;
+    lastEye = eye;
+
     // A cell at distance d is between d / 2 and d over the scene scale wide.
     const float height = static_cast<float>(renderHeight), width = static_cast<float>(renderWidth);
     const float cellAngle = std::tan(verticalFov * CacheCellPixels * std::max(1.0f / height, height / (width * width)));
@@ -72,7 +79,7 @@ void Light::fill(gi::GIFrameConstants& constants, float verticalFov, float cache
     // SHaRC's nearest level is 1: the bias makes its cells the smallest.
     const float levelBias = 1.0f - std::log2(CacheMinCellSize * sceneScale);
     constants.lightLayout = {lightWidth, lightHeight, rayCount, 0};
-    constants.lightCacheGrid = {sceneScale, levelBias, CacheRadianceScale, 0};
+    constants.lightCacheGrid = {sceneScale, levelBias, CacheRadianceScale, emptiesCache ? 1.0f : 0.0f};
     constants.lightCache = {CacheCells, static_cast<std::uint32_t>(std::max(cacheFrames, 1.0f)), CacheKeptFrames, cachePathStride()};
 }
 
@@ -131,10 +138,14 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
     // The denoiser's guides, and which render pixel of its 2 x 2 a light pixel samples: none for Ray Reconstruction.
     if (denoiser) lightPixels(Kernel::PrepareGuides);
 
-    r.mark("light cache: paths", performance::Pass::GiRays);
-    const auto stride = cachePathStride();
-    r.dispatch(Kernel::UpdateLightCache, groups(lightWidth, 8 * stride), groups(lightHeight, 8 * stride));
-    r.barrier();
+    // A frame that empties the cache fills none of it: its rays work out their bounces' light themselves.
+    if (!emptiesCache)
+    {
+        r.mark("light cache: paths", performance::Pass::GiRays);
+        const auto stride = cachePathStride();
+        r.dispatch(Kernel::UpdateLightCache, groups(lightWidth, 8 * stride), groups(lightHeight, 8 * stride));
+        r.barrier();
+    }
     r.mark("light cache: resolve", performance::Pass::GiRays);
     r.dispatch(Kernel::ResolveLightCache, groups(CacheCells, CacheCellsPerGroup));
     r.barrier();

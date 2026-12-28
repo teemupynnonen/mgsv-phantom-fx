@@ -2934,7 +2934,8 @@ Now, each frame:
   cache; the light's rays and the reflections read it (`CachedLight`). What differs from NVIDIA's samples, and why:
   - **Compact keys** (`HASH_GRID_COMPACT`): the 64-bit ones need 64-bit atomics (shader model 6.6), which Windows 10's own
     Direct3D 12 lacks, or a lock a cell. A compact key has 8 bits of a cell's position an axis, which tell all the
-    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). They rule out SHaRC's responsive lighting,
+    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). After the eye jumps over 5 m in a frame
+    (`CacheMaxEyeJump`) a cell kept from before could pass for one here, so the cache starts over. They rule out SHaRC's responsive lighting,
     and its blend with the level above on camera movement, which finds that level's cell from the key's position: off
     (`SHARC_BLEND_ADJACENT_LEVELS`).
   - **Radiance scale** 1e5, not 1e3: SHaRC rounds each sample down to a whole step, and the light, in the game's units

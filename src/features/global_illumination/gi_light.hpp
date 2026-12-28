@@ -5,6 +5,7 @@
 #include "passes/ray_tracing/shaders/gi_shared.h"
 
 #include <d3d12.h>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
@@ -28,8 +29,8 @@ public:
     bool isPerRenderPixel() const { return !denoiser; }
 
     // The light's and the light cache's constants; `verticalFov` in radians, `cacheFrames` the frames a cell averages
-    // over (Diagnostics).
-    void fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames) const;
+    // over (Diagnostics). Once a traced frame: it tells from the last one's eye whether the cache starts over.
+    void fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames);
     // Its views in the frame's tables.
     void describe(gi_d3d12::Descriptors& descriptors, std::uint32_t parity) const;
     // The passes, from the rays to the light in the output (u0), on the frame slot's room (`frameSlot`), with
@@ -58,6 +59,8 @@ private:
     gi_d3d12::ComPtr<ID3D12Resource> pick, validation;
     // The light cache (light_cache.hlsli): its cells' keys, the frame's light into them and their light.
     gi_d3d12::ComPtr<ID3D12Resource> cacheKeys, cacheAdded, cacheLight;
+    std::optional<std::array<float, 3>> lastEye;
+    bool emptiesCache{};
     // The first hits TraceLight hands to ShadeLightHits, a light pixel's worth: the hits and their light pixels.
     gi_d3d12::ComPtr<ID3D12Resource> lightHits, lightHitPixels;
     // The foliage memory (gi_light.hlsl, "Foliage's light by world position").
