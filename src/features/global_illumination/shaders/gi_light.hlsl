@@ -22,8 +22,8 @@
 //   for a model's mesh (taken from its G-buffer draw, engine_scene.hpp), and the mesh's mean albedo,
 //   learnt from the screen (LearnAlbedo), for the rest.
 // - The lights are the sun and the sky, as the game's own sky light gives them, and the frame's point
-//   and spot lights; with path tracing also its self-lit meshes (SampledEmitterLight). Specular light is
-//   left out of the cache: the game keeps its own, and path tracing's rays bring theirs.
+//   and spot lights; with path tracing also its self-lit meshes (SampledEmitterLight). The cache's
+//   cells hold the hits' specular light too, as seen along the paths that fill them.
 // - Rays from a surface skip copies of it just above (gi_common.hlsli, "Copies of a surface").
 #include "light_cache.hlsli"
 #include "NRD.hlsli"
