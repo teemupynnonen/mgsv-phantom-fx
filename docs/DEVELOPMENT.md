@@ -3007,6 +3007,41 @@ again with the last frame's random numbers (NRD's `IN_DIFF_CONFIDENCE`).
 With DLSS Ray Reconstruction denoising, the light takes a sample a render pixel and goes out without
 NRD (see "Ray Reconstruction").
 
+### SHaRC performance (WIP)
+
+**WIP measurement, limited to commit `42ba427` only.** Dev build on an Intel Arc B390 under Proton Experimental, frozen
+frames, 120 frames a capture, laptop kept awake with `systemd-inhibit`. Not retested on later commits.
+
+**Mother Base, global illumination only:** 1440x900 without upscaling, GI 2 rays, clock 52781 (day) or 83000 (night),
+weather 0. GPU frame, master with #268 vs SHaRC:
+
+| View | Master | SHaRC | Delta |
+| --- | ---: | ---: | ---: |
+| Helipad, day | 31.53 ms | 29.67 ms | −5.90% |
+| Deck, day | 34.48 ms | 31.62 ms | −8.30% |
+| Side, day | 23.22 ms | 22.34 ms | −3.80% |
+| Helipad, night | 35.33 ms | 33.87 ms | −4.12% |
+| Deck, night | 35.87 ms | 33.13 ms | −7.63% |
+| Side, night | 24.91 ms | 23.45 ms | −5.87% |
+| **Mean** | **30.89 ms** | **29.01 ms** | **−6.07%** |
+
+Cameras: helipad `8.816 1.5 -47.53 0 0`, deck `5.67 1.756 -24.261 0.105 -0.05`, side
+`22.486 0.6 -100.236 -0.785 0`, 21 mm.
+
+**Africa, every ray-traced effect on:** 1440x900 FSR Quality (960x600 render), clock 43200, weather 0, Ray
+Reconstruction off. GI rays are the GI pass' `GiRays` time.
+
+| View | Master | SHaRC | Delta | GI rays, master → SHaRC |
+| --- | ---: | ---: | ---: | ---: |
+| Cliff | 49.06 ms | 42.37 ms | −13.64% | 6.67 → 5.43 ms |
+| Dense vegetation | 61.09 ms | 58.01 ms | −5.05% | 9.86 → 7.52 ms |
+| Grass | 52.07 ms | 50.53 ms | −2.96% | 5.90 → 4.67 ms |
+| **Mean** | **54.07 ms** | **50.30 ms** | **−6.98%** | −21.0% average |
+
+Cameras: cliff `-497.31146 4.9810104 1154.8894 -0.88 0.24`, dense vegetation
+`-506.24237 5.1840987 1212.4742 -2.741607 -0.47824648`, grass
+`-515.745 -5.6275764 1130.2451 -1.8277851 -0.20863122`, 21 mm.
+
 ### What a kick traces
 
 A kick can run six traces on the ray-traced scene: the lamps' shadow rays, the lamps' light, the sun's rays,
