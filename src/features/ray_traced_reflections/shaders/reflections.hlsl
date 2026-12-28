@@ -2,7 +2,7 @@
 // rays from every render pixel (one by default) along a reflection its surface's roughness spreads (GGX's visible
 // normals), averaged.
 // In Ray-traced mode (g_Frame.rayCounts.w = 0) each ray stops at its first hit, which takes its light from the
-// light cache (CachedLight) or its own glow (a self-lit mesh). Only a hit the cache has nothing for, one no ray has
+// light cache (CachedHitLight) or its own glow (a self-lit mesh). Only a hit the cache has nothing for, one no ray has
 // lit yet or nearer than a cell is wide, is shaded afresh as the diffuse rays shade theirs.
 // In Path-traced mode (g_Frame.rayCounts.w = 1) the hit has its material (HitMaterialOf): the sun, a light and a
 // self-lit mesh afresh (HitOwnLight), then a choice by their shares between its specular lobe, whose ray goes on
@@ -13,7 +13,7 @@
 // light, and the first hit's distance goes to Ray Reconstruction to move the reflection with what it reflects. A ray
 // that hit something also writes the game's reflection map, which its blend reads as it reads the screen-space one's.
 // Glass and mirrors have their own pass, once the game has drawn them (TraceSurfaceReflections).
-#include "gi_hit_light.hlsli"
+#include "light_cache.hlsli"
 
 Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
 Texture2D<float4> g_Guide_SpecularAlbedo : register(t19);  // The share of light the surface reflects towards the eye; a: the G-buffer's roughness, 0 on the sea
@@ -134,27 +134,14 @@ float ScreenTravel(float3 from, float3 to)
     return length((end.xy / end.w - start.xy / start.w) * float2(0.5f, -0.5f));
 }
 
-// The light the cache holds for a hit, its own and what it reflects, diffuse; false where no ray has lit that cell yet, and
-// for a hit nearer than a cell is wide, which the cache cannot tell from what lies around it. A cell is a tile deep along the
-// ray's main axis, a metre at a room's distance, through the wall: the cell at the back of a pipe 2 cm off a dark room's wall
-// held light that the pipe lit afresh had none of, and the rays from the wall beside the pipe drew a pale line along it at
-// 4 to 10 times the wall's light (a debug case, 2026-11-06).
-bool CachedLight(float3 position, float3 direction, float hitDistance, out float3 light)
+// The light the cache holds for a hit, its own and what it reflects, diffuse; false where the cache has none, and for a
+// hit nearer than a cell is wide, which the cache cannot tell from what lies around it.
+bool CachedHitLight(HitVisibility visibility, float hitDistance, out float3 light)
 {
     light = 0.0f;
-    if (hitDistance < HashGridCache_CellSize(position)) return false;
-
-    uint tileIndex;
-    bool isNewTile;
-    uint cellIndex = HashGridCache_InsertCell(position, direction, hitDistance, tileIndex, isNewTile);
-    if (cellIndex == kGI1_InvalidId) return false;
-
-    HashGridCache_TouchCell(tileIndex, isNewTile);
-    float4 direct = HashGridCache_FilteredRadiance(g_HashGridCache_ValueBuffer, cellIndex, HASH_MAX_SAMPLE_COUNT);
-    if (!(direct.w > 0.0f)) return false;
-
-    light = direct.rgb / direct.w + HashGridCache_FilteredIndirect(cellIndex);
-    return true;
+    float3 world, normal;
+    HitSurface(visibility, world, normal);
+    return hitDistance >= LightCacheCellSize(world) && CachedLight(world, normal, light);
 }
 
 // The closest hit along a specular ray, past glass (GI_GEOMETRY_GLASS). A pane reflects the ray by chance, as much of it
@@ -213,10 +200,10 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         travelled += hit.distance;
         if (ray == 1) hitDistance = min(travelled, SkyHitDistance);
         uint hitFlags = g_Geometries[FirstGeometry(g_Instances[hit.instance]) + hit.geometry].flags;
+        HitVisibility visibility = VisibilityOf(hit, direction);
         float3 cached;
-        if (ray == 1 && takesCache && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedLight(origin + hit.distance * direction, direction, hit.distance, cached)) return cached;
+        if (ray == 1 && takesCache && !(hitFlags & GI_GEOMETRY_EMISSIVE) && CachedHitLight(visibility, hit.distance, cached)) return cached;
 
-        HashGridCache_Visibility visibility = VisibilityOf(hit, direction);
         // Where the cache has nothing for a Ray-traced or a rough surface's hit, it is shaded as the diffuse rays shade theirs: under the blur its
         // specular light and normal map do not show, and matte it reads neither, may leave out a dim sun's ray (SunRayChance)
         // and ends at its diffuse bounce, with no specular ray of its own.
@@ -265,16 +252,7 @@ float3 ReflectedLight(float3 origin, float3 normal, float tolerance, float3 dire
         float3 bounceOrigin = all(side == material.geometric) ? origin : LiftOffTriangle(material.world, side);
         SceneHit bounce = TraceFromSurface(bounceOrigin, side, tolerance, bounceDirection, LightRayReach());
         throughput *= material.albedo * (weight / (1.0f - specularShare));
-        if (!bounce.hit) return light + throughput * SkyRadiance(bounceDirection);
-
-        float3 bounceHit = bounceOrigin + bounce.distance * bounceDirection;
-        uint tileIndex;
-        bool isNewTile;
-        uint cellIndex = HashGridCache_InsertCell(bounceHit, bounceDirection, bounce.distance, tileIndex, isNewTile);
-        if (cellIndex == kGI1_InvalidId) return light;
-
-        HashGridCache_TouchCell(tileIndex, isNewTile);
-        return light + throughput * (HashGridCache_FilteredDirect(cellIndex) + HashGridCache_FilteredIndirect(cellIndex));
+        return light + throughput * (bounce.hit ? BounceHitLight(bounce, bounceDirection, random) : SkyRadiance(bounceDirection));
     }
 
     return light;
