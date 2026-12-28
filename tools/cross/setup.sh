@@ -25,11 +25,11 @@ if [ ! -f /sdk/xwin/crt/include/vcruntime.h ] || [ ! -f "$xwin_include/ucrt/stdi
     # Unpacked aside and published whole: xwin cannot unpack over an interrupted splat.
     rm -rf /sdk/xwin.new
     xwin --accept-license --cache-dir /sdk/xwin-cache splat --output /sdk/xwin.new >/sdk/xwin.log 2>&1 || { tail -20 /sdk/xwin.log >&2; exit 1; }
-    # xwin adds case symlinks from observed names; headers such as Streamline's <Softpub.h> miss a mixed-case variant.
-    [ -e /sdk/xwin.new/sdk/include/um/Softpub.h ] || ln -s SoftPub.h /sdk/xwin.new/sdk/include/um/Softpub.h
     rm -rf /sdk/xwin
     mv /sdk/xwin.new /sdk/xwin
 fi
+# xwin adds case symlinks from observed names; headers such as Streamline's <Softpub.h> miss a mixed-case variant.
+[ -e "$xwin_include/um/Softpub.h" ] || ln -s SoftPub.h "$xwin_include/um/Softpub.h"
 
 if [ ! -x /sdk/dxc/bin/dxc ]; then
     echo "setup: Linux DXC"
