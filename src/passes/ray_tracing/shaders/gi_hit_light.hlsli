@@ -532,7 +532,7 @@ float3 SunReaching(float3 world, float3 normal, float3 origin, float tolerance, 
 
     direction = SunSample(random.rand2());
     float3 sunOrigin = sunFar ? LiftOffTriangle(world, sunSide) : origin;
-    float visibility = VisibilityFromSurface(sunOrigin, sunSide, tolerance, direction, 1e4f, ShadowRayTowards(RayTowardsSun));
+    float visibility = VisibilityFromSurface(sunOrigin, sunSide, tolerance, direction, GI_SUN_SHADOW_DISTANCE, ShadowRayTowards(RayTowardsSun));
     if (visibility <= 0.0f) return 0.0f;
 
     visibility *= CloudShadowAt(world);

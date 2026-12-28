@@ -71,6 +71,8 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 #define GI_TERRAIN_PATCH_TRIANGLES 65536u
 // How far a patch's rect may miss a ring cell's, in metres, and still be taken to cover it (its float error).
 #define GI_TERRAIN_PATCH_SLACK 1e-3f
+// How far the sun's shadow rays look, metres; also the sun visibility rays of bounced light.
+#define GI_SUN_SHADOW_DISTANCE 5000.0f
 
 // The instances' masks. An instance whose geometry all lets rays towards lights through (GI_GEOMETRY_NO_SHADOW: a tree fern's
 // fronds) is GI_MASK_VIEW_ONLY, so those rays skip it whole, its micromaps' opaque triangles too; every other is GI_MASK_CASTS.

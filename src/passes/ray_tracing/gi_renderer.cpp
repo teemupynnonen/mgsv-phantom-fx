@@ -67,7 +67,7 @@ constexpr float DefaultAlbedo = 0.2f;
 // The sun's ray-traced shadows: how much of the sun cut-out geometry without its texture (not copied
 // yet, or a mesh without texture coordinates) blocks beyond the game's shadow map, and how far the rays
 // look for what blocks the sun.
-constexpr float AlphaTestedBlocking = 0.5f, ShadowRayLength = 5000;
+constexpr float AlphaTestedBlocking = 0.5f;
 // How far global illumination's diffuse rays look for a hit with Short rays, metres (LightRayReach in gi_hit_light.hlsli):
 // what lies further out lights little, and the long rays cost the most to trace.
 constexpr std::uint32_t LightRayReach = 100;
@@ -461,7 +461,7 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
     constants.nearFar = {frame.nearPlane, frame.farPlane, DefaultAlbedo, frame.outputScale};
     constants.counts = {newGeometries, 0, 0, 0};
     constants.shadowRange = {frame.shadowRange[0], frame.shadowRange[1], frame.shadowRange[2], frame.shadowRange[3]};
-    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, ShadowRayLength, 0};
+    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, GI_SUN_SHADOW_DISTANCE, 0};
     constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, frame.pathTracedReflections ? 1u : 0u};
     constants.rayCone = {2 * std::tan(frame.verticalFov / 2) / static_cast<float>(std::max(frame.height, 1u)), 0, 0, 0};
     constants.jitter = {frame.jitter[0], frame.jitter[1], frame.jitter[2], frame.jitter[3]};
@@ -871,7 +871,7 @@ std::pair<std::string, std::string> describeProbe(const State& s, std::span<cons
     // When the terrain rings were last made, and the game's models whose world bounds the ray crosses
     // past the receiver.
     const auto [alongRay, nearest] = s.contents->describeRay({probe.receiver.x, probe.receiver.y, probe.receiver.z}, {probe.ray.x, probe.ray.y, probe.ray.z},
-        ShadowRayLength);
+        GI_SUN_SHADOW_DISTANCE);
     text += std::format("frame {}; ", static_cast<std::uint32_t>(probe.terrain.w)) + alongRay;
     key += std::format("|{}", nearest);
     return {text + "\n" + scene, key};

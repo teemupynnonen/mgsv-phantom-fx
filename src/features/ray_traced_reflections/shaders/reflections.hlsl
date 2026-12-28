@@ -394,5 +394,5 @@ void TraceSurfaceReflections(uint2 did : SV_DispatchThreadID)
         return;
     }
     Random sunRandom = MakeRandom(did.x + did.y * g_BufferDimensions.x, 0u);
-    g_ForwardShadow[did] = VisibilityFromSurface(origin, normal, tolerance, SunSample(sunRandom.rand2()), 1e4f, ShadowRayTowards(RayTowardsSun));
+    g_ForwardShadow[did] = VisibilityFromSurface(origin, normal, tolerance, SunSample(sunRandom.rand2()), GI_SUN_SHADOW_DISTANCE, ShadowRayTowards(RayTowardsSun));
 }
