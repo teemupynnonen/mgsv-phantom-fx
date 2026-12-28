@@ -343,6 +343,7 @@ void enable(Mode chosen) noexcept
     mode = chosen;
     if (chosen == Mode::HdrOutput) log("HDR output is on: the swap chain and the scene targets are made for it.");
     else if (chosen == Mode::FloatScene) log("The scene targets are made float, with SDR output.");
+    else log("The scene stays the game's 8-bit one.");
 }
 
 bool isSceneFloat() noexcept
@@ -379,8 +380,9 @@ void attach(ID3D11Device* gameDevice) noexcept
     catch (const std::exception& error)
     {
         // The game has made none of its targets yet, so it runs with its own 8-bit scene.
-        if (active()) shown = Output::Unavailable;
-        log(std::string(active() ? "HDR output is unavailable: " : "The scene stays 8-bit: ") + error.what());
+        const bool hdrOutput = active();
+        shown = Output::Unavailable;
+        log(std::string(hdrOutput ? "HDR output is unavailable: " : "The scene stays 8-bit: ") + error.what());
         mode = Mode::Off;
     }
 }

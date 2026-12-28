@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
+  its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
+  scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
 - **Bounce light's cache is now NVIDIA's SHaRC.** Global illumination and reflections reuse light from a cache in the
   world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same. In a WIP measurement
   limited to commit `42ba427` (Intel Arc B390): 6.1% less GPU frame over six Mother Base GI-only views and 7.0% less

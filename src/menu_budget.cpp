@@ -219,6 +219,46 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
         outputMessage = "HDR is off for this display in Windows, so the game shows SDR.";
     }
 
+    const bool floatScene = hdr::isSceneFloat();
+    State precision = State::Working;
+    std::string precisionMessage;
+    if (wanted.hdr.on)
+    {
+        if (floatScene) precisionMessage = "HDR output keeps it on.";
+        else if (hdr::output() == hdr::Output::Unavailable)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";
+        }
+        else
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn HDR on.";
+        }
+    }
+    else if (!wanted.colorPrecision.on)
+    {
+        if (floatScene)
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn 16-bit color precision off.";
+        }
+        else precision = State::Off;
+    }
+    else if (!floatScene)
+    {
+        if (hdr::output() == hdr::Output::Unavailable)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";
+        }
+        else
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn 16-bit color precision on.";
+        }
+    }
+
     const auto timed = [&](Pass pass) { return costs.passes[static_cast<std::size_t>(pass)]; };
 
     // The replacement sun light pass runs for direct lighting's sun, every sun shadow and, without the sky, the reflections.
@@ -324,6 +364,12 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
     const auto hdrFeature = infoOf<Hdr>();
     add({.id = hdrFeature.menuId, .name = hdrFeature.name, .tech = hdrFeature.tech, .section = at(hdrFeature.section), .state = output,
             .toggle = &wanted.hdr.on, .message = outputMessage},
+        {});
+
+    const auto precisionFeature = infoOf<ColorPrecision>();
+    add({.id = precisionFeature.menuId, .name = precisionFeature.name, .tech = precisionFeature.tech ? precisionFeature.tech : "",
+            .section = at(precisionFeature.section), .state = precision, .toggle = wanted.hdr.on ? nullptr : &wanted.colorPrecision.on,
+            .message = precisionMessage},
         {{Pass::HdrEncode, "Encoding the scene"}, {Pass::HdrDecode, "Decoding copies"}, {Pass::HdrGrade, "Grading"}});
 
     return result;

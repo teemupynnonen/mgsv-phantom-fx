@@ -15,8 +15,8 @@
 // The scene in float, and HDR10 output (docs/DEVELOPMENT.md, "HDR"). Fox Engine tonemaps early, in the
 // deferred resolve and in the sky, clouds and ocean, and everything after worked on that tonemapped image
 // in 8 bits: glass and particles, the reflections, bloom, the depth of field, the grading, FXAA and the
-// HUD. On a supported build the scene keeps its light until the grading, in SDR too, where the 8 bits
-// showed as bands in smooth fog:
+// HUD. On a supported build the scene keeps its light until the grading, in SDR too while 16-bit color
+// precision is on (default), where the 8 bits showed as bands in smooth fog:
 //
 // - With HDR output, the swap chain becomes R10G10B10A2 with flip model, in the HDR10 colour space (PQ,
 //   BT.2020).
@@ -39,7 +39,7 @@
 namespace phantom_fx::hdr
 {
 // What the session keeps of the scene's light: nothing (the game's 8-bit scene), the float scene with
-// SDR output, or the float scene with HDR output.
+// SDR output, or the float scene with HDR output. HDR output needs the float scene.
 enum class Mode : std::uint8_t { Off, FloatScene, HdrOutput };
 
 // What the swap chain shows: HDR10, sRGB when the display has HDR off, or nothing of HDR's because

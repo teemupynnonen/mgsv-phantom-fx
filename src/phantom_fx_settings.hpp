@@ -58,6 +58,7 @@ struct Settings
     MotionBlur motionBlur;
     PhotoMode photoMode;
     Hdr hdr;
+    ColorPrecision colorPrecision;
     FrameRate frameRate;
 
     bool operator==(const Settings&) const = default;
@@ -89,6 +90,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.motionBlur);
     visit(settings.photoMode);
     visit(settings.hdr);
+    visit(settings.colorPrecision);
 }
 
 void describe(Settings& settings, SettingVisitor& visit);

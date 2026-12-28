@@ -15,5 +15,14 @@ struct Hdr
     bool operator==(const Hdr&) const = default;
 };
 
+// The float scene in SDR (hdr.hpp). Read at start: turning it on or off takes a restart.
+struct ColorPrecision
+{
+    bool on{true};
+
+    bool operator==(const ColorPrecision&) const = default;
+};
+
 void describe(Hdr& hdr, SettingVisitor& visit);
+void describe(ColorPrecision& precision, SettingVisitor& visit);
 }

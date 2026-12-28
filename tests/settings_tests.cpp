@@ -119,6 +119,7 @@ void oldPartialFileKeepsOldDefaults(const fs::path& root)
     expect(!settings.clouds.on && settings.clouds.quality == CloudQuality::High && !settings.relief.on,
         "An old file without the Clouds and POM keys keeps them as they were.");
     expect(settings.softShadows.on, "The keys it has are read.");
+    expect(settings.colorPrecision.on, "An old file without the key keeps 16-bit color precision on.");
 
     {
         std::ofstream file(path);
@@ -133,6 +134,7 @@ void firstLaunchDefaults()
     expect(settings.clouds.on && settings.clouds.quality == CloudQuality::Medium, "Clouds start on at Medium quality.");
     expect(settings.relief.on, "POM starts on.");
     expect(!settings.physicalSky.on, "Physical sky starts off.");
+    expect(settings.colorPrecision.on, "16-bit color precision starts on.");
 }
 
 void invalidSettingsAreNotSaved(const fs::path& root)
