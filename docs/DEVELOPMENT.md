@@ -3348,7 +3348,9 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   Each frame with a new snapshot the palettes go up with the frame's other uploads and `Skin`
   (`gi_scene.hlsl`) poses every character's meshes into their rooms, a thread a vertex, as the game's
   skinning shaders do (each weight's bone's 3x4 matrix, the weights scaled to add up to one); the
-  structures are refitted, and built again every 30 frames. The palettes are not the snapshot's: it reads them at the
+  structures are refitted, and built again every 30 frames. Characters within 25 m of the eye are posed and refitted
+  every frame; farther ones take turns every other frame (`CharacterRefitFrames`), their last pose standing
+  between them, a turn missed without a newer snapshot taken at the next. The palettes are not the snapshot's: it reads them at the
   frame's first visibility test, before the game animates the bones for the frame it draws (2026-10-24:
   in the helicopter a lamp's shadow of Snake trailed his moving arms and face; at the kick 10 to 15% of
   the palettes had moved on, every kick in the next game frame). Each main-camera draw of a skinned mesh
