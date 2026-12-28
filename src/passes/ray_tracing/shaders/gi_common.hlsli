@@ -666,13 +666,21 @@ static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f, 0.0f};
 
 // The low halves of the game's path hashes (`glowlights` lists them), for each kind of lamp.
 static const uint BeaconModel = 0x4a5102acu, ClaymoreModel = 0xfb628122u, RadioModel = 0xf4387f77u;
+// The beacon's halo names it by itself: it is drawn towards the eye, so whether it is within reach of its lamp's box changes
+// with the view, and the lamps on moving cranes and distant platforms are in no list of placed models.
+static const uint BeaconHaloTexture = 0x6ea917f4u;
 // A radio's shelf can be taken for what its light sits on.
 static const uint RadioShelfModel = 0xbf393eabu, SmallLightTexture = 0xc89d7fc6u;
 
-// By the model the glow sits on: each kind of lamp has a look of its own. Any other glow gives no light: a claymore's beam sits on none.
+bool IsBeacon(uint model, uint texture)
+{
+    return model == BeaconModel || texture == BeaconHaloTexture;
+}
+
+// By the model the glow sits on, or its texture: each kind of lamp has a look of its own. Any other glow gives no light: a claymore's beam sits on none.
 GlowLook LookOf(uint model, uint texture)
 {
-    if (model == BeaconModel) return BeaconLook;
+    if (IsBeacon(model, texture)) return BeaconLook;
     if (model == ClaymoreModel) return ClaymoreLook;
     if (model == RadioModel || (model == RadioShelfModel && texture == SmallLightTexture)) return RadioLook;
     return NoLook;
@@ -690,7 +698,7 @@ GILocalLight FrameLight(uint i, bool compensateExposure)
     light.position.w = reach;
     float strength = compensateExposure ? look.strength : look.bounceStrength;
     // The beacons and the radio's small indicator stay visible in daylight: undo the frame's exposure before lighting with them.
-    if (compensateExposure && (light.glow.z == BeaconModel || light.glow.z == RadioModel
+    if (compensateExposure && (IsBeacon(light.glow.z, light.glow.w) || light.glow.z == RadioModel
         || (light.glow.z == RadioShelfModel && light.glow.w == SmallLightTexture)))
         strength /= max(g_Frame.nearFar.w, 1e-4f);
     light.color.rgb *= strength;
