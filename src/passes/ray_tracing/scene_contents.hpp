@@ -225,6 +225,7 @@ private:
         bool isTraced{};
         std::uint32_t built{};
         std::uint32_t phase{}; // Its turn in the far characters' refits
+        std::uint32_t lastPose{}; // The frame its palette and skin were last sent
         scene_description::Rejection rejection{};
     };
 

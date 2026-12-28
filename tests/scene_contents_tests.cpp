@@ -561,6 +561,26 @@ void characterRefitCadence()
     const auto nearBlas = nearScene.structureWith(Use::Refit, 2);
     const auto nearUpdate = nearScene.run({.characters = {listed(24, Soldier)}});
     expect(nearScene.memory.refitted == std::vector<BlasId>{nearBlas} && nearUpdate.skins.size() == 2, "A character near the eye is posed and refitted every frame.");
+
+    TestScene missed;
+    CharacterInstance overdue = listed(7, Soldier, {true, true});
+    overdue.transform[3] = 100.0f;
+    GameFrame missedFrame{.newModels = {soldier}, .characters = {overdue}};
+    missed.run(missedFrame);
+    const auto overdueBlas = missed.structureWith(Use::Refit, 2);
+    missedFrame.newModels.clear();
+    for (int frame = 2; frame <= 7; ++frame)
+    {
+        if (frame % 2 == 0)
+        {
+            const auto skipped = missed.run({.hasNewLists = false});
+            expect(skipped.skins.empty() && missed.memory.refitted.empty(), "Without a newer list no character is posed.");
+            continue;
+        }
+        const auto update = missed.run(missedFrame);
+        expect(missed.memory.refitted == std::vector<BlasId>{overdueBlas} && update.skins.size() == 2,
+            "An overdue far character is posed and refitted at the next snapshot, even when its parity frame had none.");
+    }
 }
 
 // Without a newer list the last placements and poses stand: the same instances, no character posed or

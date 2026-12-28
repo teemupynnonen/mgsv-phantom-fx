@@ -590,8 +590,9 @@ void SceneContents::updateModels(GameScene& frame, Update& update)
 // pool (a record a mesh into Update::skins for Skin in gi_scene.hlsl, its palette onto Update::palettes),
 // its structure refitted to the pose, or built again when new and every CharacterRebuildFrames (a refit's
 // boxes loosen as limbs move). Away from the eye characters take turns every CharacterRefitFrames; the
-// last pose stands between them. One that shows other meshes is made again; one gone from the list is
-// let go. Without a newer list the last poses stand.
+// last pose stands between them, and a turn missed without a newer snapshot is taken at the next one.
+// One that shows other meshes is made again; one gone from the list is let go. Without a newer list the
+// last poses stand.
 void SceneContents::updateCharacters(const GameScene& frame, Update& update)
 {
     if (!frame.hasNewLists) return;
@@ -679,9 +680,11 @@ void SceneContents::updateCharacters(const GameScene& frame, Update& update)
         const float dy = record.transform[7] - frame.eye[1];
         const float dz = record.transform[11] - frame.eye[2];
         const bool isNear = dx * dx + dy * dy + dz * dz <= CharacterNearDistance * CharacterNearDistance;
-        const bool isDue = isNew || !record.isTraced || isNear || (frame.frameIndex + record.phase) % CharacterRefitFrames == 0;
+        const bool isOverdue = frame.frameIndex - record.lastPose >= CharacterRefitFrames;
+        const bool isDue = isNew || !record.isTraced || isNear || isOverdue || (frame.frameIndex + record.phase) % CharacterRefitFrames == 0;
         if (!isDue) continue;
 
+        record.lastPose = frame.frameIndex;
         const auto firstBone = static_cast<std::uint32_t>(palettes.size() / 12);
         palettes.insert(palettes.end(), character.palette.begin(), character.palette.end());
         std::uint64_t at{};
