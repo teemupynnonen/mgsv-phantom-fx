@@ -14,6 +14,7 @@
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
+#include "features/rain/rain.hpp"
 #include "features/ray_traced_reflections/view_reflection.hpp"
 #include "features/ray_traced_reflections/water.hpp"
 #include "features/photo_mode/focus.hpp"
@@ -81,6 +82,7 @@ constexpr Module Modules[]{
     {.attach = local_lights::attach, .configure = local_lights::configure, .present = local_lights::present, .detach = local_lights::detach},
     {.attach = atmosphere::attach, .configure = atmosphere::configure, .present = atmosphere::present, .detach = atmosphere::detach},
     {.attach = withDevice<clouds::attach>, .configure = clouds::configure, .detach = clouds::detach},
+    {.attach = withDevice<rain::attach>, .configure = rain::configure, .present = rain::present, .detach = rain::detach},
     {.attach = sea::attach, .configure = sea::configure, .present = sea::present, .detach = sea::detach},
     {.attach = withDevice<water_caustics::attach>, .configure = water_caustics::configure, .present = water_caustics::present, .detach = water_caustics::detach},
     {.attach = withDevice<terrain_parallax::attach>, .configure = terrain_parallax::configure, .present = terrain_parallax::present, .detach = terrain_parallax::detach},

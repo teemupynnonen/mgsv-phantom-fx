@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Rain now falls as visible streaks and droplets.** A new **Rain** switch under World fills the air around the camera with falling drops while the weather is rainy, hidden behind walls, terrain and characters, with sliders for density, streak length, fall speed and brightness; it stays sharp with or without the upscaler and leaves the HUD alone.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
 - **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.

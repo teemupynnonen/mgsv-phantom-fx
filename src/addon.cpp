@@ -29,6 +29,7 @@
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
+#include "features/rain/rain.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
@@ -306,6 +307,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     {
         if (!hdr::draw(context, call, shader)) context->DrawInstanced(vertices, instances, first, firstInstance);
         upscaler::afterPostDraw(context);
+        rain::afterDraw(context, shader);
 
         return true;
     }
@@ -323,10 +325,28 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
             return true;
         }
 
-    if (!encode) return drawn;
+    if (!encode)
+    {
+        if (drawn)
+        {
+            rain::afterDraw(context, shader);
+
+            return true;
+        }
+        if (rain::afterDrawWanted(shader))
+        {
+            context->DrawInstanced(vertices, instances, first, firstInstance);
+            rain::afterDraw(context, shader);
+
+            return true;
+        }
+
+        return false;
+    }
 
     if (!drawn) context->DrawInstanced(vertices, instances, first, firstInstance);
     hdr::encode(context);
+    rain::afterDraw(context, shader);
 
     return true;
 }
@@ -377,6 +397,7 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
     auto* const views = reinterpret_cast<ID3D11RenderTargetView* const*>(targets);
     auto* const depthView = reinterpret_cast<ID3D11DepthStencilView*>(depth.handle);
     sea::targetsBound(native(list), count, views, depthView);
+    rain::targetsBound(count, views, depthView);
     indirect_light_pass::targetsBound(count, views, depthView);
 }
 
@@ -567,6 +588,7 @@ void onMapBuffer(device*, resource buffer, uint64_t, uint64_t, map_access access
 {
     if (access == map_access::read_only || !data) return;
 
+    rain::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
     upscaler::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
     constant_capture::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
 }
@@ -575,6 +597,7 @@ void onMapBuffer(device*, resource buffer, uint64_t, uint64_t, map_access access
 // so the contact shadows and the ray tracing read them as jittered.
 void onUnmapBuffer(device*, resource buffer)
 {
+    rain::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle)); // First: the upscaler adds its jitter
     upscaler::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle));
     constant_capture::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle));
 }
