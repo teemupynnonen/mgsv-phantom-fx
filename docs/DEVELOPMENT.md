@@ -203,45 +203,6 @@ values. `tests/water_tests.cpp`: the water features' shaders compile and the cau
 The core brings its own three: the frame order and latch, the settings file format and the GPU timer.
 Everything else is checked in the game.
 
-### Comparing the shadow denoisers
-
-Two tools compare the sun shadow's two denoisers, AMD's FidelityFX (before NRD) and NRD's `SIGMA_SHADOW`, apart
-from the add-on, on the same CPU ray-traced scene (ground, boxes, a fence, a sphere; one sun ray a pixel as the
-game traces it, truth from 64 stratified rays over the sun's disc; scenarios: a still view, a camera pan, a moving
-occluder, a turning sun, a camera cut and open ground).
-
-**On the GPU, the real shaders, with pictures.** `tools/denoiser_gpu/` runs `master`'s FidelityFX HLSL (from git,
-compiled to SPIR-V by DXC) and NRD 4.18's SIGMA SPIR-V on the machine's Vulkan compute device, and writes a
-2x2 frame strip per frame (truth | one ray; FFX | SIGMA):
-
-```
-cmake -S tools/denoiser_gpu -B build/denoiser_gpu -DCMAKE_BUILD_TYPE=Release
-cmake --build build/denoiser_gpu
-build/denoiser_gpu/denoiser_gpu --out build/denoiser_gpu/out
-python3 tools/denoiser_gpu/make_view.py build/denoiser_gpu/out   # labelled MP4s, GIFs and index.html
-```
-
-It needs Vulkan, `git` and network at configure time (NRD fetches MathLib, ShaderMake and DXC); `README.md` has
-the options and what is simplified (the scene and the guide formats; FFX gets the game's object-velocity encoding).
-The report also times each denoiser's dispatches on the GPU with Vulkan timestamps (`--no-images --truth-samples 0`
-skips pictures and truth rays for timing runs); the CPU ray tracer is outside those numbers.
-
-**On the CPU, models, for tests.** `tools/denoiser_compare/` builds on its own without a GPU or network:
-`ffx_model.cpp` follows the FidelityFX shadow filter (`gi_shadow_filter.hlsl`) and AMD's headers, `sigma_model.cpp` follows NRD
-4.18's `SIGMA_*.cs.hlsl`, both written from the shaders rather than taken from them, so they show how each
-behaves, not its exact pixels.
-
-```
-cmake -S tools/denoiser_compare -B build/denoiser_compare -DCMAKE_BUILD_TYPE=Release
-cmake --build build/denoiser_compare
-ctest --test-dir build/denoiser_compare --output-on-failure
-build/denoiser_compare/denoiser_compare --out build/denoiser_compare/out [--scenario pan] [--sun-size 0.02]
-```
-
-Its `report.md` holds each scenario's errors (overall, penumbrae, depth edges, frame-to-frame, after the cut), with
-an image strip and each frame's error. The tests check only that both stay in range, beat the raw rays in penumbrae
-and keep open ground lit; the report is the comparison.
-
 ## Package a release
 
 From the repository root, after building and testing:
@@ -328,7 +289,7 @@ what draws it, when that is the feature's own.
 | `lamp_contact_shadows/` | `lamp_contact_shadows.*`: a shadow-mapped point or spot light's screen-space shadow, drawn into the light targets' alpha between its two draws. `shaders/light_shadow.ps.hlsl`: that draw |
 | `lamp_soft_shadows/` | `lamp_soft_shadows.*`: the replacement shaders a point or spot light with a shadow map lights with, and their options. `shaders/point_light.ps.hlsl`, `shaders/spot_light.ps.hlsl`: the game's `SSLighting2_Point` and `SSLighting2_Spot` rebuilt, with the light's shadow map filtered by contact-hardening soft shadows |
 | `contact_shadows/` | Settings only: one switch for the sun's and the lamps' contact shadows, and the contrast, reach, thickness and fade of their trace (`passes/contact_shadow_trace.*`) |
-| `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12, with the old AMD FidelityFX path kept for the live comparison (`shaders/gi_shadow_ffx.hlsl`, `shaders/gi_shadow_filter.hlsl`). `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
+| `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12. `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
 | `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces") |
 | `global_illumination/` | `river_light.*`: a river's own light under the global illumination. `gi_light.*`, `shaders/gi_light.hlsl`: the light on Direct3D 12, its rays, the denoiser's inputs and the render size (see "Global illumination"); their hits' light and the hash grid cache in `passes/ray_tracing/shaders/gi_hit_light.hlsli`. `gi_denoiser.*`: NVIDIA NRD's RELAX denoiser without NRI. `gi_lighting.*`: the game's sky and sun in the light's terms. `light_combine.*`: the traced light in place of the game's probe light at the resolve |
 | `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays, quality and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), with or without Ray Reconstruction. `sky_capture.*`: the game's sky drawn again for the rays |
@@ -378,7 +339,7 @@ what draws it, when that is the feature's own.
 | `src/passes/ray_tracing/gi_d3d12.hpp` | The kernels, root signature and descriptor tables every ray-traced feature shares |
 | `src/passes/ray_tracing/gi_slots.hpp` | The slots of those tables, a type a kind; `gi_bindings.h`, generated, names each one (see "Kernels and their slots") |
 | `tools/kernel_bindings/` | Build tool: C++'s slot names, `Kernel` enum and table of DXIL, from the compiled kernels (see "Kernels and their slots") |
-| `src/passes/ray_tracing/shaders/` | HLSL the ray-traced features share: `gi_shared.h` (also C++), `gi_common.hlsli` (among much else, where a pixel's rays leave its surface), `gi_shadow.hlsli` (which side shadow rays leave from), `gi_shadow_sigma.hlsli`/`gi_shadow_ffx.hlsli` (both shadow denoisers' bindings), `gi_hit_light.hlsli` (a ray's hit lit as the global illumination lights it, the hash grid cache), `ggx_specular.hlsli` (the specular of what path tracing's rays hit), `gi_scene.hlsl` |
+| `src/passes/ray_tracing/shaders/` | HLSL the ray-traced features share: `gi_shared.h` (also C++), `gi_common.hlsli` (among much else, where a pixel's rays leave its surface), `gi_shadow.hlsli` (which side shadow rays leave from), `gi_shadow_sigma.hlsli` (the shadow denoiser's bindings), `gi_hit_light.hlsli` (a ray's hit lit as the global illumination lights it, the hash grid cache), `ggx_specular.hlsli` (the specular of what path tracing's rays hit), `gi_scene.hlsl` |
 | `src/passes/ray_tracing/nrd_common.hpp` | What the NRD denoisers share: the camera and the format and texture-pool helpers |
 
 ### Shared
@@ -2139,8 +2100,8 @@ otherwise DLSS runs, and the upscaler's status line says why.
   leaves the light and the shadows to it: the global illumination takes a sample a render pixel, one ray
   (two on foliage) whatever the **Ray count** setting, its grid the render size, without NRD (not even made) or
   `PrepareGuides`, and `CompositeLight` passes each render pixel's own rays' light on (`PerRenderPixel` in
-  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` writes the
-  output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
+  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` for one ray or
+  `TraceSunShadowsMulti` for two or four writes the output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
   share (`TraceLocalLightShadows` writes the output, the filter is left out), their starts white noise in
   place of the interleaved gradient noise, which is a pattern across the screen. A frame it left to DLSS, or
   none, turns the denoisers back on for the next. The global illumination's light is made again when its
@@ -3074,7 +3035,7 @@ the slowest incoherent rays, leave most of the GPU idle until they finish, and w
 nothing else could fill that time.
 
 With Ray Reconstruction (always, under path tracing), the lamps' light (`TraceLampLight`) and the sun's rays
-(`TraceSunShadows`, which then has no denoiser after it) read nothing the light's passes write, and the light reads
+(`TraceSunShadows` for one ray or `TraceSunShadowsMulti` for two or four, which then have no denoiser after them) read nothing the light's passes write, and the light reads
 nothing of theirs. So `gi_renderer` hands them to `gi_light::Light::record` as `alongsideRays`, which dispatches them
 right after `TraceLight` and before the barrier after it: three traces share one wait. Everything else is as it was:
 the albedos the light's hits read are still learned after its rays (`LearnAlbedo`, after the barrier), and each trace
@@ -3513,8 +3474,9 @@ light passes run only with `runsLight`. Lamp contact shadows stay as they are: l
 traced here (see "Ray-traced lights"). With DLSS Ray Reconstruction denoising, the rays go out without the
 denoiser (see "Ray Reconstruction").
 
-- **Rays** (`TraceSunShadows` in `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x`
-  rays a pixel (**Sun shadow rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
+- **Rays** (`TraceSunShadows` for one ray and `TraceSunShadowsMulti` for two or four, in
+  `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x` rays a pixel (**Sun shadow
+  rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
   position towards a point on the sun's disc (uniform over the disc of the sun size's angular radius, a new point
   each frame), up to 5 km, their visibility averaged. Ray Reconstruction gets that average light directly; SIGMA's
   penumbra input takes the nearest blocker (or the cloud layer), and a coin toss against the average light past
@@ -3706,7 +3668,7 @@ denoiser (see "Ray Reconstruction").
   (`shadow_denoiser.cpp`; the camera, format and texture-pool helpers it shares with the global
   illumination's denoiser are in `nrd_common.hpp`): its own root signature, pipelines, shader-visible
   heap, a texture per pool entry, each texture's state tracked between its dispatches. Its guides and
-  input are written by `TraceSunShadows` (`gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
+  input are written by `TraceSunShadows` (one ray) or `TraceSunShadowsMulti` (two or four; `gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
   `SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x)`, the blocker's distance times
   the sun's angular radius, `NRD_FP16_MAX` where the pixel is lit, and 0 on a surface NRD takes as
   backfaced (the path-traced opaque pixels whose normal faces away); a shadow cast only by the clouds

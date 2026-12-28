@@ -231,10 +231,8 @@ find_program(DXC_EXECUTABLE dxc HINTS "$ENV{WindowsSdkVerBinPath}x64" ${DXC_SDK_
 set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
 set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
-    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_shadow_ffx.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
-    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${GI_SHADER_SHARED}/painted_reflections.hlsli" "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_filter.h"
-    "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_tileclassification.h"
-    "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_util.h" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli")
+    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
+    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${GI_SHADER_SHARED}/painted_reflections.hlsli" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli")
 set(GI_SHADER_HEADERS)
 set(GI_KERNELS)
 # Each kernel's one home: the Kernel enum and the table of their DXIL come from this list, in this order, and C++ takes their
@@ -260,9 +258,7 @@ file(MAKE_DIRECTORY "${GI_SHADER_DIR}")
 add_gi_kernels(passes/ray_tracing/shaders/gi_scene.hlsl ClearNewGeometries DebugScene TerrainGrid TerrainPatches Skin BakeMicromaps)
 add_gi_kernels(features/global_illumination/shaders/gi_light.hlsl ClearCounters GenerateDispatch PrepareGuides TraceLight ShadeLightHits LearnAlbedo PurgeTiles PopulateMultibounceCells PopulateCells
     UpdateTiles UpdateMultibounceCells ResolveLight UpdateFoliageMemory CompositeLight)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows UnpackShadow DebugShadows ProbeShadows)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_ffx.hlsl TraceSunShadowsFFX ClassifyShadowTilesFFX DebugShadowsFFX ProbeShadowsFFX)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadowsFFX)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows TraceSunShadowsMulti UnpackShadow DebugShadows ProbeShadows)
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
 add_gi_kernels(features/ray_traced_reflections/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
 add_gi_kernels(passes/ray_tracing/shaders/denoise_guides.hlsl PrepareDenoiseGuides)

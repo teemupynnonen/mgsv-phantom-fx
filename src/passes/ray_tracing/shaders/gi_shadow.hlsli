@@ -1,5 +1,5 @@
-// Shared helpers for the sun's ray-traced shadows (gi_shadow.hlsl, gi_shadow_ffx.hlsl; docs/DEVELOPMENT.md,
-// "Ray-traced shadows"): where a pixel's shadow rays leave its surface and what the probe lists.
+// Shared helpers for the sun's ray-traced shadows (gi_shadow.hlsl; docs/DEVELOPMENT.md, "Ray-traced
+// shadows"): where a pixel's shadow rays leave its surface and what the probe lists.
 #ifndef GI_SHADOW_HLSLI
 #define GI_SHADOW_HLSLI
 

@@ -1236,7 +1236,6 @@ Result render(Frame& frame)
         if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
-        if (traces.tracesSun) s.shadows->fill(constants, frame.ffxShadowDenoiser);
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};
         const auto probePixel = frame.probePixel.value_or(std::array{frame.width / 2, frame.height / 2});
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
@@ -1300,7 +1299,7 @@ Result render(Frame& frame)
         for (const auto* denoiser : {s.reflectionDenoiser.get(), s.lampDenoiser.get(), s.surfaceDenoiser.get()})
             if (denoiser) denoiser->describe(descriptors);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
-        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
+        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow);
         trace::TraceBindings bindings{constants, descriptors, tracesTextures};
         for (auto* each : trace::inOrder())
             if (each->runsIn(traces)) each->bind(traceFrame, bindings);
@@ -1380,26 +1379,18 @@ Result render(Frame& frame)
         const bool isAlongsideLight = traces.tracesLight && traces.isForReconstruction && !frame.showScene && !frame.debugShadows;
         const auto alongsideLight = [&] {
             if (traces.tracesLampLight) lamp_rays::dispatchLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.ffxShadowDenoiser);
+            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.sunRays > 1u);
         };
         if (!isAlongsideLight)
         {
             if (traces.tracesLampLight) lamp_rays::recordLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.ffxShadowDenoiser);
+            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.sunRays > 1u);
         }
         if (frame.debugShadows)
         {
             recorder.mark("debug view and probe");
-            if (frame.ffxShadowDenoiser)
-            {
-                recorder.dispatch(Kernel::DebugShadowsFFX, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadowsFFX, 1, 1);
-            }
-            else
-            {
-                recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadows, 1, 1);
-            }
+            recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
+            recorder.dispatch(Kernel::ProbeShadows, 1, 1);
             recorder.barrier();
             recorder.transition(s.probe.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             list.CopyBufferRegion(s.probeReadback[slot].Get(), 0, s.probe.Get(), 0, sizeof(GIShadowProbe));
