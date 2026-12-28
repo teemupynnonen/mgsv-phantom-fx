@@ -2100,8 +2100,8 @@ otherwise DLSS runs, and the upscaler's status line says why.
   leaves the light and the shadows to it: the global illumination takes a sample a render pixel, one ray
   (two on foliage) whatever the **Ray count** setting, its grid the render size, without NRD (not even made) or
   `PrepareGuides`, and `CompositeLight` passes each render pixel's own rays' light on (`PerRenderPixel` in
-  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` writes the
-  output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
+  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` for one ray or
+  `TraceSunShadowsMulti` for two or four writes the output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
   share (`TraceLocalLightShadows` writes the output, the filter is left out), their starts white noise in
   place of the interleaved gradient noise, which is a pattern across the screen. A frame it left to DLSS, or
   none, turns the denoisers back on for the next. The global illumination's light is made again when its
@@ -3035,7 +3035,7 @@ the slowest incoherent rays, leave most of the GPU idle until they finish, and w
 nothing else could fill that time.
 
 With Ray Reconstruction (always, under path tracing), the lamps' light (`TraceLampLight`) and the sun's rays
-(`TraceSunShadows`, which then has no denoiser after it) read nothing the light's passes write, and the light reads
+(`TraceSunShadows` for one ray or `TraceSunShadowsMulti` for two or four, which then have no denoiser after them) read nothing the light's passes write, and the light reads
 nothing of theirs. So `gi_renderer` hands them to `gi_light::Light::record` as `alongsideRays`, which dispatches them
 right after `TraceLight` and before the barrier after it: three traces share one wait. Everything else is as it was:
 the albedos the light's hits read are still learned after its rays (`LearnAlbedo`, after the barrier), and each trace
@@ -3474,8 +3474,9 @@ light passes run only with `runsLight`. Lamp contact shadows stay as they are: l
 traced here (see "Ray-traced lights"). With DLSS Ray Reconstruction denoising, the rays go out without the
 denoiser (see "Ray Reconstruction").
 
-- **Rays** (`TraceSunShadows` in `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x`
-  rays a pixel (**Sun shadow rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
+- **Rays** (`TraceSunShadows` for one ray and `TraceSunShadowsMulti` for two or four, in
+  `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x` rays a pixel (**Sun shadow
+  rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
   position towards a point on the sun's disc (uniform over the disc of the sun size's angular radius, a new point
   each frame), up to 5 km, their visibility averaged. Ray Reconstruction gets that average light directly; SIGMA's
   penumbra input takes the nearest blocker (or the cloud layer), and a coin toss against the average light past
@@ -3667,7 +3668,7 @@ denoiser (see "Ray Reconstruction").
   (`shadow_denoiser.cpp`; the camera, format and texture-pool helpers it shares with the global
   illumination's denoiser are in `nrd_common.hpp`): its own root signature, pipelines, shader-visible
   heap, a texture per pool entry, each texture's state tracked between its dispatches. Its guides and
-  input are written by `TraceSunShadows` (`gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
+  input are written by `TraceSunShadows` (one ray) or `TraceSunShadowsMulti` (two or four; `gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
   `SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x)`, the blocker's distance times
   the sun's angular radius, `NRD_FP16_MAX` where the pixel is lit, and 0 on a surface NRD takes as
   backfaced (the path-traced opaque pixels whose normal faces away); a shadow cast only by the clouds
