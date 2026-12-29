@@ -170,6 +170,7 @@ std::string upscalerMessage(const upscaler::Status& state, const Upscaling& want
             state.outputWidth, state.outputHeight);
 
     if (wanted.upscaler != upscaler::Upscaler::Dlss || !wanted.rayReconstruction || !state.running || state.rayReconstruction) return message;
+    if (!hdr::isSceneFloat()) return message + " Ray Reconstruction needs 16-bit color precision on; turn it on and restart the game. DLSS runs meanwhile.";
 
     return message + (state.reconstructionAvailable ? " Ray Reconstruction waits for a ray-traced effect; DLSS runs meanwhile."
                                                      : " Ray Reconstruction could not run here (see PhantomFX.log); DLSS runs instead.");
@@ -202,7 +203,12 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     State output = State::Working;
     std::string outputMessage;
-    if (wanted.hdr.on && !hdr::active() && hdr::output() == hdr::Output::Unavailable)
+    if (!status.supportedBuild && wanted.hdr.on)
+    {
+        output = State::Unavailable;
+        outputMessage = "This game version is not supported, so HDR output stays off.";
+    }
+    else if (wanted.hdr.on && !hdr::active() && hdr::output() == hdr::Output::Unavailable)
     {
         output = State::Unavailable;
         outputMessage = "HDR output is unavailable (see PhantomFX.log).";
@@ -224,7 +230,12 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
     std::string precisionMessage;
     if (wanted.hdr.on)
     {
-        if (floatScene) precisionMessage = "HDR output keeps it on.";
+        if (!status.supportedBuild)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "This game version is not supported, so HDR output stays off.";
+        }
+        else if (floatScene) precisionMessage = "HDR output keeps it on.";
         else if (hdr::output() == hdr::Output::Unavailable)
         {
             precision = State::Unavailable;
@@ -247,7 +258,12 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
     }
     else if (!floatScene)
     {
-        if (hdr::output() == hdr::Output::Unavailable)
+        if (!status.supportedBuild)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "This game version is not supported, so it stays off.";
+        }
+        else if (hdr::output() == hdr::Output::Unavailable)
         {
             precision = State::Unavailable;
             precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";

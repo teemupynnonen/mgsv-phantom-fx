@@ -741,9 +741,9 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     if (isSupportedGameBuild())
     {
         const auto settings = core::currentSettings();
-        hdr::enable(settings.hdr.on ? hdr::Mode::HdrOutput
-            : settings.colorPrecision.on ? hdr::Mode::FloatScene
-                                         : hdr::Mode::Off);
+        if (settings.hdr.on) hdr::enable(hdr::Mode::HdrOutput);
+        else if (settings.colorPrecision.on) hdr::enable(hdr::Mode::FloatScene);
+        else hdr::enable(hdr::Mode::Off);
     }
 
     // Frame generation takes over the swap chain the game creates next, so it starts with the game.

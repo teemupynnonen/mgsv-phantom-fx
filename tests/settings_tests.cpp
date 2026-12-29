@@ -77,7 +77,12 @@ void hdrKeepsColorPrecisionOn(const fs::path& root)
     expect(!loadSettings(path).colorPrecision.on, "With HDR off, 16-bit color precision can be off.");
 
     saveSettings(path, Settings{.hdr = {.on = true}, .colorPrecision = {.on = false}});
-    expect(loadSettings(path).colorPrecision.on, "Saving with HDR on keeps 16-bit color precision on.");
+    bool serializedOn{};
+    std::ifstream saved(path);
+    for (std::string line; std::getline(saved, line);)
+        if (line == "color_precision=1") serializedOn = true;
+    expect(serializedOn, "Saving with HDR on writes 16-bit color precision on.");
+    expect(loadSettings(path).colorPrecision.on, "Loading with HDR on keeps 16-bit color precision on.");
 }
 
 void unknownKeysAreIgnored(const fs::path& root)
