@@ -20,6 +20,7 @@ void expect(bool ok, const char* what)
 
 const phantom_fx::Shader* Shaders[]{
     &phantom_fx::surface_shaders::Glass,
+    &phantom_fx::surface_shaders::UpscalerGuides,
     &phantom_fx::surface_shaders::Water[1][1][1],
     &phantom_fx::atmosphere::shaders::SkyDraw(true, true, true),
     &phantom_fx::sun_light_pass::shaders::SunLight[1][1],

@@ -19,6 +19,7 @@ struct Inputs
     ID3D11Texture2D* color{};  // Linear light, the game's white at 1; above it with the scene in float
     ID3D11Texture2D* depth{};  // Device depth, reversed-Z
     ID3D11Texture2D* motion{}; // In render pixels toward the previous frame, without the jitter
+    ID3D11Texture2D* history{}; // R8_UNORM transparency-and-composition mask; null when the sea or a forward surface is absent
     ID3D11Texture2D* output{};
     float jitter[2]{};               // In render pixels, +Y down
     float frameTime{};               // Milliseconds since the previous frame

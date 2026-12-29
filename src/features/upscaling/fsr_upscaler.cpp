@@ -36,7 +36,7 @@ struct State
     ffxContext context{};
     ContextKey key;
     std::string version;
-    OpenedTexture color, depth, motion, output;
+    OpenedTexture color, depth, motion, history, output;
 };
 std::unique_ptr<State> state;
 
@@ -122,6 +122,9 @@ bool evaluate(const Inputs& inputs)
         dispatch.color = ffxApiGetResourceDX12(evaluation.read(s.color, inputs.color, "Opening the FSR colour"), FFX_API_RESOURCE_STATE_COMPUTE_READ);
         dispatch.depth = ffxApiGetResourceDX12(evaluation.read(s.depth, inputs.depth, "Opening the FSR depth"), FFX_API_RESOURCE_STATE_COMPUTE_READ);
         dispatch.motionVectors = ffxApiGetResourceDX12(evaluation.read(s.motion, inputs.motion, "Opening the FSR motion"), FFX_API_RESOURCE_STATE_COMPUTE_READ);
+        if (inputs.history)
+            dispatch.transparencyAndComposition = ffxApiGetResourceDX12(evaluation.read(s.history, inputs.history, "Opening the FSR history mask"),
+                FFX_API_RESOURCE_STATE_COMPUTE_READ);
         dispatch.output = ffxApiGetResourceDX12(evaluation.write(s.output, inputs.output, "Opening the FSR output"), FFX_API_RESOURCE_STATE_UNORDERED_ACCESS);
         dispatch.jitterOffset = {inputs.jitter[0], inputs.jitter[1]};
         dispatch.motionVectorScale = {1, 1};

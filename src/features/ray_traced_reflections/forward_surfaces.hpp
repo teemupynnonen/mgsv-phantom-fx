@@ -15,7 +15,8 @@
 //   its reflection, which glass and water record through `record`, with the shaders kept here for them (shaders/*_surface*.ps.hlsl);
 // - the second, short trace before the exposure's list (ray_tracing::traceSurfaces) and the composite that adds what
 //   those pixels reflect over the scene at those weights (executing);
-// - Ray Reconstruction's guides, which tell it where a surface dominates (guideReconstruction).
+// - the upscalers' guides: Ray Reconstruction's, which tell it where a surface dominates, and, without it, the
+//   surface depth for motion and the history mask FSR and DLSS take (upscalerGuides).
 //
 // So whatever the game draws reflects, its shapes and normals its own: a character's visor needs no pose from the rays.
 // A frame without such a surface traces nothing.
@@ -61,9 +62,19 @@ bool tracedShadow(ID3D11ShaderResourceView** whiteMap, ID3D11SamplerState** alwa
 SurfaceTextures beginFrame(ID3D11DeviceContext* immediate, UINT width, UINT height) noexcept;
 // Before the immediate context executes `list`: the trace and what it adds, before the exposure's.
 void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept;
-// Before the upscaler's inputs, with Ray Reconstruction's guides to write into: the depth of the surface that dominates
-// its pixels, 0 elsewhere, for the depth and motion it reads; null when no surface reflected this frame. Clears the
-// compute state.
-Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> guideReconstruction(ID3D11DeviceContext* immediate, ID3D11UnorderedAccessView* normals,
+// What the upscalers read of the forward surfaces this frame: the depth of the surface that dominates its pixels, 0
+// elsewhere, for motion and depth; and, without Ray Reconstruction, the R8_UNORM history mask (1 on water, cover on
+// glass, 1 on the sea), which FSR takes as its transparency-and-composition mask and DLSS as its bias-current-colour
+// mask. The depth is null when no surface reflected this frame; the mask is null for Ray Reconstruction or when
+// neither a forward surface nor the sea did.
+struct UpscalerGuides
+{
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> depth;
+    Microsoft::WRL::ComPtr<ID3D11Texture2D> history;
+};
+
+// Before the upscaler's inputs, with Ray Reconstruction's guides to write into when it runs (`normals` and
+// `hitDistance` are null without it). Clears the compute state.
+UpscalerGuides upscalerGuides(ID3D11DeviceContext* immediate, UINT width, UINT height, ID3D11UnorderedAccessView* normals,
     ID3D11UnorderedAccessView* hitDistance) noexcept;
 }
