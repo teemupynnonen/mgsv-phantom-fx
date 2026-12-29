@@ -58,6 +58,7 @@ struct Settings
     MotionBlur motionBlur;
     PhotoMode photoMode;
     Hdr hdr;
+    ColorPrecision colorPrecision;
     FrameRate frameRate;
 
     bool operator==(const Settings&) const = default;
@@ -89,6 +90,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.motionBlur);
     visit(settings.photoMode);
     visit(settings.hdr);
+    visit(settings.colorPrecision);
 }
 
 void describe(Settings& settings, SettingVisitor& visit);
@@ -143,6 +145,8 @@ LightingStep lightingStepOf(const Settings& settings);
 Settings asLightingStep(const Settings& settings);
 // The lighting effects are switched as their step switches them: no effect of it switched off.
 bool isLightingAsStep(const Settings& settings);
+// The settings as they run: HDR output needs the float scene, so it keeps 16-bit color precision on.
+Settings withDependencies(Settings settings);
 // A first launch, without a settings file: screen-space lighting, upscaled at Quality, the frame rate
 // unlocked, light shafts and the physical sky.
 Settings firstLaunchSettings();

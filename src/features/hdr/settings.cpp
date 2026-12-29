@@ -37,4 +37,18 @@ void describe(Hdr& hdr, SettingVisitor& visit)
             .format = "%.0f nits",
             .tip = "How bright the game's white is, the HUD and menus included. 203 nits is the HDR reference; raise it in a bright room."});
 }
+
+void describe(ColorPrecision& precision, SettingVisitor& visit)
+{
+    visit.feature(precision.on,
+        {.menuId = "colorPrecision",
+            .iniKey = "color_precision",
+            .section = Section::Image,
+            .name = "16-bit color precision",
+            .tip = "Keeps the scene in 16-bit float per channel until the game's grading instead of 8 bits: smooth fog and sky without banding, and "
+                   "glass, particles and reflections blending more cleanly. Costs about 0.3 ms at 4K. HDR output keeps it on. Turning it on or off "
+                   "takes a restart.",
+            .summary = "Smooth fog and sky without banding, and cleaner glass, particles and reflections.",
+            .keywords = "float scene banding gradients smooth dither 16 bit high precision"});
+}
 }

@@ -945,6 +945,7 @@ Item::Item(const ItemSpec& spec) : id(spec.id)
     ImGui::PushID(spec.id);
 
     bool* toggle = line ? line->toggle : spec.toggle;
+    const bool toggleEnabled = line ? line->toggleEnabled : spec.toggleEnabled;
     const std::optional<State> state = line ? std::optional(line->state) : spec.state;
     const std::string_view message = line ? std::string_view(line->message) : spec.message;
     const ImU32 hue = hueOf(frame.sections, frame.page);
@@ -1020,7 +1021,7 @@ Item::Item(const ItemSpec& spec) : id(spec.id)
     }
     if (!frame.searching) foldMark({markLeft + px(MarkSize) / 2, top + height / 2}, isUnfolded, tint(hovered || isUnfolded ? colour::Text : colour::TextFaint));
 
-    frame.value = ValueSlot{{valueLeft, top}, valueWidth, height, !held && !replaced, state == State::Off};
+    frame.value = ValueSlot{{valueLeft, top}, valueWidth, height, !held && !replaced && toggleEnabled, state == State::Off};
     if (toggle)
     {
         const Option onOff[]{{"Off"}, {"On"}};
@@ -1600,7 +1601,7 @@ bool ledger()
         if (line.toggle)
         {
             ImGui::SetCursorScreenPos({left + px(ChevronSize + 2), top + std::round((rowHeight - px(14)) / 2)});
-            changed |= toggleSwitch("##on", *line.toggle, line.state != State::Held && line.state != State::Replaced);
+            changed |= toggleSwitch("##on", *line.toggle, line.toggleEnabled && line.state != State::Held && line.state != State::Replaced);
         }
 
         // The name goes to its item.

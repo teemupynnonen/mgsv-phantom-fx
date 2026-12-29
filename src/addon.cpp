@@ -538,20 +538,24 @@ bool onCreatePipeline(device* device, pipeline_layout, uint32_t count, const pip
         if (subobjects[i].type != pipeline_subobject_type::pixel_shader || !subobjects[i].data) continue;
 
         auto* shader = static_cast<shader_desc*>(subobjects[i].data);
-        // The dither first: HDR's copy of the code it patches keeps the undithered code's checksum,
-        // by which game_dither knows it.
-        if (const auto* undithered = game_dither::undithered(reinterpret_cast<ID3D11Device*>(device->get_native()), shader->code, shader->code_size))
+        // Both patches belong to the float scene; without it SDR keeps the game's own 8-bit scene and dither.
+        if (hdr::isSceneFloat())
         {
-            shader->code = undithered->data();
-            shader->code_size = undithered->size();
-            changed = true;
-        }
+            // The dither first: HDR's copy of the code it patches keeps the undithered code's checksum,
+            // by which game_dither knows it.
+            if (const auto* undithered = game_dither::undithered(reinterpret_cast<ID3D11Device*>(device->get_native()), shader->code, shader->code_size))
+            {
+                shader->code = undithered->data();
+                shader->code_size = undithered->size();
+                changed = true;
+            }
 
-        if (const auto* patched = hdr::patchedShader(shader->code, shader->code_size))
-        {
-            shader->code = patched->data();
-            shader->code_size = patched->size();
-            changed = true;
+            if (const auto* patched = hdr::patchedShader(shader->code, shader->code_size))
+            {
+                shader->code = patched->data();
+                shader->code_size = patched->size();
+                changed = true;
+            }
         }
     }
 
@@ -734,7 +738,13 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     model_parallax::initialize(directory);
     core::initialize(directory, isSupportedGameBuild());
     // The game makes its swap chain and targets next, so the float scene and HDR are decided now.
-    if (isSupportedGameBuild()) hdr::enable(core::currentSettings().hdr.on ? hdr::Mode::HdrOutput : hdr::Mode::FloatScene);
+    if (isSupportedGameBuild())
+    {
+        const auto settings = core::currentSettings();
+        if (settings.hdr.on) hdr::enable(hdr::Mode::HdrOutput);
+        else if (settings.colorPrecision.on) hdr::enable(hdr::Mode::FloatScene);
+        else hdr::enable(hdr::Mode::Off);
+    }
 
     // Frame generation takes over the swap chain the game creates next, so it starts with the game.
     if (const auto mode = core::currentSettings().frameGeneration.mode; isSupportedGameBuild() && mode != upscaler::FrameGenerationMode::Off)

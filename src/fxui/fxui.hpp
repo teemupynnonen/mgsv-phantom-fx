@@ -91,6 +91,7 @@ struct Line
     float ms{};               // Measured; 0 where it did not run
     std::vector<Pass> passes; // The budget's breakdown
     bool* toggle{};           // Its on/off setting, switched from the budget and from its item
+    bool toggleEnabled{true}; // False draws the switch dim and ignores clicks
     std::string_view replacedBy;
     std::string message;      // Why it is not running, or what a restart changes
 };
@@ -172,6 +173,7 @@ struct ItemSpec
     bool isChanged{};       // A setting in it is not at its default: a dot after the name
     // Without a budget line of the same id:
     bool* toggle{};
+    bool toggleEnabled{true};
     std::optional<State> state;
     std::string_view message;
     std::optional<float> ms; // A cost to show, such as the sum of the lines it sets

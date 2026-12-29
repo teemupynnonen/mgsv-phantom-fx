@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
+  its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
+  scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
 - **Water and glass reflections no longer smear without DLSS Ray Reconstruction.** FSR and DLSS now get the water and glass surface depth for their motion and a history mask on river water, the sea and glass, so ripples and reflections stay sharp instead of melting into the previous frames.
 - **Reflections cost less to denoise without DLSS Ray Reconstruction.** The reflections and the copy of them the game blends into its shiny surfaces now go through one denoiser together, where each had its own. On an Intel Arc B390 that denoising took as long as tracing them, or longer.
 - **Distant sun shadows agree between direct light and bounce light.** The sun's shadow pass and the visibility rays of bounced light now use one 5 km reach instead of 5 km and 10 km; a blocker between the two ranges no longer shades one and not the other.

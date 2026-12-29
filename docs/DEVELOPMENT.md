@@ -302,7 +302,7 @@ what draws it, when that is the feature's own.
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
 | `photo_mode/` | `photo_mode.*`: photo mode (F2), the game's pause, a free camera through the camera selector, the game's input held back; hiding the UI (F3); the dev build's Enter teleport. `focus.*`: its autofocus |
-| `hdr/` | `hdr.*`: the float scene, in SDR too, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
+| `hdr/` | `hdr.*`: the float scene, in SDR too while 16-bit color precision is on, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
 | `frame_rate/` | `frame_rate.*`: hook on the frame wait setter, the optional 60 fps unlock |
 | `motion_blur/` | `motion_blur.*`: hooks on the motion blur plugin, velocity passes every frame |
 | `depth_of_field/` | `depth_of_field.*`: the game's depth of field with its focus edges at the render size: each pixel's own cover from its depth, the far layer kept apart, the composite, and the lens's far blur (see "Depth of field"). `shaders/coverage.ps.hlsl`, `shaders/far_prefilter.ps.hlsl`, `shaders/far_gather.ps.hlsl`, `shaders/far_fill*.ps.hlsl`, `shaders/composite.ps.hlsl`, `shaders/lens_composite.ps.hlsl` (with `dof_common.hlsli`, `dof_composite.hlsli`): the cover, the lens's passes and the composites |
@@ -1289,8 +1289,9 @@ dark areas, worst at night in fog (issue #28). Found 2026-10-28 in the shaders' 
   same way; both orders give the same code. The add-on's own sky draw has no dither either.
 - **SDR.** Without the dither SDR's 8-bit scene banded a little in smooth fog (2026-10-28: steps of 1
   and 2 levels at DLSS Quality); with it, DLSS's image was softer. It comes out in SDR too. Since
-  2026-10-30 SDR keeps the scene in 16-bit float, as HDR does, and dithers once at the output (issue
-  #54, see "HDR").
+  2026-10-30 SDR keeps the scene in 16-bit float, as HDR does, while 16-bit color precision is on
+  (Image, on by default), and dithers once at the output (issue #54, see "HDR"). With it off, the
+  game's 8-bit scene and dither stay.
 - **Left as they are.** The G-buffer's alpha test with the ordered alpha stipples cut-out edges (hair,
   manes) before DLSS too; taking it out would make those edges hard. The shadow filters'
   `MicroDither` and the sun pass's 2x2 tap offset move a comparison by an eighth of a texel.
@@ -2513,10 +2514,12 @@ everything after worked on that image in 8 bits. With HDR the scene keeps its li
 grading, as RenoDX's mods do, and the grading and output follow RenoDX's and Luma's defaults.
 
 **The float scene in SDR.** On a supported build the scene keeps its light in SDR too (since
-2026-10-30, issue #54): all of the below but the swap chain, the light the grading gives back and
-the HDR output. In 8 bits, smooth fog showed steps of one and two levels, a few of three (measured
-in a screenshot at 3840x2160, DLSS Quality); the game hid them with an 8x8 dither before the
-upscaler, which the upscaler made a grid (issue #28, see "Dither"). The grading is the game's own
+2026-10-30, issue #54) while 16-bit color precision is on (Image, `color_precision=1` by default, a
+restart applies it; HDR output keeps it on): all of the below but the swap chain, the light the grading gives back and
+the HDR output. With the switch off, SDR keeps the game's own 8-bit scene and dither. In 8 bits,
+smooth fog showed steps of one and two levels, a few of three (measured in a screenshot at
+3840x2160, DLSS Quality); the game hid them with an 8x8 dither before the upscaler, which the
+upscaler made a grid (issue #28, see "Dither"). The grading is the game's own
 and the sky keeps its light (see "TppTonemap out"), so below the tonemap's knee the image is the
 game's but for the steps; above it, glass, particles and the reflections blend over the light before
 the tonemap rather than after it, as with HDR. The image is rounded to 8 bits once, by
@@ -2524,8 +2527,8 @@ GammaControl's write to the game's `R8G8B8A8_UNORM_SRGB` back buffer, with up to
 way of white noise (PCG of the pixel, one value for the three channels), which turns the steps left
 into grain too fine to see. It costs what HDR's scene costs: about 0.3 ms at 4K on an RTX 5080
 (0.03 ms encoding the scene, 0.27 ms decoding its copies). DLSS and FSR run in their HDR modes on
-it. If the GPU cannot read `R16G16B16A16_FLOAT` through unordered access views, the scene stays the
-game's 8-bit one.
+it. If the GPU cannot read `R16G16B16A16_FLOAT` through unordered access views, or precision is off,
+the scene stays the game's 8-bit one.
 
 - **Swap chain** (HDR output only). `create_swapchain`: `R10G10B10A2_UNORM`, flip model
   (`FLIP_DISCARD`, at least 2 buffers). At `init_swapchain` the colour space is set on the native

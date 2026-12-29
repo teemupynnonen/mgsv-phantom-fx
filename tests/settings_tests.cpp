@@ -59,7 +59,30 @@ void everySettingSurvivesASaveAndLoad(const fs::path& root)
     saveSettings(path, saved);
     const Settings loaded = loadSettings(path);
 
-    expect(loaded == saved, "Every setting comes back as it was saved.");
+    expect(loaded == withDependencies(saved), "Every setting comes back as it was saved.");
+}
+
+void hdrKeepsColorPrecisionOn(const fs::path& root)
+{
+    const auto path = settingsPath(root);
+    {
+        std::ofstream file(path);
+        file << "hdr=1\ncolor_precision=0\n";
+    }
+    const Settings loaded = loadSettings(path);
+    expect(loaded.hdr.on && loaded.colorPrecision.on, "HDR output keeps 16-bit color precision on.");
+
+    const Settings off{.colorPrecision = {.on = false}};
+    saveSettings(path, off);
+    expect(!loadSettings(path).colorPrecision.on, "With HDR off, 16-bit color precision can be off.");
+
+    saveSettings(path, Settings{.hdr = {.on = true}, .colorPrecision = {.on = false}});
+    bool serializedOn{};
+    std::ifstream saved(path);
+    for (std::string line; std::getline(saved, line);)
+        if (line == "color_precision=1") serializedOn = true;
+    expect(serializedOn, "Saving with HDR on writes 16-bit color precision on.");
+    expect(loadSettings(path).colorPrecision.on, "Loading with HDR on keeps 16-bit color precision on.");
 }
 
 void unknownKeysAreIgnored(const fs::path& root)
@@ -119,6 +142,7 @@ void oldPartialFileKeepsOldDefaults(const fs::path& root)
     expect(!settings.clouds.on && settings.clouds.quality == CloudQuality::High && !settings.relief.on,
         "An old file without the Clouds and POM keys keeps them as they were.");
     expect(settings.softShadows.on, "The keys it has are read.");
+    expect(settings.colorPrecision.on, "An old file without the key keeps 16-bit color precision on.");
 
     {
         std::ofstream file(path);
@@ -133,6 +157,7 @@ void firstLaunchDefaults()
     expect(settings.clouds.on && settings.clouds.quality == CloudQuality::Medium, "Clouds start on at Medium quality.");
     expect(settings.relief.on, "POM starts on.");
     expect(!settings.physicalSky.on, "Physical sky starts off.");
+    expect(settings.colorPrecision.on, "16-bit color precision starts on.");
 }
 
 void invalidSettingsAreNotSaved(const fs::path& root)
@@ -178,6 +203,7 @@ int main()
         fs::create_directories(root);
         sunAndLampLightChoice();
         everySettingSurvivesASaveAndLoad(root);
+        hdrKeepsColorPrecisionOn(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);
         oldPartialFileKeepsOldDefaults(root);
