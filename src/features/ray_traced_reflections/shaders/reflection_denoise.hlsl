@@ -32,11 +32,6 @@ RWTexture2D<float4> g_SurfaceDenoiseOutput : register(u123);
 // Past the blend's reach (reflections.hlsl, BehindTheEye), and the farthest travel worth averaging, in screens.
 static const float NoTravel = 1000.0f, FarthestTravel = 4.0f;
 
-float3 SpecularAlbedoAt(uint2 did)
-{
-    return max(g_Guide_SpecularAlbedo.Load(int3(did, 0)).rgb, 1e-3f);
-}
-
 [numthreads(8, 8, 1)]
 void PrepareReflectionDenoise(uint2 did : SV_DispatchThreadID)
 {
@@ -52,16 +47,23 @@ void PrepareReflectionDenoise(uint2 did : SV_DispatchThreadID)
     float4 reflection = g_Reflection[did];
     float4 reflectionMap = g_ReflectionMap[did];
     float hitDistance = g_ReflectionDistance[did];
-    g_ReflectionDenoiseInput[did] = RELAX_FrontEnd_PackRadianceAndHitDist(reflection.rgb / SpecularAlbedoAt(did), hitDistance, true);
+    g_ReflectionDenoiseInput[did] = RELAX_FrontEnd_PackRadianceAndHitDist(reflection.rgb, hitDistance, true);
     g_ReflectionMapDenoiseInput[did] = float4(reflectionMap.a * float3(1.0f, min(reflection.a, FarthestTravel), luminance(reflectionMap.rgb)), 0.0f);
 }
 
 [numthreads(8, 8, 1)]
 void ApplyReflectionDenoise(uint2 did : SV_DispatchThreadID)
 {
-    if (any(did >= g_BufferDimensions) || g_DenoiseViewZ[did] >= GI_LIGHT_DENOISING_RANGE) return;
+    if (any(did >= g_BufferDimensions)) return;
 
     float4 specularAlbedo = g_Guide_SpecularAlbedo.Load(int3(did, 0));
+    // The denoiser leaves these pixels alone: the reflection still needs its albedo.
+    if (g_DenoiseViewZ[did] >= GI_LIGHT_DENOISING_RANGE)
+    {
+        float4 reflection = g_Reflection[did];
+        g_Reflection[did] = float4(reflection.rgb * specularAlbedo.rgb, reflection.a);
+        return;
+    }
     // As the trace leaves a surface that reflects nothing.
     if (all(specularAlbedo.rgb < 1e-3f)) return;
 
@@ -71,7 +73,7 @@ void ApplyReflectionDenoise(uint2 did : SV_DispatchThreadID)
     bool isBlended = specularAlbedo.a > 0.0f && blend.x > 1e-3f;
     // No more than the light it is part of: the denoiser takes fireflies out of that alone.
     float3 mapLight = light * saturate(blend.z / max(luminance(light), 1e-6f));
-    g_Reflection[did] = float4(light * SpecularAlbedoAt(did), isBlended ? blend.y / blend.x : NoTravel);
+    g_Reflection[did] = float4(light * specularAlbedo.rgb, isBlended ? blend.y / blend.x : NoTravel);
     g_ReflectionMap[did] = isBlended ? float4(min(mapLight / blend.x, 4.0f), saturate(blend.x)) : 0.0f;
 }
 

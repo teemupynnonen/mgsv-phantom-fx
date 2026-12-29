@@ -8,16 +8,18 @@
 // self-lit mesh afresh (HitOwnLight), then a choice by their shares between its specular lobe, whose ray goes on
 // the same way where it is glossy too (a reflection in a reflection), and its diffuse one, whose ray ends the
 // path at the sky's light or the light cache.
-// A ray that gets away takes the sky as the game draws it (SkySeen). The light goes out times the surface's
-// specular albedo (the Ray Reconstruction guide) and the exposure, for the resolve to add to the game's specular
-// light, and the first hit's distance goes to Ray Reconstruction to move the reflection with what it reflects. A ray
-// that hit something also writes the game's reflection map, which its blend reads as it reads the screen-space one's.
+// A ray that gets away takes the sky as the game draws it (SkySeen). The light goes out times the exposure, and times
+// the surface's specular albedo (the Ray Reconstruction guide) for the resolve to add to the game's specular light;
+// without Ray Reconstruction the denoiser takes the light before that albedo and multiplies it back afterwards
+// (reflection_denoise.hlsl). The first hit's distance goes to Ray Reconstruction to move the reflection with what it
+// reflects. A ray that hit something also writes the game's reflection map, which its blend reads as it reads the
+// screen-space one's.
 // Glass and mirrors have their own pass, once the game has drawn them (TraceSurfaceReflections).
 #include "light_cache.hlsli"
 
 Texture2D<float4> g_Guide_NormalRoughness : register(t18); // The world-space normal, the roughness in w (ray_tracing::ReconstructionGuides)
 Texture2D<float4> g_Guide_SpecularAlbedo : register(t19);  // The share of light the surface reflects towards the eye; a: the G-buffer's roughness, 0 on the sea
-RWTexture2D<float4> g_Reflection : register(u93);          // The reflected light times the specular albedo and the exposure; a: how far across the screen its hit is
+RWTexture2D<float4> g_Reflection : register(u93);          // The reflected light times the exposure and, for Ray Reconstruction, its specular albedo; a: how far across the screen its hit is
 RWTexture2D<float> g_ReflectionDistance : register(u94);   // The ray's hit distance; FP16's largest where it got away
 RWTexture2D<float4> g_ReflectionMap : register(u98);       // The hit as the game's reflection map holds it (ReflectionBlend): rgb its light, a how much it blends
 Texture2D<float> g_SurfaceDepth : register(t26);           // The nearest glass, mirror or water the game drew at each pixel (forward_surfaces.hpp); 0 without
@@ -333,7 +335,10 @@ void TraceReflections(uint2 did : SV_DispatchThreadID)
     }
 
     float count = float(rays);
-    g_Reflection[did] = float4(reflectedLight / count * specularAlbedo.rgb, blended > 0 ? travel / float(blended) : BehindTheEye);
+    // The denoiser also takes the albedo off before it filters, so the map's colour, the same light, keeps channels too
+    // small for the back-and-forth of an albedo below 1e-3 (reflection_denoise.hlsl).
+    const bool rayReconstructed = g_Frame.reconstruction.x != 0u;
+    g_Reflection[did] = float4(reflectedLight / count * (rayReconstructed ? specularAlbedo.rgb : 1.0f), blended > 0 ? travel / float(blended) : BehindTheEye);
     // ReflectionBlend multiplies map RGB by map alpha: store the fade-weighted mean radiance and the
     // mean fade, so the product is the mean contribution over rays.
     g_ReflectionMap[did] = reflectionMapAlpha > 0.0f ? float4(reflectionMapRadiance / reflectionMapAlpha, reflectionMapAlpha / count) : 0.0f;
