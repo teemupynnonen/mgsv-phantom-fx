@@ -124,7 +124,7 @@ Each ray-traced effect stays a switch of its own under **Ray traced**.
 
 ## Notes
 
-- Enabling frame generation, switching it between DLSS and FSR, enabling HDR, or changing **16-bit color precision** requires a game restart.
+- Enabling frame generation, switching it between DLSS and FSR, or changing **16-bit color precision** requires a game restart. HDR output takes a restart unless **Switch without a restart** is on.
 
 ## Uninstall
 

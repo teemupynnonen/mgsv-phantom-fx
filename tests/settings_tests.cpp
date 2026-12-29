@@ -71,6 +71,12 @@ void hdrKeepsColorPrecisionOn(const fs::path& root)
     }
     const Settings loaded = loadSettings(path);
     expect(loaded.hdr.on && loaded.colorPrecision.on, "HDR output keeps 16-bit color precision on.");
+    {
+        std::ofstream file(path);
+        file << "hdr=0\nhdr_hot=1\ncolor_precision=0\n";
+    }
+    const Settings hot = loadSettings(path);
+    expect(hot.hdr.hot && hot.colorPrecision.on, "Switch without a restart keeps 16-bit color precision on.");
 
     const Settings off{.colorPrecision = {.on = false}};
     saveSettings(path, off);
@@ -78,11 +84,15 @@ void hdrKeepsColorPrecisionOn(const fs::path& root)
 
     saveSettings(path, Settings{.hdr = {.on = true}, .colorPrecision = {.on = false}});
     bool serializedOn{};
-    std::ifstream saved(path);
-    for (std::string line; std::getline(saved, line);)
-        if (line == "color_precision=1") serializedOn = true;
+    {
+        std::ifstream saved(path);
+        for (std::string line; std::getline(saved, line);)
+            if (line == "color_precision=1") serializedOn = true;
+    }
     expect(serializedOn, "Saving with HDR on writes 16-bit color precision on.");
     expect(loadSettings(path).colorPrecision.on, "Loading with HDR on keeps 16-bit color precision on.");
+    saveSettings(path, Settings{.hdr = {.hot = true}, .colorPrecision = {.on = false}});
+    expect(loadSettings(path).colorPrecision.on, "Saving with Switch without a restart on keeps 16-bit color precision on.");
 }
 
 void unknownKeysAreIgnored(const fs::path& root)

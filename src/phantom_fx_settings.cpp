@@ -257,7 +257,7 @@ bool isLightingAsStep(const Settings& settings)
 
 Settings withDependencies(Settings settings)
 {
-    if (settings.hdr.on) settings.colorPrecision.on = true;
+    if (settings.hdr.on || settings.hdr.hot) settings.colorPrecision.on = true;
 
     return settings;
 }

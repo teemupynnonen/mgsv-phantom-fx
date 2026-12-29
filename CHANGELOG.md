@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
+  in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
+  frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in
+  Windows first and then in the game works without restarting. With it off, HDR output takes a restart; SDR keeps 16-bit color
+  precision's own switch. With the scene in float, SDR writes the 10-bit back buffer, which looked as before.
 - **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
   its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
   scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
