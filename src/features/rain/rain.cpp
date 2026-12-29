@@ -409,7 +409,6 @@ void note(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 
     const auto* row = shader.row();
     if (!row) return;
-    if (row->pass == GamePass::FogPass) return puddles::noteFogPass(context);
     if (row->pass == GamePass::CameraVelocity) return puddles::noteMovingMeshes(context);
     if (row->pass != GamePass::IndirectUpscale || call.count != 3) return;
 

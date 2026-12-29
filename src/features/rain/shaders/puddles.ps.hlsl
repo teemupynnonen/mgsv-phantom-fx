@@ -1,11 +1,13 @@
 // Rain puddles, blended into the G-buffer before anything lights it (puddles.hpp): the ground darkens as it soaks, and where
 // water stands it turns smooth, level and reflective, so the lights and the traced reflections take it as any surface.
+#include "rain_cover.hlsli"
+
 Texture2D<float> Depth : register(t8);    // The G-buffer's, reversed
 Texture2D<float> SeaDepth : register(t9); // Where the add-on's sea drew (sea::surfaceDepth); unbound reads 0
 Texture2D<float4> Normal : register(t10); // A copy of the G-buffer's, which this draws into
 Texture2D<float4> Material : register(t11); // The same of its specular target: z the material
 Texture2D<float4> Moving : register(t12);   // The game's velocity for its moving meshes: x 1 where one drew
-Texture2D<float4> Cover : register(t13);    // The game's rain cover, seen from above: x, z two layers' heights, y, w the rain each lets by
+Texture2D<float> Cover : register(t13);     // The height rain falls to, a cell a texel (rain_cover.hlsl); unbound without ray tracing
 
 // PuddleConstants (puddles.cpp).
 cbuffer cPuddles : register(b8)
@@ -15,12 +17,6 @@ cbuffer cPuddles : register(b8)
     float4 Projection; // 1 / P00, 1 / P11, B, A
     float4 Screen;     // xy the G-buffer's size, zw the upscaler's jitter in NDC
     float4 Water;      // x how wet the ground is, 0 to 1; y the menu's amount
-};
-
-// The fog pass's cPSMaterial, which places the cover.
-cbuffer cCover : register(b9)
-{
-    float4 Fog[8]; // c4: x, y the cover's middle, w the height of its top
 };
 
 // Where water collects: a share of the noise below, falling as the ground fills.
@@ -70,33 +66,24 @@ bool IsPlant(int2 pixel)
     return round(Material.Load(int3(pixel, 0)).z * 255.0f) == 43.0f;
 }
 
-// How much rain reaches a texel of the cover from the sky, as the fog pass works it out for the camera (fog_media.cs.hlsl).
-float OpenAt(int2 texel, float height)
-{
-    const float4 layers = Cover.Load(int3(texel, 0)).xzyw;
-    const float2 above = saturate((layers.xy + 0.001f - height) / 0.001f);
-    const float2 passes = 1.0f - above + layers.zw * above;
-    return passes.x * passes.y;
-}
-
-// How much of the rain reaches the ground at a point of the world: 0 under a roof. The cover spans some 33 m around the camera;
-// beyond it the ground counts as open.
+// How much of the rain reaches the ground at a point of the world: 0 under a roof. Past the cover's reach the ground counts as open.
 float OpenToRain(float3 world)
 {
     static const float Lift = 1.0f; // Metres: the ground, and what lies on it, does not shelter itself
+    static const float Reach = RAIN_COVER_CELLS * RAIN_COVER_METRES * 0.5f;
     float width, height;
     Cover.GetDimensions(width, height);
-    const float2 aside = float2(Fog[4].x - world.x, world.z + Fog[4].y) * 0.03f * float2(0.5f, -0.5f);
-    const float edge = max(abs(aside.x), abs(aside.y));
-    if (width < 2.0f || edge >= 0.5f) return 1.0f;
+    const float2 aside = abs(world.xz - Eye.xz);
+    const float edge = max(aside.x, aside.y);
+    if (width < 2.0f || edge >= Reach - 2.0f) return 1.0f;
 
-    const float level = 1.0f - saturate((Fog[4].w - world.y - Lift) * 0.02f);
-    const float2 at = (aside + 0.5f) * float2(width, height) - 0.5f;
-    const int2 low = clamp((int2)floor(at), 0, int2(width, height) - 2);
-    const float2 t = saturate(at - low);
-    const float open = lerp(lerp(OpenAt(low, level), OpenAt(low + int2(1, 0), level), t.x),
-        lerp(OpenAt(low + int2(0, 1), level), OpenAt(low + int2(1, 1), level), t.x), t.y);
-    return lerp(open, 1.0f, smoothstep(0.42f, 0.5f, edge));
+    const float2 at = world.xz / RAIN_COVER_METRES - 0.5f;
+    const int2 low = (int2)floor(at);
+    const float2 t = at - low;
+    float4 open; // As the four cells around it: low, right, up, both
+    [unroll] for (int i = 0; i < 4; ++i)
+        open[i] = Cover.Load(int3((low + int2(i & 1, i >> 1)) & (RAIN_COVER_CELLS - 1), 0)) < world.y + Lift ? 1.0f : 0.0f;
+    return lerp(lerp(lerp(open.x, open.y, t.x), lerp(open.z, open.w, t.x), t.y), 1.0f, smoothstep(Reach - 12.0f, Reach - 2.0f, edge));
 }
 
 float3 WorldNormal(int2 pixel)

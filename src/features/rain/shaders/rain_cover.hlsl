@@ -1,0 +1,60 @@
+// What keeps the rain off the ground around the camera (rain_cover.hpp): how high the first thing a drop meets lies, a cell of the
+// world's floor a texel. A cell keeps its texel as the camera moves, so a quarter of them a frame is enough.
+#include "gi_common.hlsli"
+#include "rain_cover.hlsli"
+
+RWTexture2D<float> g_RainCover : register(u39); // World height, metres
+
+static const float Above = 60.0f, Below = 100.0f; // Metres from the eye the rays start and end at
+static const float Open = -1e6f;
+
+struct Fall
+{
+    float height;  // Where a drop lands, Open for nowhere
+    uint instance; // On what
+    bool isPosed;  // Which is one of the game's skinned models: a character, or a tent's cloth
+};
+
+Fall FallAt(float2 place)
+{
+    RayDesc ray;
+    ray.Origin = float3(place.x, g_Frame.eye.y + Above, place.y);
+    ray.Direction = float3(0.0f, -1.0f, 0.0f);
+    ray.TMin = 0.0f;
+    ray.TMax = Above + Below;
+
+    // Every triangle asked, as a micromap would take a leaf's solid part as opaque: leaves and nets drip.
+    RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
+    query.TraceRayInline(g_Scene, GI_RAY_FLAGS, GI_MASK_SCENE, ray);
+    while (query.Proceed())
+    {
+        const uint row = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
+        if ((g_Geometries[row].flags & (GI_GEOMETRY_CUT_OUT | GI_GEOMETRY_SHADOW_ONLY)) == 0) query.CommitNonOpaqueTriangleHit();
+    }
+
+    Fall fall;
+    const bool isMet = query.CommittedStatus() == COMMITTED_TRIANGLE_HIT;
+    fall.height = isMet ? ray.Origin.y - query.CommittedRayT() : Open;
+    fall.instance = isMet ? query.CommittedInstanceIndex() : ~0u;
+    fall.isPosed = isMet && (query.CommittedInstanceID() & GI_INSTANCE_CHARACTER) != 0;
+    return fall;
+}
+
+// A tent reaches two neighbouring corners around a place under it; a person or a horse, which the water stays under, does not.
+bool IsWide(float2 place, uint instance)
+{
+    static const float Reach = 0.75f; // Metres
+    const bool a = FallAt(place + float2(-Reach, -Reach)).instance == instance, b = FallAt(place + float2(Reach, -Reach)).instance == instance,
+        c = FallAt(place + float2(Reach, Reach)).instance == instance, d = FallAt(place + float2(-Reach, Reach)).instance == instance;
+    return (a && b) || (b && c) || (c && d) || (d && a);
+}
+
+[numthreads(8, 8, 1)]
+void TraceRainCover(uint2 did : SV_DispatchThreadID)
+{
+    const int2 first = (int2)floor(g_Frame.eye.xz / RAIN_COVER_METRES) - RAIN_COVER_CELLS / 2;
+    const int2 cell = first + int2(did.x, did.y * 4 + g_Frame.dimensions.z % 4);
+    const float2 place = (cell + 0.5f) * RAIN_COVER_METRES;
+    const Fall fall = FallAt(place);
+    g_RainCover[cell & (RAIN_COVER_CELLS - 1)] = fall.isPosed && !IsWide(place, fall.instance) ? Open : fall.height;
+}

@@ -32,9 +32,8 @@ bool hasFailed() noexcept;
 void targetsBound(ID3D11RenderTargetView* const* targets) noexcept;
 // Before a draw: the main view's indirect upscale, whose list the puddles go before. `camera` is without the jitter.
 void note(ID3D11DeviceContext* context, const std::optional<game_constants::SceneConstants>& camera) noexcept;
-// The pass that reads the moving meshes' velocity, and the fog pass, which reads the game's rain cover.
+// The pass that reads the moving meshes' velocity.
 void noteMovingMeshes(ID3D11DeviceContext* context) noexcept;
-void noteFogPass(ID3D11DeviceContext* context) noexcept;
 void recorded(std::uint64_t into, std::uint64_t from) noexcept;
 void forget(std::uint64_t contextOrList) noexcept;
 

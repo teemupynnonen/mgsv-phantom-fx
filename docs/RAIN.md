@@ -94,9 +94,14 @@ material index and the alphas stay the game's.
   waterline falls as the ground soaks. They fade out between 120 and 220 m.
 - **Not on plants.** Grass, bushes and leaves are the specular target's material 43; grass
   blades mirrored the sky without this (seen in game, 2026-12-29).
-- **Not under roofs.** The fog pass's top-down rain cover (`inInterruptTexture`), placed by its
-  `cPSMaterial` `c4`, both noted at that pass. It spans some 33 m around the camera; farther
-  ground counts as open, so a puddle under a distant roof fades as the camera comes near.
+- **Not under roofs.** `rain_cover.*` traces rays straight down on the ray-traced scene
+  (`trace::Trace`): the height the rain falls to in a 0.5 m cell, 128 m across around the camera, a
+  quarter of the cells a frame. The puddles read the last kick's. Cut-out meshes (leaves, nets) shelter
+  nothing. A tent's cloth is a skinned model as a character is, so one counts only where it is also
+  over two neighbouring corners 0.75 m around (`IsWide`); with all of them left out an Africa tent's floor was wet (seen in game,
+  2026-12-29). Without a ray-traced effect there is no cover, and puddles form
+  under roofs. The game's own cover (`inInterruptTexture`, the fog pass's `t0`) is no use: all its 512x512 texels were
+  empty inside a tent in the rain, and no draw wrote it in four recorded dry frames (2026-12-29).
 - **Not on objects.** Moving meshes are red in the velocity `MotionBlurCameraVelocity` reads
   (`t3`). Crates and other small tops have the ground fall away around them.
 - **Reflection.** The game's ground materials reflect next to nothing, so the pools read as
@@ -118,6 +123,8 @@ terrain's hollows; the water has no rings; and a ray that hits the ground sees i
 - `src/features/rain/shaders/` – the streaks' vertex and pixel shaders, and the
   constants they share.
 - `src/features/rain/puddles.{hpp,cpp}`, `shaders/puddles.ps.hlsl` – the puddles.
+- `src/features/rain/rain_cover.{hpp,cpp}`, `shaders/rain_cover.hlsl`, `shaders/rain_cover.hlsli` – what
+  keeps the rain off the ground, traced.
 - `src/features/rain/saved_state.hpp` – the game's bindings, put back after a draw.
 - `src/features/rain/rain_shaders.hpp` – precompiled shader table.
 

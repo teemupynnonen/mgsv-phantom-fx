@@ -5,9 +5,9 @@
 
 namespace phantom_fx::rain
 {
-// The rain's own slots: constant buffers from b8, the second the game's rain cover's in the pixel shader alone; from t8 the scene's
-// depth, the sea's, the normals, the materials, the moving meshes' velocity and the rain cover.
-constexpr UINT ConstantsSlot = 8, ConstantsCount = 2, DepthSlot = 8, ViewCount = 6;
+// The rain's own slots: a constant buffer at b8, and from t8 the scene's depth, the sea's, the normals, the materials, the moving
+// meshes' velocity and the rain cover.
+constexpr UINT ConstantsSlot = 8, DepthSlot = 8, ViewCount = 6;
 
 // The bindings the rain's draws change, the game's put back when this goes out of scope.
 class SavedState
@@ -21,7 +21,7 @@ public:
         context->VSGetConstantBuffers(ConstantsSlot, 1, vertexConstants.GetAddressOf());
         context->PSGetShader(pixel.GetAddressOf(), nullptr, nullptr);
         context->PSGetShaderResources(DepthSlot, ViewCount, views);
-        context->PSGetConstantBuffers(ConstantsSlot, ConstantsCount, constants);
+        context->PSGetConstantBuffers(ConstantsSlot, 1, constants.GetAddressOf());
         context->OMGetBlendState(blend.GetAddressOf(), blendFactor, &sampleMask);
         context->OMGetDepthStencilState(depthState.GetAddressOf(), &stencilReference);
         context->OMGetRenderTargets(TargetCount, targets, depthView.GetAddressOf());
@@ -36,7 +36,7 @@ public:
         context->VSSetConstantBuffers(ConstantsSlot, 1, vertexConstants.GetAddressOf());
         context->PSSetShader(pixel.Get(), nullptr, 0);
         context->PSSetShaderResources(DepthSlot, ViewCount, views);
-        context->PSSetConstantBuffers(ConstantsSlot, ConstantsCount, constants);
+        context->PSSetConstantBuffers(ConstantsSlot, 1, constants.GetAddressOf());
         context->OMSetBlendState(blend.Get(), blendFactor, sampleMask);
         context->OMSetDepthStencilState(depthState.Get(), stencilReference);
         context->OMSetRenderTargets(TargetCount, targets, depthView.Get());
@@ -46,8 +46,6 @@ public:
             if (target) target->Release();
         for (auto* view : views)
             if (view) view->Release();
-        for (auto* buffer : constants)
-            if (buffer) buffer->Release();
     }
 
     SavedState(const SavedState&) = delete;
@@ -64,7 +62,7 @@ private:
     Microsoft::WRL::ComPtr<ID3D11Buffer> vertexConstants;
     Microsoft::WRL::ComPtr<ID3D11PixelShader> pixel;
     ID3D11ShaderResourceView* views[ViewCount]{};
-    ID3D11Buffer* constants[ConstantsCount]{};
+    Microsoft::WRL::ComPtr<ID3D11Buffer> constants;
     Microsoft::WRL::ComPtr<ID3D11BlendState> blend;
     float blendFactor[4]{};
     UINT sampleMask{};

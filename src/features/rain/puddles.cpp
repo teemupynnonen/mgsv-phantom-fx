@@ -3,6 +3,7 @@
 #include "command_list_notes.hpp"
 #include "constant_capture.hpp"
 #include "d3d11_helpers.hpp"
+#include "features/rain/rain_cover.hpp"
 #include "features/rain/rain_shaders.hpp"
 #include "features/rain/saved_state.hpp"
 #include "features/sea/sea.hpp"
@@ -87,10 +88,6 @@ struct Copy
 Copy normals, materials;
 // The game's velocity for its moving meshes, red where one drew; only once this frame's has run.
 ComPtr<ID3D11ShaderResourceView> movingMeshes;
-// The game's top-down rain cover around the camera, and the fog pass's constants, which place it.
-constexpr UINT CoverConstantsSize = 128;
-ComPtr<ID3D11ShaderResourceView> cover;
-ComPtr<ID3D11Buffer> coverConstants;
 #if PHANTOM_FX_DEV_TOOLS
 std::unique_ptr<HotShader> hot; // Watches puddles.ps.hlsl; a saved edit replaces `puddles` at the next draw
 #endif
@@ -175,12 +172,12 @@ void draw(ID3D11DeviceContext* context, const Notes& noted)
     constexpr float dry[4]{};
     context->ClearRenderTargetView(water.target.Get(), dry);
 
+    auto* const coverHeights = cover::heights();
     const SavedState saved(context);
     const WholeTargetViewport viewport(context, size.first, size.second);
     ID3D11RenderTargetView* const targets[]{gBuffer[0].Get(), gBuffer[1].Get(), gBuffer[2].Get(), water.target.Get()};
     ID3D11ShaderResourceView* const views[ViewCount]{noted.depth.Get(), seaDepth.Get(), normals.view.Get(), materials.view.Get(),
-        sizeOf(movingMeshes.Get()) == size ? movingMeshes.Get() : nullptr, cover.Get()};
-    ID3D11Buffer* const buffers[ConstantsCount]{buffer.Get(), coverConstants.Get()};
+        sizeOf(movingMeshes.Get()) == size ? movingMeshes.Get() : nullptr, coverHeights};
     // The targets first: the depth may still be bound for writing, which would refuse it as an input.
     context->OMSetRenderTargets(static_cast<UINT>(std::size(targets)), targets, nullptr);
     context->OMSetBlendState(blendWater.Get(), nullptr, 0xFFFFFFFF);
@@ -191,11 +188,11 @@ void draw(ID3D11DeviceContext* context, const Notes& noted)
     context->VSSetShader(wholeTarget.Get(), nullptr, 0);
     context->PSSetShader(puddles.Get(), nullptr, 0);
     context->PSSetShaderResources(DepthSlot, ViewCount, views);
-    context->PSSetConstantBuffers(ConstantsSlot, ConstantsCount, buffers);
+    context->PSSetConstantBuffers(ConstantsSlot, 1, buffer.GetAddressOf());
     context->Draw(3, 0);
     hasMask = true;
-    logOnce(std::format("Rain: puddles drawn into the G-buffer at {}x{}, {} the game's rain cover, {} its moving meshes.", size.first, size.second,
-        cover && coverConstants ? "with" : "without", views[4] ? "with" : "without"));
+    logOnce(std::format("Rain: puddles drawn into the G-buffer at {}x{}, {} the rain cover, {} the game's moving meshes.", size.first, size.second,
+        coverHeights ? "with" : "without", views[4] ? "with" : "without"));
 }
 }
 
@@ -223,8 +220,6 @@ void detach() noexcept
     normals = {};
     materials = {};
     movingMeshes.Reset();
-    cover.Reset();
-    coverConstants.Reset();
     water = {};
     hasMask = false;
     device.Reset();
@@ -248,11 +243,7 @@ void present(const Rain& settings, bool isRunning, bool isRaining, float seconds
     std::lock_guard lock(resourceMutex);
     movingMeshes.Reset();
     // Not kept past their use: the game replaces its targets at a new render size.
-    if (stops)
-    {
-        gBuffer = {};
-        cover.Reset();
-    }
+    if (stops) gBuffer = {};
 }
 
 bool isShowing() noexcept
@@ -316,42 +307,6 @@ void noteMovingMeshes(ID3D11DeviceContext* context) noexcept
     catch (...)
     {
         logOnce("Rain: the moving meshes are unknown; puddles may lie on them.");
-    }
-}
-
-void noteFogPass(ID3D11DeviceContext* context) noexcept
-{
-    try
-    {
-        constexpr UINT CoverSlot = 0, MaterialSlot = 4; // inInterruptTexture, cPSMaterial
-        ComPtr<ID3D11ShaderResourceView> view;
-        ComPtr<ID3D11Buffer> material;
-        context->PSGetShaderResources(CoverSlot, 1, view.GetAddressOf());
-        context->PSGetConstantBuffers(MaterialSlot, 1, material.GetAddressOf());
-        if (!view || !material) return;
-
-        D3D11_BUFFER_DESC desc{};
-        material->GetDesc(&desc);
-        if (desc.ByteWidth != CoverConstantsSize) return;
-
-        ComPtr<ID3D11Buffer> copy;
-        {
-            std::lock_guard lock(resourceMutex);
-            if (!device) return;
-            if (!coverConstants)
-            {
-                desc = {.ByteWidth = CoverConstantsSize, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_CONSTANT_BUFFER};
-                check(device->CreateBuffer(&desc, nullptr, coverConstants.GetAddressOf()), "Creating the rain cover's constants");
-            }
-            copy = coverConstants;
-            cover = std::move(view);
-        }
-        // On the GPU, in the list that bound them, as the game rewrites the buffer; without the lock, which the present takes.
-        context->CopyResource(copy.Get(), material.Get());
-    }
-    catch (...)
-    {
-        logOnce("Rain: the game's rain cover is unknown; puddles may lie under roofs.");
     }
 }
 
