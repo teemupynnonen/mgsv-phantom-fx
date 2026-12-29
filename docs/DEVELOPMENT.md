@@ -2127,10 +2127,13 @@ the multi-bounce path below, for reflections in reflections and bounced light in
 averages 1, 2 or 4 of them a pixel in either. Both trace the same with or without DLSS Ray Reconstruction; only the
 denoiser changes. With it, it denoises them. Without it, NRD does (`passes/ray_tracing/radiance_denoiser.*`), an instance
 for each on guides they share (`PrepareDenoiseGuides`). An instance stays while its effect runs, whether or not a
-frame has something for it, and a gap restarts its history alone. RELAX's specular denoiser takes the reflections,
-without the specular albedo it would blur (`PrepareReflectionDenoise`), and its specular SH denoiser the reflection
-map: the map's light times how much it blends, with that share and its travel in the SH's second texture, which it
-filters by the same weights. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
+frame has something for it, and a gap restarts its history alone. RELAX's specular SH denoiser takes the reflections,
+without the specular albedo it would blur (`PrepareReflectionDenoise`): `TraceReflections` leaves it off when the
+denoiser runs, and `ApplyReflectionDenoise` multiplies it back. The reflection map goes with them: the map is the same
+rays' light, less of it, so the SH's second texture, which the denoiser filters by the same weights, holds how much it
+blends, that times its travel and that times its light's luminance, and its colour is the reflections' unfiltered-by-albedo
+light, which keeps every channel. Where a blur mixes sky and hits, the map takes the mix's tint. Until 2026-12-29 the map had a
+second denoiser of its own. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
 got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
 packs it). `TraceLampLight` also leaves every lamp's own specular light without shadows, so without noise, and
 `ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. The unshadowed light stays before
