@@ -69,16 +69,22 @@ bool IsPlant(int2 pixel)
     return round(Material.Load(int3(pixel, 0)).z * 255.0f) == 43.0f;
 }
 
-// How much of the rain reaches the ground at a point of the world: 0 under a roof. Past the cover's reach the ground counts as open.
-float OpenToRain(float3 world)
+// How far the cover tells of a point of the world: 1 around the camera, 0 past its reach and without ray tracing.
+float Covered(float3 world)
 {
-    static const float Lift = 1.0f; // Metres: the ground, and what lies on it, does not shelter itself
     static const float Reach = RAIN_COVER_CELLS * RAIN_COVER_METRES * 0.5f;
     float width, height;
     Cover.GetDimensions(width, height);
     const float2 aside = abs(world.xz - Eye.xz);
-    const float edge = max(aside.x, aside.y);
-    if (width < 2.0f || edge >= Reach - 2.0f) return 1.0f;
+    return width < 2.0f ? 0.0f : 1.0f - smoothstep(Reach - 12.0f, Reach - 2.0f, max(aside.x, aside.y));
+}
+
+// How much of the rain reaches the ground at a point of the world: 0 under a roof. Where the cover does not tell, the ground counts
+// as open.
+float OpenToRain(float3 world, float covered)
+{
+    static const float Lift = 1.0f; // Metres: the ground, and what lies on it, does not shelter itself
+    if (covered <= 0.0f) return 1.0f;
 
     const float2 at = world.xz / RAIN_COVER_METRES - 0.5f;
     const int2 low = (int2)floor(at);
@@ -86,7 +92,7 @@ float OpenToRain(float3 world)
     float4 open; // As the four cells around it: low, right, up, both
     [unroll] for (int i = 0; i < 4; ++i)
         open[i] = Cover.Load(int3((low + int2(i & 1, i >> 1)) & (RAIN_COVER_CELLS - 1), 0)) < world.y + Lift ? 1.0f : 0.0f;
-    return lerp(lerp(lerp(open.x, open.y, t.x), lerp(open.z, open.w, t.x), t.y), 1.0f, smoothstep(Reach - 12.0f, Reach - 2.0f, edge));
+    return lerp(lerp(lerp(open.x, open.y, t.x), lerp(open.z, open.w, t.x), t.y), 1.0f, 1.0f - covered);
 }
 
 float3 WorldNormal(int2 pixel)
@@ -108,11 +114,56 @@ float3 GroundNormal(int2 pixel)
     return lean <= Most ? normal : float3(normal.xz * (Most / lean), sqrt(1.0f - Most * Most)).xzy;
 }
 
-// The ground around a point. `normal`: of the plane that lies best through a circle of it. The mean of the normals there alone took
+// Of the plane that lies best through points of the ground, by their weighted sums. `leaning`, a slope to expect, counts for a little,
+// and for all where the points are too few or too close to tell.
+float3 PlaneNormal(float weights, float3 places, float3 squares, float2 rises, float2 leaning)
+{
+    static const float Prior = 0.3f;
+    const float3 mean = places / max(weights, 1e-4f);
+    const float xx = squares.x - weights * mean.x * mean.x + Prior, zz = squares.y - weights * mean.z * mean.z + Prior;
+    const float xz = squares.z - weights * mean.x * mean.z;
+    const float2 rise = rises - weights * mean.xz * mean.y + Prior * leaning;
+    const float2 tilt = float2(rise.x * zz - rise.y * xz, rise.y * xx - rise.x * xz) / max(xx * zz - xz * xz, 1e-6f);
+    return normalize(float3(-tilt.x, 1.0f, -tilt.y));
+}
+
+// The ground around a point of the world, by the cover's heights: the same from wherever the camera looks. `normal` and `falls` as
+// SeenSurroundings gives them.
+void CoverSurroundings(float3 world, out float3 normal, out float falls)
+{
+    static const float Reach = 1.5f; // Metres
+    static const uint Cells = (uint)(2.0f * Reach / RAIN_COVER_METRES);
+    float weights = 0.0f, ring = 0.0f;
+    float3 places = 0.0f, squares = 0.0f;
+    float2 rises = 0.0f;
+    falls = 0.0f;
+    const int2 first = (int2)floor(world.xz / RAIN_COVER_METRES + 0.5f) - (int)(Cells / 2);
+    [loop] for (uint i = 0; i < Cells * Cells; ++i)
+    {
+        const int2 cell = first + (int2)uint2(i % Cells, i / Cells);
+        const float2 aside = (cell + 0.5f) * RAIN_COVER_METRES - world.xz;
+        // Nothing at the circle's edge, so a cell comes and goes unseen as the point moves.
+        const float inside = saturate(1.0f - dot(aside, aside) / (Reach * Reach));
+        const float3 place = float3(aside.x, Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)) - world.y, aside.y);
+        const float outer = inside * smoothstep(0.5f, 0.9f, length(aside));
+        ring += outer;
+        falls += outer * saturate((-place.y - 0.25f) * 4.0f);
+        // Not a roof's edge, nor the ground beside a crate.
+        const float weight = inside * inside * saturate(2.0f - abs(place.y) * 3.0f);
+        weights += weight;
+        places += place * weight;
+        squares += place.xzx * place.xzz * weight;
+        rises += place.xz * place.y * weight;
+    }
+    normal = PlaneNormal(weights, places, squares, rises, 0.0f);
+    falls /= max(ring, 1e-4f);
+}
+
+// The ground around a point, as the view shows it. `normal`: of the plane that lies best through a circle of it. The mean of the normals there alone took
 // the leaning sides of the texture's stones for the ground's and broke gentle slopes into wet specks; the depth's own slope is one
 // value a triangle of the terrain's mesh and cut the pools along its edges. `falls`: the share of the circle where the ground drops away, all
 // of it on a crate's top.
-void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
+void SeenSurroundings(int2 pixel, float3 here, out float3 normal, out float falls)
 {
     static const float2 Circle[20] = {float2(0.25f, 0.0f), float2(-0.125f, 0.217f), float2(-0.125f, -0.217f), float2(0.0f, 0.5f),
         float2(-0.433f, -0.25f), float2(0.433f, -0.25f), float2(0.8f, 0.0f), float2(0.4f, 0.693f), float2(-0.4f, 0.693f), float2(-0.8f, 0.0f),
@@ -151,15 +202,7 @@ void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
         // What stands in front of the ground there, as Snake, is no part of it.
         sum += GroundNormal(at) * saturate(2.0f - length(off) * 4.0f);
     }
-    // The normals' mean counts for a little, and for all where the points are too few or too close to tell.
-    static const float Prior = 0.3f;
-    const float2 leaning = -sum.xz / max(sum.y, 0.05f);
-    const float3 mean = places / weights;
-    const float xx = squares.x - weights * mean.x * mean.x + Prior, zz = squares.y - weights * mean.z * mean.z + Prior;
-    const float xz = squares.z - weights * mean.x * mean.z;
-    const float2 rise = rises - weights * mean.xz * mean.y + Prior * leaning;
-    const float2 tilt = float2(rise.x * zz - rise.y * xz, rise.y * xx - rise.x * xz) / max(xx * zz - xz * xz, 1e-6f);
-    normal = normalize(float3(-tilt.x, 1.0f, -tilt.y));
+    normal = PlaneNormal(weights, places, squares, rises, -sum.xz / max(sum.y, 0.05f));
     falls /= 20 - Near;
 }
 
@@ -203,15 +246,20 @@ Output main(float4 position : SV_Position)
     const float nearby = 1.0f - smoothstep(120.0f, 220.0f, distance);
     if (nearby <= 0.0f) discard;
 
-    float3 normal;
-    float falls;
-    Surroundings(pixel, here, normal, falls);
+    const float3 world = ToWorld(here) + Eye.xyz;
+    const float covered = Covered(world);
+    float3 normal = 0.0f, seen = 0.0f;
+    float falls = 0.0f, seenFalls = 0.0f;
+    [branch] if (covered > 0.0f) CoverSurroundings(world, normal, falls);
+    [branch] if (covered < 1.0f) SeenSurroundings(pixel, here, seen, seenFalls);
+    normal = normalize(lerp(seen, normal, covered));
+    falls = lerp(seenFalls, falls, covered);
     // Along a ledge under half the circle falls away: it drains a little; a small top stays dry.
-    const float level = smoothstep(0.93f, 0.985f, normal.y) * (1.0f - smoothstep(0.35f, 0.75f, falls));
+    // A boulder's side or a tin sheet's ridge, finer than the ground around tells, sheds its water too.
+    const float level = smoothstep(0.93f, 0.985f, normal.y) * (1.0f - smoothstep(0.35f, 0.75f, falls)) * smoothstep(0.65f, 0.88f, WorldNormal(pixel).y);
     if (level <= 0.0f) discard;
 
-    const float3 world = ToWorld(here) + Eye.xyz;
-    const float open = OpenToRain(world);
+    const float open = OpenToRain(world, covered);
     if (open <= 0.0f) discard;
 
     // Pools a few metres across with ragged edges, gathered in some places and rare in others.

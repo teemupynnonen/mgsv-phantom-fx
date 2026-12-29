@@ -91,10 +91,13 @@ material index and the alphas stay the game's.
   (`GamePass::IndirectUpscale`). The ray tracing's kick reads the G-buffer before that same
   list runs, so a draw recorded inside the list would be too late for the rays. It runs after
   `sea::executing`, whose depth leaves the add-on's sea without puddles.
-- **Where.** Level ground, by the slope of the plane that lies best through 20 points of the
-  depth buffer around the pixel, 1.3 m out (`Surroundings`). The mean of the G-buffer's normals
-  alone let the texture's stones decide on gentle slopes and broke the wet ground into dark
-  specks; it still counts where points are hidden or too close to tell. The depth's own slope is one value a triangle, and it cut the
+- **Where.** Level ground, by the slope of the plane that lies best through the rain cover's
+  heights 1.5 m around (`CoverSurroundings`), which is the same from wherever the camera looks.
+  Past the cover's reach and without ray tracing the plane goes through 20 points of the depth
+  buffer instead (`SeenSurroundings`): what hides them or leaves the screen moves the pools as the
+  camera turns (seen in game, 2026-12-30). The mean of the G-buffer's normals let the texture's
+  stones decide on gentle slopes and broke the wet ground into dark specks. A pixel's own normal
+  only keeps steep sides dry: boulders, stones, a tin roof's ridges. The depth's own slope is one value a triangle, and it cut the
   pools along the terrain mesh's edges (seen in game, 2026-12-29). World-space noise picks the pools, and their
   waterline falls as the ground soaks. They fade out between 120 and 220 m.
 - **Not on plants.** Grass, bushes and leaves are the specular target's material 43; grass
