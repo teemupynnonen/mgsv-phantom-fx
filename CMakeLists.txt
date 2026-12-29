@@ -433,6 +433,7 @@ set(PHANTOM_FX_SHADERS
     pt_mask_copy|src/features/direct_lighting/shaders/mask_copy.cs.hlsl|cs_5_0
     pt_reflection_blend|src/features/ray_traced_reflections/shaders/reflection_blend.ps.hlsl|ps_5_0
     surfaces_guides|src/features/ray_traced_reflections/shaders/reconstruction_guides.cs.hlsl|cs_5_0
+    surfaces_upscaler|src/features/ray_traced_reflections/shaders/surface_guides.cs.hlsl|cs_5_0
     surfaces_glass|src/features/ray_traced_reflections/shaders/glass_surface.ps.hlsl|ps_5_0
     surfaces_glass_color|src/features/ray_traced_reflections/shaders/glass_surface_color.ps.hlsl|ps_5_0
     surfaces_mirror|src/features/ray_traced_reflections/shaders/mirror_surface.ps.hlsl|ps_5_0

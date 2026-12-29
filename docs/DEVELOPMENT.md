@@ -2009,7 +2009,8 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Camera.** Reversed-Z with a finite far plane (`FFX_UPSCALE_ENABLE_DEPTH_INVERTED`, not
   infinite); near and far from `m_viewportSize.zw`, the vertical field of view from P11, metres.
   Motion vectors and jitter are DLSS's: render pixels, motion toward the previous frame without the
-  jitter, jitter with y down. There is no reactive mask, as DLSS gets no bias mask.
+  jitter, jitter with y down. FSR's transparency-and-composition mask, and DLSS's bias-current-colour mask, take the
+  forward surfaces' history mask (`forward_surfaces::upscalerGuides`): 1 on water and the sea, the cover on glass.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
@@ -2283,6 +2284,13 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
     same. Blending the albedos too gained no more than repeat runs differ by (0.0074 to 0.0070) and takes three textures, so
     they stay as they are. The gap left to 85% is unexplained; the reflection's noise is the suspect, as neighbouring pixels
     differ by about four times its mean.
+  - **FSR and DLSS without Ray Reconstruction** (`forward_surfaces::upscalerGuides`, `surface_guides.cs.hlsl`). They have no
+    normal, roughness or hit-distance inputs: a water surface's ripples scroll and the sea's waves change its normal without
+    a motion vector matching the shading, and most glass draws no depth. So the same pass gives them the dominating
+    forward surface's depth for their motion, and a history mask (1 on river water and the sea, the cover on glass) that
+    FSR takes as its transparency-and-composition mask and DLSS as its bias-current-colour mask. It is one compute dispatch
+    a frame, on the render size, when the reflections are on. Until 2026-12-29 the depth and mask reached only Ray
+    Reconstruction, through its guides, and water and glass smeared under FSR and DLSS.
   - The glass with `Prim_TppFxGlassMat*` and `tpp3dfw_MetalicBacteriaGlass` are
     no part of this: none drew in 205 F10 records.
 - **Hits** (`HitMaterialOf`, `gi_hit_light.hlsli`). The G-buffer's shaders (`fox3ddf_blin` and its family) take a
@@ -4721,7 +4729,8 @@ at `t14` with `s15`; `cPSMaterial` at `b4`, whose `[0]` holds the normal map's t
   front of the bed takes them too, as it hides the bed. `World > Water caustics` holds the switch and the **Intensity**.
 
 The surfaces take one ray a pixel. Ray Reconstruction sees what the composite added, as the composite runs before the
-exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`).
+exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`). Without Ray
+Reconstruction the upscaler gets that depth and a history mask instead (`forward_surfaces::upscalerGuides`).
 
 ## Depth of field
 
