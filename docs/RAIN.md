@@ -96,8 +96,9 @@ material index and the alphas stay the game's.
   blades mirrored the sky without this (seen in game, 2026-12-29).
 - **Not under roofs.** `rain_cover.*` traces rays straight down on the ray-traced scene
   (`trace::Trace`): the height the rain falls to in a 0.5 m cell, 128 m across around the camera, a
-  quarter of the cells a frame. The puddles read the last kick's. Cut-out meshes (leaves, nets) shelter
-  nothing. A tent's cloth is a skinned model as a character is, so one counts only where it is also
+  quarter of the cells a frame. The puddles read the last kick's. Leaves and
+  swaying cut-outs shelter nothing; a still cut-out does where its texture is solid, as a shed's tin roof is
+  one, and the ground under it was wet (seen in game, 2026-12-29). A tent's cloth is a skinned model as a character is, so one counts only where it is also
   over two neighbouring corners 0.75 m around (`IsWide`); with all of them left out an Africa tent's floor was wet (seen in game,
   2026-12-29). Without a ray-traced effect there is no cover, and puddles form
   under roofs. The game's own cover (`inInterruptTexture`, the fog pass's `t0`) is no use: all its 512x512 texels were

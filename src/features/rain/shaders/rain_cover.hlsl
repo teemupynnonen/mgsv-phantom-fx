@@ -23,14 +23,18 @@ Fall FallAt(float2 place, bool meetsPosed = true)
     ray.TMin = 0.0f;
     ray.TMax = Above + Below;
 
-    // Every triangle asked, as a micromap would take a leaf's solid part as opaque: leaves and nets drip.
+    // Every triangle asked, as a micromap would take a leaf's solid part as opaque. Leaves drip, and a swaying tree's would blink;
+    // a tin roof is a cut-out too, so the still ones shelter where their texture is solid.
     RayQuery<RAY_FLAG_FORCE_NON_OPAQUE> query;
     query.TraceRayInline(g_Scene, GI_RAY_FLAGS, GI_MASK_SCENE, ray);
     while (query.Proceed())
     {
         const uint row = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
-        const bool isPassed = (g_Geometries[row].flags & (GI_GEOMETRY_CUT_OUT | GI_GEOMETRY_SHADOW_ONLY)) != 0
-            || (!meetsPosed && (query.CandidateInstanceID() & GI_INSTANCE_CHARACTER) != 0);
+        const uint flags = g_Geometries[row].flags;
+        const bool isCutOut = (flags & GI_GEOMETRY_CUT_OUT) != 0, isPosed = (query.CandidateInstanceID() & GI_INSTANCE_CHARACTER) != 0;
+        const bool isPassed = (flags & (GI_GEOMETRY_LEAF | GI_GEOMETRY_SHADOW_ONLY)) != 0
+            || (isPosed && (!meetsPosed || isCutOut))
+            || (isCutOut && !CutOutBlocks(row, query.CandidatePrimitiveIndex(), query.CandidateTriangleBarycentrics(), true, RAIN_COVER_METRES * 0.1f));
         if (!isPassed) query.CommitNonOpaqueTriangleHit();
     }
 
