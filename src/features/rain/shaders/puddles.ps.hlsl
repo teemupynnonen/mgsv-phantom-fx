@@ -99,8 +99,18 @@ float3 WorldNormal(int2 pixel)
     return ToWorld(float3(rsqrt(dot(xy, xy) * rest + 1e-7f) * (rest * xy), z));
 }
 
-// The ground around a point. `normal`: without its stones, the mean over a circle; never the depth's own slope, which is one value a
-// triangle of the terrain's mesh and cut the pools along its edges. `falls`: the share of the circle where the ground drops away, all
+// The same, leaning no further than ground too steep for water does, so that one stone's side does not outweigh the ground's.
+float3 GroundNormal(int2 pixel)
+{
+    static const float Most = 0.45f; // Of the normal along the ground
+    const float3 normal = WorldNormal(pixel);
+    const float lean = length(normal.xz);
+    return lean <= Most ? normal : float3(normal.xz * (Most / lean), sqrt(1.0f - Most * Most)).xzy;
+}
+
+// The ground around a point. `normal`: of the plane that lies best through a circle of it. The mean of the normals there alone took
+// the leaning sides of the texture's stones for the ground's and broke gentle slopes into wet specks; the depth's own slope is one
+// value a triangle of the terrain's mesh and cut the pools along its edges. `falls`: the share of the circle where the ground drops away, all
 // of it on a crate's top.
 void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
 {
@@ -109,7 +119,11 @@ void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
         float2(-0.4f, -0.693f), float2(0.4f, -0.693f), float2(1.2f, 0.5f), float2(0.5f, 1.2f), float2(-0.5f, 1.2f), float2(-1.2f, 0.5f),
         float2(-1.2f, -0.5f), float2(-0.5f, -1.2f), float2(0.5f, -1.2f), float2(1.2f, -0.5f)}; // Metres
     static const int Near = 12; // The first of the outer ring, which looks for drops alone
-    float3 sum = WorldNormal(pixel);
+    float3 sum = GroundNormal(pixel);
+    // Weighted sums of the points' places, x and z along the ground and y up, from `here`: for the plane's least squares.
+    float weights = 1.0f;
+    float3 places = 0.0f, squares = 0.0f; // squares: xx, zz, xz
+    float2 rises = 0.0f;                  // xy, zy
     falls = 0.0f;
     [loop] for (int i = 0; i < 20; ++i)
     {
@@ -123,17 +137,29 @@ void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
 
         const float depth = Depth.Load(int3(at, 0));
         const float3 off = ViewPosition(at, max(depth, 1e-6f)) - there;
-        if (i >= Near)
-        {
-            falls += depth <= 0.0f ? 1.0f : saturate((-ToWorld(off).y - 0.25f) * 4.0f);
-            continue;
-        }
-        if (depth <= 0.0f || IsPlant(at)) continue;
+        const float3 place = aside + ToWorld(off);
+        if (i >= Near) falls += depth <= 0.0f ? 1.0f : saturate((-place.y - 0.25f) * 4.0f);
+        if (depth <= 0.0f || IsPlant(at) || Moving.Load(int3(at, 0)).x > 0.5f) continue;
+
+        const float weight = saturate(2.0f - abs(place.y) * 3.0f) * saturate(3.0f - length(place.xz));
+        weights += weight;
+        places += place * weight;
+        squares += place.xzx * place.xzz * weight;
+        rises += place.xz * place.y * weight;
+        if (i >= Near) continue;
 
         // What stands in front of the ground there, as Snake, is no part of it.
-        sum += WorldNormal(at) * saturate(2.0f - length(off) * 4.0f);
+        sum += GroundNormal(at) * saturate(2.0f - length(off) * 4.0f);
     }
-    normal = normalize(sum);
+    // The normals' mean counts for a little, and for all where the points are too few or too close to tell.
+    static const float Prior = 0.3f;
+    const float2 leaning = -sum.xz / max(sum.y, 0.05f);
+    const float3 mean = places / weights;
+    const float xx = squares.x - weights * mean.x * mean.x + Prior, zz = squares.y - weights * mean.z * mean.z + Prior;
+    const float xz = squares.z - weights * mean.x * mean.z;
+    const float2 rise = rises - weights * mean.xz * mean.y + Prior * leaning;
+    const float2 tilt = float2(rise.x * zz - rise.y * xz, rise.y * xx - rise.x * xz) / max(xx * zz - xz * xz, 1e-6f);
+    normal = normalize(float3(-tilt.x, 1.0f, -tilt.y));
     falls /= 20 - Near;
 }
 
@@ -194,7 +220,7 @@ Output main(float4 position : SV_Position)
         + Noise(ground * 0.047f + 13.0f) * 0.12f;
     const float waterline = DryLevel - (DryLevel - FullLevel) * Water.x * Water.y;
     // Less water stands as the ground leans, so a pool ends before a slope does.
-    const float held = hollows - (1.0f - level) * 0.4f;
+    const float held = hollows - (1.0f - level) * 0.25f;
     const float soaking = saturate(Water.x * 5.0f) * nearby * open;
     const float pool = smoothstep(waterline, waterline + Shore, held) * soaking;
     const float damp = smoothstep(waterline - DampReach, waterline, held) * soaking * level;
