@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <atomic>
+#include <cmath>
 #include <exception>
 #include <format>
 #include <memory>
@@ -40,7 +41,7 @@ struct PuddleConstants
     float eye[4];
     float projection[4]; // 1 / P00, 1 / P11, B, A
     float screen[4];     // The G-buffer's size, the jitter
-    float water[4];      // Wetness, amount
+    float water[4];      // Wetness, amount, the clock, how hard drops fall
 };
 static_assert(sizeof(PuddleConstants) == 112);
 
@@ -66,7 +67,7 @@ CommandListNotes<Notes> notes;
 
 std::atomic<bool> showing{}, failed{};
 // Set by the present, read by the recording threads.
-std::atomic<float> wetness{}, amount{1.0f};
+std::atomic<float> wetness{}, amount{1.0f}, clock{}, falling{};
 // One upscale a frame is the main view's; a second would darken the ground twice.
 std::atomic<bool> isDrawn{};
 std::atomic<bool> hasMask{}; // The puddles of the frame being run are drawn
@@ -221,6 +222,7 @@ void detach() noexcept
 {
     showing = false;
     wetness = 0;
+    falling = 0;
     notes.clear();
     std::lock_guard lock(resourceMutex);
 #if PHANTOM_FX_DEV_TOOLS
@@ -248,6 +250,9 @@ void present(const Rain& settings, bool isRunning, bool isRaining, float seconds
     const float next = wetnessAfter(wetness.load(std::memory_order_relaxed), seconds, isRaining);
     wetness = next;
     amount = settings.puddleAmount;
+    falling = fallingAfter(falling.load(std::memory_order_relaxed), seconds, isRaining);
+    // Wrapped, so its steps stay fine through a long session.
+    clock = std::fmod(clock.load(std::memory_order_relaxed) + seconds, 3600.0f);
     isDrawn = false;
     hasMask = false;
     notes.present();
@@ -300,6 +305,8 @@ void note(ID3D11DeviceContext* context, const std::optional<SceneConstants>& cam
             std::copy_n(jittered->cameraCenterOffset, 2, constants.screen + 2);
         constants.water[0] = wetness.load(std::memory_order_relaxed);
         constants.water[1] = amount.load(std::memory_order_relaxed);
+        constants.water[2] = clock.load(std::memory_order_relaxed);
+        constants.water[3] = falling.load(std::memory_order_relaxed);
         notes.note(reinterpret_cast<std::uint64_t>(context), [&](Notes& kept) { kept.merge(std::move(noted)); });
     }
     catch (...)

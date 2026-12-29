@@ -19,6 +19,13 @@ constexpr float wetnessAfter(float wetness, float seconds, bool isRaining)
     return next < 0.0f ? 0.0f : next > 1.0f ? 1.0f : next;
 }
 
+// How hard drops land on the water after `seconds` more: they start and stop over three seconds.
+constexpr float fallingAfter(float falling, float seconds, bool isRaining)
+{
+    const float next = falling + (isRaining ? seconds : -seconds) / 3.0f;
+    return next < 0.0f ? 0.0f : next > 1.0f ? 1.0f : next;
+}
+
 void attach(ID3D11Device* device) noexcept;
 void detach() noexcept;
 // Each present: the rain's settings, whether it rains, and the game's seconds since the last.

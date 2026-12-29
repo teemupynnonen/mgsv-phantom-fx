@@ -112,12 +112,16 @@ material index and the alphas stay the game's.
 - **Reflection.** The game's ground materials reflect next to nothing, so the pools read as
   shadows. The pass also writes how much of a pixel is water (`puddles::mask`), and the guides
   (`guides.cs.hlsl`) give that share water's own reflectance, as they do the sea.
+- **Rings.** Where drops land the water's normal tilts (`Rings` in `puddles.ps.hlsl`): three grids of cells, one
+  widening ring a cell at a time, on the game's clock. They start and stop with the rain (`fallingAfter`) and end
+  where a pixel is too long to show one. They widen over about two seconds and their crests are lightened: the upscaler
+  has no reactive mask, and blended faster, purely reflected rings away (seen in game at 15 fps, 2026-12-29).
 - **How long.** `wetnessAfter`: full after 30 s of rain, dry 90 s after it.
 - **Settings.** `rain_puddles`, `rain_puddle_amount`. The streaks have their own switch, `rain_streaks`,
   off by default.
 
-Left for later: puddles lie on wide flat rocks and roofs, and by noise rather than in the
-terrain's hollows; the water has no rings; and a ray that hits the ground sees it dry.
+Puddles lie on roofs too, which looks right. Left for later: they lie on wide flat rocks, and by noise rather than in the
+terrain's hollows; and a ray that hits the ground sees it dry.
 
 ## Files
 

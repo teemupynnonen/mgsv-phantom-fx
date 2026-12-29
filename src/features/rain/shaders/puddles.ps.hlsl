@@ -16,7 +16,7 @@ cbuffer cPuddles : register(b8)
     float4 Eye;        // xyz the camera's position
     float4 Projection; // 1 / P00, 1 / P11, B, A
     float4 Screen;     // xy the G-buffer's size, zw the upscaler's jitter in NDC
-    float4 Water;      // x how wet the ground is, 0 to 1; y the menu's amount
+    float4 Water;      // x how wet the ground is, 0 to 1; y the menu's amount; z a clock in seconds; w how hard drops fall, 0 to 1
 };
 
 // Where water collects: a share of the noise below, falling as the ground fills.
@@ -24,6 +24,9 @@ static const float DryLevel = 0.85f, FullLevel = 0.6f;
 static const float Shore = 0.035f;     // The water's edge, in noise
 static const float DampReach = 0.16f;  // The soaked ground around it
 static const float WaterRoughness = 0.08f;
+
+static const float RingSlope = 0.6f; // The steepest a drop's ring tilts the water
+static const float RingWave = 0.07f; // From crest to crest, metres
 
 struct Output
 {
@@ -134,6 +137,33 @@ void Surroundings(int2 pixel, float3 here, out float3 normal, out float falls)
     falls /= 20 - Near;
 }
 
+// The water's slope where raindrops land: in each cell of a grid one drop at a time, whose ring widens, fades and starts over
+// elsewhere in the cell. Slower than real ones: the upscaler blends frames, and wiped out rings that widened in under a second.
+// A few grids turned and offset against each other hide the cells.
+float2 Rings(float2 ground)
+{
+    static const int Grids = 3;
+    static const float2 Turn[Grids] = {float2(1.0f, 0.0f), float2(0.8f, 0.6f), float2(0.28f, 0.96f)}; // Cosine, sine
+    static const float Size[Grids] = {0.62f, 0.5f, 0.78f}, Life[Grids] = {1.9f, 1.6f, 2.3f};         // Metres, seconds
+    float2 slope = 0.0f;
+    [unroll] for (int i = 0; i < Grids; ++i)
+    {
+        const float2 turned = float2(dot(ground, Turn[i]), dot(ground, float2(-Turn[i].y, Turn[i].x))) / Size[i];
+        const int2 cell = (int2)floor(turned) + i * 1709;
+        const float time = Water.z / Life[i] + Hash(cell);
+        const int2 drop = cell + (int)floor(time) * int2(131, 47);
+        const float age = frac(time);
+        // A ring stays in its cell: the further off centre it starts, the less it widens.
+        const float2 off = (float2(Hash(drop + 11), Hash(drop + 53)) - 0.5f) * 0.5f;
+        const float2 aside = (frac(turned) - 0.5f - off) * Size[i];
+        const float reach = (0.5f - max(abs(off.x), abs(off.y))) * Size[i] - RingWave;
+        const float away = length(aside), behind = (away - age * reach) / RingWave;
+        const float ring = sin(behind * 6.2831853f) * saturate(1.0f - abs(behind)) * (1.0f - age * age) * saturate(age * 8.0f);
+        slope += float2(aside.x * Turn[i].x - aside.y * Turn[i].y, aside.x * Turn[i].y + aside.y * Turn[i].x) / max(away, 1e-4f) * ring;
+    }
+    return slope * RingSlope;
+}
+
 Output main(float4 position : SV_Position)
 {
     const int2 pixel = (int2)position.xy;
@@ -170,12 +200,22 @@ Output main(float4 position : SV_Position)
     const float damp = smoothstep(waterline - DampReach, waterline, held) * soaking * level;
     if (damp <= 0.0f && pool <= 0.0f) discard;
 
-    // The world's up in view space, packed as EncodeViewSpaceNormal does.
-    const float3 up = float3(View[0].y, View[1].y, View[2].y);
+    // The water's normal: up, but for the rings, which end where a pixel along the ground is too long to show one and at the
+    // stones that stand out of the water.
+    const float footprint = 2.0f * distance * Projection.y / Screen.y / max(-ToWorld(here).y / distance, 0.05f);
+    const float shown = Water.w * open * (1.0f - smoothstep(RingWave * 0.5f, RingWave * 1.5f, footprint))
+        * smoothstep(0.7f, 0.92f, WorldNormal(pixel).y);
+    float2 slope = 0.0f;
+    [branch] if (shown > 0.0f && pool > 0.0f) slope = Rings(ground) * shown;
+    // In view space, packed as EncodeViewSpaceNormal does.
+    const float3 facing = normalize(float3(-slope.x, 1.0f, -slope.y));
+    const float3 up = float3(dot(View[0].xyz, facing), dot(View[1].xyz, facing), dot(View[2].xyz, facing));
     const float2 across = up.xy * rsqrt(max(dot(up.xy, up.xy), 1e-8f));
 
     Output output;
-    output.albedo = float4(0.0f, 0.0f, 0.0f, max(damp * 0.35f, pool * 0.45f));
+    // A ring's steep side catches a little light of its own: under an even sky its reflection alone hardly shows.
+    const float crest = saturate(length(slope) * 2.0f) * pool;
+    output.albedo = float4((crest * 0.6f).xxx, max(max(damp * 0.35f, pool * 0.45f), crest * 0.75f));
     output.normal = float4(across * 0.5f + 0.5f, sqrt(saturate(up.z * 0.5f + 0.5f)), pool);
     // Soaked ground is a little smoother; the target blends towards water by how much of it stands here.
     output.material = float4(WaterRoughness, 1.0f, 0.0f, max(damp * 0.2f, pool));
