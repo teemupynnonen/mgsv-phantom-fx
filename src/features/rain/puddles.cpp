@@ -10,6 +10,7 @@
 #include "game_constants.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
+#include "passes/ray_tracing/gi_inputs.hpp"
 #include "performance.hpp"
 #if PHANTOM_FX_DEV_TOOLS
 #include "hot_shader.hpp"
@@ -93,6 +94,13 @@ std::unique_ptr<HotShader> hot; // Watches puddles.ps.hlsl; a saved edit replace
 #endif
 DrawTarget water; // How much of each pixel is water
 
+void placeCamera(PuddleConstants& constants, const SceneConstants& camera)
+{
+    for (int axis = 0; axis < 3; ++axis) std::copy_n(camera.view[axis], 3, constants.view[axis]);
+    std::copy_n(camera.eye, 3, constants.eye);
+    std::copy_n(camera.projectionParam, 4, constants.projection);
+}
+
 // Call with resourceMutex held.
 void ensurePipeline()
 {
@@ -160,6 +168,13 @@ void draw(ID3D11DeviceContext* context, const Notes& noted)
 #endif
 
     auto constants = noted.constants;
+    // The camera the ground was drawn with. The one noted is the last the game wrote at this size, and now and then that is
+    // another, metres off in height: the roofs were lost for that frame.
+    if (const auto drawn = gi_inputs::drawnCamera())
+    {
+        placeCamera(constants, *drawn);
+        std::copy_n(drawn->cameraCenterOffset, 2, constants.screen + 2);
+    }
     constants.screen[0] = static_cast<float>(size.first);
     constants.screen[1] = static_cast<float>(size.second);
     check(write(context, buffer.Get(), constants), "Writing the puddles' constants");
@@ -280,9 +295,7 @@ void note(ID3D11DeviceContext* context, const std::optional<SceneConstants>& cam
         if (!noted.depth) return;
 
         auto& constants = noted.constants;
-        for (int axis = 0; axis < 3; ++axis) std::copy_n(camera->view[axis], 3, constants.view[axis]);
-        std::copy_n(camera->eye, 3, constants.eye);
-        std::copy_n(camera->projectionParam, 4, constants.projection);
+        placeCamera(constants, *camera);
         if (const auto jittered = constant_capture::pixelShaderReads<SceneConstants>(context))
             std::copy_n(jittered->cameraCenterOffset, 2, constants.screen + 2);
         constants.water[0] = wetness.load(std::memory_order_relaxed);

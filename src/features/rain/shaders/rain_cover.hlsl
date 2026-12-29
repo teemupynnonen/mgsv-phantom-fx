@@ -15,7 +15,7 @@ struct Fall
     bool isPosed;  // Which is one of the game's skinned models: a character, or a tent's cloth
 };
 
-Fall FallAt(float2 place)
+Fall FallAt(float2 place, bool meetsPosed = true)
 {
     RayDesc ray;
     ray.Origin = float3(place.x, g_Frame.eye.y + Above, place.y);
@@ -29,7 +29,9 @@ Fall FallAt(float2 place)
     while (query.Proceed())
     {
         const uint row = query.CandidateInstanceContributionToHitGroupIndex() + query.CandidateGeometryIndex();
-        if ((g_Geometries[row].flags & (GI_GEOMETRY_CUT_OUT | GI_GEOMETRY_SHADOW_ONLY)) == 0) query.CommitNonOpaqueTriangleHit();
+        const bool isPassed = (g_Geometries[row].flags & (GI_GEOMETRY_CUT_OUT | GI_GEOMETRY_SHADOW_ONLY)) != 0
+            || (!meetsPosed && (query.CandidateInstanceID() & GI_INSTANCE_CHARACTER) != 0);
+        if (!isPassed) query.CommitNonOpaqueTriangleHit();
     }
 
     Fall fall;
@@ -55,6 +57,13 @@ void TraceRainCover(uint2 did : SV_DispatchThreadID)
     const int2 first = (int2)floor(g_Frame.eye.xz / RAIN_COVER_METRES) - RAIN_COVER_CELLS / 2;
     const int2 cell = first + int2(did.x, did.y * 4 + g_Frame.dimensions.z % 4);
     const float2 place = (cell + 0.5f) * RAIN_COVER_METRES;
-    const Fall fall = FallAt(place);
-    g_RainCover[cell & (RAIN_COVER_CELLS - 1)] = fall.isPosed && !IsWide(place, fall.instance) ? Open : fall.height;
+    Fall fall = FallAt(place);
+    if (fall.isPosed && !IsWide(place, fall.instance)) fall = FallAt(place, false);
+
+    // Cloth sways, and a place at its edge would flicker wet and dry: a roof's height sinks slowly to the ground's. A greater
+    // drop is another place, whose texel this was.
+    static const float Sinking = 0.05f, MostSunk = 5.0f; // Metres
+    const int2 texel = cell & (RAIN_COVER_CELLS - 1);
+    const float before = g_RainCover[texel];
+    g_RainCover[texel] = before - fall.height < MostSunk ? max(fall.height, before - Sinking) : fall.height;
 }

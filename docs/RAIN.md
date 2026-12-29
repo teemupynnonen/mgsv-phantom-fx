@@ -102,6 +102,10 @@ material index and the alphas stay the game's.
   2026-12-29). Without a ray-traced effect there is no cover, and puddles form
   under roofs. The game's own cover (`inInterruptTexture`, the fog pass's `t0`) is no use: all its 512x512 texels were
   empty inside a tent in the rain, and no draw wrote it in four recorded dry frames (2026-12-29).
+  A roof's height sinks 5 cm an update once its rays miss it, as swaying cloth made its edges
+  flicker. The puddles take the camera the ray tracing takes (`gi_inputs::drawnCamera`): the
+  last main-camera constants the game wrote had another eye height in 3 of 74 frames of a frozen
+  scene, which lost every roof for that frame (2026-12-29).
 - **Not on objects.** Moving meshes are red in the velocity `MotionBlurCameraVelocity` reads
   (`t3`). Crates and other small tops have the ground fall away around them.
 - **Reflection.** The game's ground materials reflect next to nothing, so the pools read as
