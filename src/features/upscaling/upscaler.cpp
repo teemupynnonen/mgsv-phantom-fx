@@ -130,7 +130,8 @@ struct CompositeConstants
 {
     std::uint32_t showMotion, showObjectMotion, showProbe;
     float sharpness;
-    std::uint32_t objectMotion, linear, padding[2];
+    std::uint32_t objectMotion, linear;
+    float rainOffset[2];
 };
 
 static_assert(static_cast<int>(DlssQuality::MaxPerformance) == NVSDK_NGX_PerfQuality_Value_MaxPerf
@@ -200,6 +201,11 @@ struct BiasedSampler
 };
 std::shared_mutex samplerMutex;
 std::map<std::pair<ID3D11SamplerState*, float>, BiasedSampler> biasedSamplers;
+
+// The game's rain alone, at the render size: the recording threads draw it here again. The upscaler
+// gets the scene without it and it is added back after.
+std::mutex rainMutex;
+DrawTarget rainDrawn;
 
 // ---- Recording ----
 CommandListNotes<Recorded> recordedLists;
@@ -324,6 +330,35 @@ void fail(std::string_view reason)
 std::uint64_t keyOf(ID3D11DeviceContext* context)
 {
     return reinterpret_cast<std::uint64_t>(context);
+}
+
+// The game's rain draw, then the same again into its own target: its blend adds it there too. False leaves it to the game.
+bool drawRain(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call)
+{
+    if (!replacing) return false;
+
+    ComPtr<ID3D11RenderTargetView> alone;
+    UINT width{}, height{};
+    {
+        std::lock_guard lock(rainMutex);
+        alone = rainDrawn.target;
+        width = rainDrawn.width;
+        height = rainDrawn.height;
+    }
+    std::array<ComPtr<ID3D11RenderTargetView>, D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT> targets;
+    ComPtr<ID3D11DepthStencilView> depth;
+    context->OMGetRenderTargets(static_cast<UINT>(targets.size()), targets[0].GetAddressOf(), depth.GetAddressOf());
+    // Another view's rain, as a mirror's, is drawn at its own size.
+    if (!alone || sizeOf(targets[0].Get()) != std::pair(width, height)) return false;
+
+    const auto draw = [&] { context->DrawIndexedInstanced(call.count, call.instances, call.first, call.vertexOffset, call.firstInstance); };
+    draw();
+    context->OMSetRenderTargets(1, alone.GetAddressOf(), depth.Get());
+    draw();
+    context->OMSetRenderTargets(static_cast<UINT>(targets.size()), targets[0].GetAddressOf(), depth.Get());
+    logOnce("Upscaling: the game's rain is kept out of the upscaler and added back after it.");
+
+    return true;
 }
 
 void recordFxaa(ID3D11DeviceContext* context)
@@ -1154,6 +1189,20 @@ template<class Work> void inOwnState(Work&& work)
     restore();
 }
 
+// The rain's target at this size, made and cleared where it is not yet.
+DrawTarget rainTarget(UINT width, UINT height)
+{
+    std::lock_guard lock(rainMutex);
+    if (rainDrawn.width != width || rainDrawn.height != height)
+    {
+        ensureDrawTarget(device.Get(), rainDrawn, width, height, DXGI_FORMAT_R11G11B10_FLOAT, "Creating the rain's texture");
+        constexpr float none[4]{};
+        immediate->ClearRenderTargetView(rainDrawn.target.Get(), none);
+    }
+
+    return rainDrawn;
+}
+
 // `sceneBeforeDof`, when given, also makes Ray Reconstruction's depth of field guide (dofGuideTarget).
 void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, ID3D11ShaderResourceView* objectVelocity, bool linear,
     ID3D11ShaderResourceView* sceneBeforeDof, ID3D11ShaderResourceView* glassDepth)
@@ -1170,7 +1219,8 @@ void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, 
     constants.dofGuide = sceneBeforeDof != nullptr;
     immediate->UpdateSubresource(inputConstants.Get(), 0, nullptr, &constants, 0, 0);
 
-    ID3D11ShaderResourceView* inputs[]{sceneView.Get(), depthView.Get(), objectVelocity, sceneBeforeDof, glassDepth};
+    const auto rain = rainTarget(colorTarget.width, colorTarget.height);
+    ID3D11ShaderResourceView* inputs[]{sceneView.Get(), depthView.Get(), objectVelocity, sceneBeforeDof, glassDepth, rain.view.Get()};
     ID3D11UnorderedAccessView* outputs[]{colorTarget.access.Get(), depthTarget.access.Get(), motionTarget.access.Get(),
         sceneBeforeDof ? dofGuideTarget.access.Get() : nullptr};
     immediate->CSSetShader(inputShader.Get(), nullptr, 0);
@@ -1182,8 +1232,10 @@ void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, 
 }
 
 void runComposite(ID3D11RenderTargetView* destination, ID3D11ShaderResourceView* objectVelocity, const Diagnostics& options, float sharpness,
-    bool linear)
+    bool linear, const std::array<float, 2>& jitter)
 {
+    const auto stretch = ensureStretch();
+    const auto rain = rainTarget(colorTarget.width, colorTarget.height);
     const auto view = options.debugView;
     const bool isShadowView = view == DebugView::ShadowRays || view == DebugView::ShadowStarts;
     const CompositeConstants constants{
@@ -1193,6 +1245,7 @@ void runComposite(ID3D11RenderTargetView* destination, ID3D11ShaderResourceView*
         .sharpness = sharpness,
         .objectMotion = objectVelocity != nullptr,
         .linear = linear,
+        .rainOffset = {jitter[0] / static_cast<float>(colorTarget.width), jitter[1] / static_cast<float>(colorTarget.height)},
     };
     immediate->UpdateSubresource(compositeConstants.Get(), 0, nullptr, &constants, 0, 0);
 
@@ -1207,9 +1260,10 @@ void runComposite(ID3D11RenderTargetView* destination, ID3D11ShaderResourceView*
                       : view == DebugView::LightHistory || view == DebugView::LightValidation
                           ? ray_tracing::lightDebug(colorTarget.width, colorTarget.height)
                           : nullptr;
-    ID3D11ShaderResourceView* inputs[]{outputTarget.view.Get(), motionTarget.view.Get(), objectVelocity, debugView};
+    ID3D11ShaderResourceView* inputs[]{outputTarget.view.Get(), motionTarget.view.Get(), objectVelocity, debugView, rain.view.Get()};
     immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-    immediate->VSSetShader(ensureStretch()->vertex.Get(), nullptr, 0);
+    immediate->VSSetShader(stretch->vertex.Get(), nullptr, 0);
+    immediate->PSSetSamplers(0, 1, stretch->sampler.GetAddressOf());
     immediate->PSSetShader(compositeShader.Get(), nullptr, 0);
     immediate->PSSetConstantBuffers(0, 1, compositeConstants.GetAddressOf());
     immediate->PSSetShaderResources(0, static_cast<UINT>(std::size(inputs)), inputs);
@@ -1423,7 +1477,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
         }
 
         timed.next(performance::Pass::UpscalerOutput);
-        runComposite(destination.Get(), objectVelocity, options, wanted.sharpness, linear);
+        runComposite(destination.Get(), objectVelocity, options, wanted.sharpness, linear, current.jitter);
     });
     reconstructing = reconstructed;
     focus::depthReady(immediate.Get(), depthTarget.texture.Get(), *current.view);
@@ -1486,6 +1540,13 @@ void upscaleBeforeGrading()
         {
             fail(error.what());
         }
+    }
+
+    // Upscaled or not, for the next frame's rain, which is recorded by now but not run.
+    {
+        std::lock_guard lock(rainMutex);
+        constexpr float none[4]{};
+        if (rainDrawn.target) immediate->ClearRenderTargetView(rainDrawn.target.Get(), none);
     }
 
     const bool shouldJitterNext = evaluated && !currentConfiguration().diagnostics.noJitter;
@@ -1724,6 +1785,10 @@ void detach() noexcept
     }
 
     colorTarget = depthTarget = motionTarget = outputTarget = dofGuideTarget = {};
+    {
+        std::lock_guard rainLock(rainMutex);
+        rainDrawn = {};
+    }
     exposureTexture.Reset();
     depthResource.Reset();
     depthView.Reset();
@@ -1780,10 +1845,10 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             return true;
         }
 
-        if (call.indexed || call.count != 3 || call.instances != 1) return false;
-
         const auto* row = shader.row();
         if (!row) return false;
+        if (row->pass == GamePass::Rain && call.indexed) return drawRain(context, call);
+        if (call.indexed || call.count != 3 || call.instances != 1) return false;
 
         if (row->pass == GamePass::GammaControl)
         {

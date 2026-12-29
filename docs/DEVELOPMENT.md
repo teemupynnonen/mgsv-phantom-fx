@@ -2050,6 +2050,8 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
   infinite); near and far from `m_viewportSize.zw`, the vertical field of view from P11, metres.
   Motion vectors and jitter are DLSS's: render pixels, motion toward the previous frame without the
   jitter, jitter with y down. There is no reactive mask, as DLSS gets no bias mask.
+  The game's falling rain, without motion or depth, is taken out of the colour and added back after
+  (`drawRain` in `upscaler.cpp`).
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.

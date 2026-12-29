@@ -10,6 +10,9 @@
 // the previous one without. The object motion is the cell, less the jitter; the camera motion
 // clamped into it keeps full precision where a character does not move.
 //
+// Colour: without the game's falling rain, which has no motion and draws no depth: the upscaler took each drop for noise and
+// blended it away. The composite adds the rain back.
+//
 // With DLSS Ray Reconstruction, the depth of glass that dominates a pixel takes the place of the scene's, and its motion
 // with it: most glass draws no depth, so its cracks and dirt would move as what is behind them (forward_surfaces::guideReconstruction).
 //
@@ -34,6 +37,7 @@ Texture2D<float> SceneDepth : register(t1);
 Texture2D<float4> Velocity : register(t2);
 Texture2D<float4> SceneBeforeDof : register(t3);
 Texture2D<float> GlassDepth : register(t4);
+Texture2D<float4> Rain : register(t5); // The rain alone, as it was added to the scene
 RWTexture2D<float4> OutColor : register(u0);
 RWTexture2D<float> OutDepth : register(u1);
 RWTexture2D<float2> OutMotion : register(u2);
@@ -66,7 +70,8 @@ void main(uint2 pixel : SV_DispatchThreadID)
         motion = clamp(motion, -moved - HalfCell, -moved + HalfCell);
     }
 
-    const float4 color = SceneColor[pixel];
+    float4 color = SceneColor[pixel];
+    color.rgb = max(color.rgb - Rain[pixel].rgb, 0);
     OutColor[pixel] = Linear ? float4(min(SrgbToLinear(color.rgb), HalfMax), color.a) : color;
     OutDepth[pixel] = depth;
     OutMotion[pixel] = motion;

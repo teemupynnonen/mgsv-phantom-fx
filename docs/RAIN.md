@@ -14,9 +14,12 @@ ideas that can improve it, and what has been built.
   `t4` (`NAddRippleNormal`); the add-on reproduces that when it traces water.
 - **Atmosphere and sea.** Weather is `weather::Type::Rainy`: clouds, fog, the sea's
   wind and chop, and the physical sky already respond to it.
-- **What is missing.** The game has no visible falling rain drop pass of its own in
-  these draws, and the ground has no puddles or wetness beyond the flat reflection
-  layer.
+- **Falling rain.** `Primitive_TppFxRain*` draws the drops and `Prim_Poly_RainScroll*` its scrolling sheets, added over
+  the lit scene at the render size, before the upscaler, without motion vectors (frame log, 2026-12-29). The upscalers
+  blended them away, so each is drawn again into a target of its own (`drawRain` in `upscaler.cpp`): the upscaler's input
+  is the scene less that, and the composite adds it back, stretched to the output size. A mask that had the upscaler keep
+  the frame's own image there (FSR's reactive mask) left dots of the streaks.
+- **What is missing.** The ground has no puddles or wetness beyond the flat reflection layer.
 
 ## Ideas, ranked
 

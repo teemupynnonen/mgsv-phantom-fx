@@ -12,7 +12,7 @@ cbuffer CompositeParameters : register(b0)
     float Sharpness;
     uint ObjectMotion;
     uint Linear; // The upscaler made linear colour, sharpened through x / (1 + x) and encoded here
-    uint2 Padding;
+    float2 RainOffset; // The frame's jitter, in texture coordinates
 };
 Texture2D<float4> Upscaled : register(t0);
 Texture2D<float2> Motion : register(t1);
@@ -20,6 +20,8 @@ Texture2D<float4> Velocity : register(t2);
 // A debug view over the image, at the render size, by its alpha (ray_tracing::shadowDebug or lightDebug);
 // unbound while none shows.
 Texture2D<float4> ShadowRays : register(t3);
+Texture2D<float4> Rain : register(t4); // The rain the upscaler was not given, at the render size
+SamplerState LinearClamp : register(s0);
 
 float3 Load(int2 pixel)
 {
@@ -63,6 +65,8 @@ float4 main(float4 position : SV_Position) : SV_Target
 
     uint width, height, raysWidth, raysHeight;
     Upscaled.GetDimensions(width, height);
+    if (!ShowMotion && !ShowObjectMotion) color += Rain.SampleLevel(LinearClamp, position.xy / float2(width, height) + RainOffset, 0).rgb;
+
     ShadowRays.GetDimensions(raysWidth, raysHeight);
     if (raysWidth)
     {

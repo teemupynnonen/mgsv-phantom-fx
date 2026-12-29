@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Falling rain stays visible with DLSS or FSR on.** The upscalers took the game's thin, fast drops for noise and blended most of them away; the rain is now kept out of the upscaled image and added back over it, so every drop stays.
 - **Extra falling rain, if you want it.** **Extra falling rain** under **Rain** (World), off by default, adds streaks and droplets around the camera while the weather is rainy, hidden behind walls, terrain and characters, with sliders for density, streak length, fall speed and brightness; it stays sharp with or without the upscaler and leaves the HUD alone.
 - **Puddles gather on the ground in the rain.** Level ground darkens and fills with pools while it rains and dries up over about a minute and a half after, where the whole scene only turned a little shinier before. They mirror their surroundings with ray-traced reflections on, and little more than the sky without. Raindrops leave widening rings on them. With any ray-traced effect on, the ground under roofs stays dry. **Puddles** and **Puddle amount** are under **Rain**.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
