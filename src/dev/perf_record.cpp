@@ -43,7 +43,7 @@ constexpr std::array<const char*, static_cast<std::size_t>(Pass::Count)> PassNam
     "OcclusionPrefilter", "OcclusionMarch", "OcclusionDenoise", "OcclusionApply",
     "SsgiPrefilter", "SsgiGather", "SsgiAccumulate", "SsgiFilter", "SsgiResolve",
     "FogPass", "SkyTables", "FogShadow", "FogScattering", "FogIntegration", "Sky",
-    "SeaWaves", "SeaSurface", "WaterCaustics", "TerrainParallax", "ModelParallax", "CloudShadow", "Clouds", "Rain",
+    "SeaWaves", "SeaSurface", "WaterCaustics", "TerrainParallax", "ModelParallax", "CloudShadow", "Clouds", "Rain", "RainPuddles",
     "GiInputs", "GiProbeLight", "GiCombine", "GiWait", "LocalLights", "AddDirectLighting", "AddReflections",
     "RayTracedScene", "SunShadowRays", "SunShadowDenoiser", "LightShadowRays", "LightShadowFilter", "GiRays", "GiDenoiser", "Reflections", "LampLight",
     "HdrEncode", "HdrDecode", "HdrGrade"};

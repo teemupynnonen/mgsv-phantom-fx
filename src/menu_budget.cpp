@@ -101,7 +101,7 @@ const EffectLine EffectLines[]{
     {.effect = Effect::TerrainParallax, .passes = {{Pass::TerrainParallax, "Ground drawn with its relief"}}, .health = terrain_parallax::health},
     {.effect = Effect::ModelParallax, .passes = {{Pass::ModelParallax, "Walls drawn with their relief"}}, .health = model_parallax::health},
     {.effect = Effect::Clouds, .passes = {{Pass::CloudShadow, "Ground shadow map"}, {Pass::Clouds, "Ray march over the sky"}}, .health = clouds::health},
-    {.effect = Effect::Rain, .passes = {{Pass::Rain, "Streaks and droplets"}}, .health = rain::health},
+    {.effect = Effect::Rain, .passes = {{Pass::Rain, "Streaks and droplets"}, {Pass::RainPuddles, "Puddles into the G-buffer"}}, .health = rain::health},
 };
 static_assert(std::size(EffectLines) == static_cast<std::size_t>(Effect::Count));
 

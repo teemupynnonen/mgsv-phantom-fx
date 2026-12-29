@@ -21,6 +21,7 @@ Texture2D<float4> g_Fresnel : register(t4);   // g_lut1: u the cosine, v F0
 Texture2D<float4> g_Materials : register(t5); // g_MaterialTexture: u the material, row 0.25 its colour, 0.75 its F0, and in z how much of the painted cube map it shows
 Texture2D<float> g_SeaDepth : register(t6);   // The sea's depth where it drew (sea::surfaceDepth)
 Texture3D<float4> g_SpecularLobe : register(t7); // g_lut2: x the halfway vector's angle, y the roughness, z the anisotropy
+Texture2D<float> g_Puddles : register(t8); // How much of the pixel is rain water (rain::puddles::mask); unbound reads 0
 RWTexture2D<float4> g_NormalRoughness : register(u0);
 RWTexture2D<float4> g_DiffuseAlbedo : register(u1);
 RWTexture2D<float4> g_SpecularAlbedo : register(u2);
@@ -149,9 +150,14 @@ void main(uint2 id : SV_DispatchThreadID)
         reflectance = saturate(reflectance + painted);
     }
 
+    // Standing water reflects as water does, not as the ground it lies on, and takes no part in the game's blend.
+    float water = isSea ? 0 : g_Puddles.Load(int3(id, 0));
+    reflectance = lerp(reflectance, WaterReflectance(toEyeN, roughness).xxx, water);
+    float blendRoughness = water > 0.5 ? 0 : max(roughness, 1.0 / 255);
+
     g_NormalRoughness[id] = float4(world, reflectionRoughness);
     g_DiffuseAlbedo[id] = float4(g_HasAlbedo ? g_Albedo.Load(int3(id, 0)).rgb : 0.5, 1);
-    g_SpecularAlbedo[id] = isSea ? float4(WaterReflectance(toEyeN, roughness).xxx, 0) : float4(reflectance, max(roughness, 1.0 / 255));
+    g_SpecularAlbedo[id] = isSea ? float4(WaterReflectance(toEyeN, roughness).xxx, 0) : float4(reflectance, blendRoughness);
     g_Material[id] = float4(saturate(specularColor), translucency);
     g_Lobe[id] = float4(saturate(translucency * translucencyScale), F0, anisotropy, roughness);
 }

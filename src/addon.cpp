@@ -297,6 +297,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     const bool encode = hdr::beforeDraw(context, call, shader);
     ray_tracing::note(context, call, shader);
     atmosphere::note(context, call, shader);
+    rain::note(context, call, shader);
     indirect_light_pass::note(context, call, shader);
     reflections::note(context, call, shader);
     forward_surfaces::note(context, shader);
@@ -616,6 +617,8 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
         upscaler::executing(native(list), secondary->get_native());
         // Before the kick: the ray-traced scene's plane and the guides take the sea when its list ran.
         sea::executing(native(list), secondary->get_native());
+        // After the sea, which has no puddles, and before the kick, whose rays read the G-buffer.
+        rain::executing(native(list), secondary->get_native());
         ray_tracing::executing(native(list), secondary->get_native());
         // After the global illumination's wait: the point and spot lights read their shadows.
         local_lights::executing(native(list), secondary->get_native());
@@ -631,6 +634,7 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     ray_tracing::recorded(list->get_native(), secondary->get_native());
     local_lights::recorded(list->get_native(), secondary->get_native());
     sea::recorded(list->get_native(), secondary->get_native());
+    rain::recorded(list->get_native(), secondary->get_native());
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
     relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
@@ -647,6 +651,7 @@ void onDestroyCommandList(command_list* list)
     ray_tracing::forget(list->get_native());
     local_lights::forget(list->get_native());
     sea::forget(list->get_native());
+    rain::forget(list->get_native());
     forward_surfaces::forget(list->get_native());
     relief_target::forget(list->get_native());
 }

@@ -20,6 +20,7 @@
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
+#include "features/rain/puddles.hpp"
 #include "features/sea/sea.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
@@ -370,10 +371,11 @@ void makeGuides(ID3D11ShaderResourceView* depth, const SceneConstants& scene, fl
     parameters.isReflecting = isReflecting;
     const auto seaDepth = sea::surfaceDepth(width, height);
     parameters.hasSea = seaDepth != nullptr;
+    const auto puddles = rain::puddles::mask(width, height);
     check(write(immediate.Get(), guideParameters.Get(), parameters), "Writing the Ray Reconstruction guides' constants");
 
     ID3D11ShaderResourceView* inputs[]{depth, normals.Get(), hasAlbedo ? albedo.Get() : nullptr, specular.Get(), tables.fresnel.Get(), tables.materials.Get(),
-        seaDepth.Get(), tables.lobe.Get()};
+        seaDepth.Get(), tables.lobe.Get(), puddles.Get()};
     ID3D11UnorderedAccessView* outputs[]{guideNormals.access.Get(), guideDiffuse.access.Get(), guideSpecular.access.Get(), guideMaterial.access.Get(),
         guideLobe.access.Get(), materialSpecular.access.Get(), specularTable.access.Get()};
     immediate->CSSetShader(guideShader.Get(), nullptr, 0);

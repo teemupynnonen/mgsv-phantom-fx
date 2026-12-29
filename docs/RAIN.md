@@ -26,7 +26,7 @@ ideas that can improve it, and what has been built.
    game draws it) and before the HUD, so the UI stays clean. Settings: density, streak
    length, fall speed and brightness. They follow the game's rainy weather and fade in
    and out over about a second.
-2. **Wet ground and puddles.**
+2. **Wet ground and puddles (first version implemented, see below).**
    Bias puddles to low, flat terrain using the terrain height atlas, darken wet
    albedo, lower roughness, flatten the normal inside puddles and add expanding ring
    normals where drops land. Can live in `terrain_material.hlsli` (for the ground
@@ -78,7 +78,38 @@ scene is nearer. Density sets the instance count: 20,000 at 1x, 60,000 at 3x.
 - Rain falls through roofs: a drop is hidden behind geometry, not under it.
 - The wind is fixed, not the game's.
 
-### Files
+## 2. Puddles: how they are built
+
+`puddles.*` blends one full-screen pass into the G-buffer: the albedo darkens, the normal turns
+to the world's up, the roughness falls to 0.08 and the specular intensity rises to 1. The
+material index and the alphas stay the game's.
+
+- **When.** On the immediate context, before the list with the main view's indirect upscale
+  (`GamePass::IndirectUpscale`). The ray tracing's kick reads the G-buffer before that same
+  list runs, so a draw recorded inside the list would be too late for the rays. It runs after
+  `sea::executing`, whose depth leaves the add-on's sea without puddles.
+- **Where.** Level ground, by the G-buffer's normals averaged over 0.8 m of ground, which takes
+  the texture's stones out. The depth's own slope is one value a triangle, and it cut the
+  pools along the terrain mesh's edges (seen in game, 2026-12-29). World-space noise picks the pools, and their
+  waterline falls as the ground soaks. They fade out between 120 and 220 m.
+- **Not on plants.** Grass, bushes and leaves are the specular target's material 43; grass
+  blades mirrored the sky without this (seen in game, 2026-12-29).
+- **Not under roofs.** The fog pass's top-down rain cover (`inInterruptTexture`), placed by its
+  `cPSMaterial` `c4`, both noted at that pass. It spans some 33 m around the camera; farther
+  ground counts as open, so a puddle under a distant roof fades as the camera comes near.
+- **Not on objects.** Moving meshes are red in the velocity `MotionBlurCameraVelocity` reads
+  (`t3`). Crates and other small tops have the ground fall away around them.
+- **Reflection.** The game's ground materials reflect next to nothing, so the pools read as
+  shadows. The pass also writes how much of a pixel is water (`puddles::mask`), and the guides
+  (`guides.cs.hlsl`) give that share water's own reflectance, as they do the sea.
+- **How long.** `wetnessAfter`: full after 30 s of rain, dry 90 s after it.
+- **Settings.** `rain_puddles`, `rain_puddle_amount`. The streaks have their own switch, `rain_streaks`,
+  off by default.
+
+Left for later: puddles lie on wide flat rocks and roofs, and by noise rather than in the
+terrain's hollows; the water has no rings; and a ray that hits the ground sees it dry.
+
+## Files
 
 - `src/features/rain/settings.{hpp,cpp}` – `Rain` settings and menu description:
   `rain`, `rain_density`, `rain_length`, `rain_speed`, `rain_brightness`.
@@ -86,9 +117,11 @@ scene is nearer. Density sets the instance count: 20,000 at 1x, 60,000 at 3x.
   state save/restore, constants and the draw.
 - `src/features/rain/shaders/` – the streaks' vertex and pixel shaders, and the
   constants they share.
+- `src/features/rain/puddles.{hpp,cpp}`, `shaders/puddles.ps.hlsl` – the puddles.
+- `src/features/rain/saved_state.hpp` – the game's bindings, put back after a draw.
 - `src/features/rain/rain_shaders.hpp` – precompiled shader table.
 
-### Verification
+## Verification
 
 - Build and `ctest` (including the settings round-trip test, which now covers the
   Rain keys).

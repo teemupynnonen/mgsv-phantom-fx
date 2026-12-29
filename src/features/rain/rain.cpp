@@ -3,7 +3,9 @@
 #include "clock.hpp"
 #include "camera.hpp"
 #include "d3d11_helpers.hpp"
+#include "features/rain/puddles.hpp"
 #include "features/rain/rain_shaders.hpp"
+#include "features/rain/saved_state.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
@@ -34,8 +36,6 @@ using Microsoft::WRL::ComPtr;
 using game_constants::SceneConstants;
 using game_shaders::GamePass;
 
-// The overlay's own slots: a constant buffer at b8 in both stages and the scene depth at t8.
-constexpr UINT ConstantsSlot = 8, DepthSlot = 8;
 // Drops drawn at density 1, and the most at density 3.
 constexpr float BaseDrops = 20000.0f, MaxDrops = 60000.0f;
 
@@ -128,68 +128,6 @@ bool ensurePipeline()
         return false;
     }
 }
-
-// The bindings the overlay changes, the game's put back when this goes out of scope.
-class SavedState
-{
-public:
-    explicit SavedState(ID3D11DeviceContext* context) : context(context)
-    {
-        context->IAGetInputLayout(layout.GetAddressOf());
-        context->IAGetPrimitiveTopology(&topology);
-        context->VSGetShader(vertex.GetAddressOf(), nullptr, nullptr);
-        context->VSGetConstantBuffers(ConstantsSlot, 1, vertexConstants.GetAddressOf());
-        context->PSGetShader(pixel.GetAddressOf(), nullptr, nullptr);
-        context->PSGetShaderResources(DepthSlot, 1, depth.GetAddressOf());
-        context->PSGetConstantBuffers(ConstantsSlot, 1, constants.GetAddressOf());
-        context->OMGetBlendState(blend.GetAddressOf(), blendFactor, &sampleMask);
-        context->OMGetDepthStencilState(depthState.GetAddressOf(), &stencilReference);
-        context->OMGetRenderTargets(TargetCount, targets, depthView.GetAddressOf());
-        context->RSGetState(rasterizer.GetAddressOf());
-    }
-
-    ~SavedState()
-    {
-        context->IASetInputLayout(layout.Get());
-        context->IASetPrimitiveTopology(topology);
-        context->VSSetShader(vertex.Get(), nullptr, 0);
-        context->VSSetConstantBuffers(ConstantsSlot, 1, vertexConstants.GetAddressOf());
-        context->PSSetShader(pixel.Get(), nullptr, 0);
-        context->PSSetShaderResources(DepthSlot, 1, depth.GetAddressOf());
-        context->PSSetConstantBuffers(ConstantsSlot, 1, constants.GetAddressOf());
-        context->OMSetBlendState(blend.Get(), blendFactor, sampleMask);
-        context->OMSetDepthStencilState(depthState.Get(), stencilReference);
-        context->OMSetRenderTargets(TargetCount, targets, depthView.Get());
-        context->RSSetState(rasterizer.Get());
-
-        for (auto* target : targets)
-            if (target) target->Release();
-    }
-
-    SavedState(const SavedState&) = delete;
-    SavedState& operator=(const SavedState&) = delete;
-
-private:
-    static constexpr UINT TargetCount = D3D11_SIMULTANEOUS_RENDER_TARGET_COUNT;
-
-    ID3D11DeviceContext* context;
-
-    ComPtr<ID3D11InputLayout> layout;
-    D3D11_PRIMITIVE_TOPOLOGY topology{};
-    ComPtr<ID3D11VertexShader> vertex;
-    ComPtr<ID3D11Buffer> vertexConstants;
-    ComPtr<ID3D11PixelShader> pixel;
-    ComPtr<ID3D11ShaderResourceView> depth;
-    ComPtr<ID3D11Buffer> constants;
-    ComPtr<ID3D11BlendState> blend;
-    float blendFactor[4]{};
-    UINT sampleMask{};
-    ComPtr<ID3D11DepthStencilState> depthState;
-    UINT stencilReference{};
-    ID3D11RenderTargetView* targets[TargetCount]{};
-    ComPtr<ID3D11DepthStencilView> depthView;
-    ComPtr<ID3D11RasterizerState> rasterizer;
-};
 
 void drawStreaks(ID3D11DeviceContext* context) noexcept
 {
@@ -327,6 +265,7 @@ void attach(ID3D11Device* gameDevice) noexcept
 {
     std::lock_guard lock(resourceMutex);
     device = gameDevice;
+    puddles::attach(gameDevice);
     if (latch.latest().isRunning) ensurePipeline();
 }
 
@@ -334,6 +273,7 @@ void detach() noexcept
 {
     isRunning = false;
     amount = 0;
+    puddles::detach();
     {
         std::lock_guard lock(resourceMutex);
         streakVertex.Reset();
@@ -381,10 +321,12 @@ void present() noexcept
     const auto sky = weather::state();
     const bool rainy = current.isRunning && current.settings.on && sky.available && sky.requested && *sky.requested == weather::Type::Rainy;
     float showing = amount.load(std::memory_order_relaxed);
-    const float target = rainy ? 1.0f : 0.0f;
+    const bool falling = rainy && current.settings.streaks;
+    const float target = falling ? 1.0f : 0.0f;
     showing += (target - showing) * std::min(static_cast<float>(elapsed / 0.8), 1.0f);
-    if (!rainy && showing < 0.002f) showing = 0.0f;
+    if (!falling && showing < 0.002f) showing = 0.0f;
     amount = showing;
+    puddles::present(current.settings, current.isRunning && current.settings.on, rainy, static_cast<float>(elapsed));
 
     if (!weather::isGamePaused())
     {
@@ -398,6 +340,7 @@ Health health()
 {
     if (!latch.latest().isRunning) return {};
     if (hasPipelineFailed.load(std::memory_order_relaxed)) return Health::unavailable("Rain is unavailable (see PhantomFX.log).");
+    if (puddles::hasFailed()) return Health::unavailable("Puddles are unavailable (see PhantomFX.log).");
 
     return {};
 }
@@ -409,6 +352,8 @@ void targetsBound(UINT count, ID3D11RenderTargetView* const* targets, ID3D11Dept
     try
     {
         if (!isGBuffer(count, targets, depth)) return;
+
+        puddles::targetsBound(targets);
 
         const auto resource = resourceOf(depth);
         if (!resource) return;
@@ -426,7 +371,8 @@ void targetsBound(UINT count, ID3D11RenderTargetView* const* targets, ID3D11Dept
 
 void bufferMapped(ID3D11Resource* buffer, const void* data) noexcept
 {
-    if (!data || !isRunning.load(std::memory_order_relaxed) || amount.load(std::memory_order_relaxed) <= 0.0f) return;
+    if (!data || !isRunning.load(std::memory_order_relaxed)) return;
+    if (amount.load(std::memory_order_relaxed) <= 0.0f && !puddles::isShowing()) return;
 
     D3D11_RESOURCE_DIMENSION dimension{};
     buffer->GetType(&dimension);
@@ -457,6 +403,24 @@ void bufferUnmapped(ID3D11Resource* buffer) noexcept
     mainCamera = scene;
 }
 
+void note(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
+{
+    if (!puddles::isShowing() || call.indexed) return;
+
+    const auto* row = shader.row();
+    if (!row) return;
+    if (row->pass == GamePass::FogPass) return puddles::noteFogPass(context);
+    if (row->pass == GamePass::CameraVelocity) return puddles::noteMovingMeshes(context);
+    if (row->pass != GamePass::IndirectUpscale || call.count != 3) return;
+
+    std::optional<SceneConstants> camera;
+    {
+        std::lock_guard lock(cameraMutex);
+        camera = mainCamera;
+    }
+    puddles::note(context, camera);
+}
+
 bool afterDrawWanted(game_shaders::DrawnShader& shader) noexcept
 {
     if (!isRunning.load(std::memory_order_relaxed) || amount.load(std::memory_order_relaxed) <= 0.001f) return false;
@@ -476,5 +440,20 @@ void afterDraw(ID3D11DeviceContext* context, game_shaders::DrawnShader& shader) 
     if (!afterDrawWanted(shader)) return;
 
     drawStreaks(context);
+}
+
+void recorded(std::uint64_t into, std::uint64_t from) noexcept
+{
+    puddles::recorded(into, from);
+}
+
+void forget(std::uint64_t contextOrList) noexcept
+{
+    puddles::forget(contextOrList);
+}
+
+void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
+{
+    puddles::executing(context, list);
 }
 }

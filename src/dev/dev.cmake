@@ -13,6 +13,9 @@ endif()
 # The clouds' shader is watched in this checkout and swapped in when saved.
 set_source_files_properties(src/features/clouds/clouds.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_CLOUDS_HLSL=\"${hot_source}/src/features/clouds/clouds.hlsl\";PHANTOM_FX_CLOUD_SHADOW_HLSL=\"${hot_source}/src/features/clouds/cloud_shadow.hlsl\"")
 
+# The puddles' shader likewise.
+set_source_files_properties(src/features/rain/puddles.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_PUDDLES_HLSL=\"${hot_source}/src/features/rain/shaders/puddles.ps.hlsl\"")
+
 # The ground relief's shaders likewise.
 set_source_files_properties(src/features/terrain_parallax/terrain_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_TERRAIN_HLSL=\"${hot_source}/src/features/terrain_parallax/shaders/terrain.ps.hlsl\";PHANTOM_FX_TERRAIN_NEAR_HLSL=\"${hot_source}/src/features/terrain_parallax/shaders/terrain_near.ps.hlsl\"")
 
