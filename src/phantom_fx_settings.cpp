@@ -255,6 +255,13 @@ bool isLightingAsStep(const Settings& settings)
     return asLightingStep(settings) == settings;
 }
 
+Settings withDependencies(Settings settings)
+{
+    if (settings.hdr.on) settings.colorPrecision.on = true;
+
+    return settings;
+}
+
 Settings firstLaunchSettings()
 {
     Settings settings{.upscaling = {.mode = upscaler::Mode::Quality}};
@@ -332,7 +339,7 @@ Settings loadSettings(const std::filesystem::path& path)
     std::ifstream input(path);
     if (!input)
     {
-        if (!std::filesystem::exists(path)) return firstLaunchSettings();
+        if (!std::filesystem::exists(path)) return withDependencies(firstLaunchSettings());
 
         throw std::runtime_error("Cannot read the Phantom FX settings.");
     }
@@ -376,7 +383,7 @@ Settings loadSettings(const std::filesystem::path& path)
         settings.directLighting.selfLit = strength > 0;
     }
 
-    return settings;
+    return withDependencies(settings);
 }
 
 #if PHANTOM_FX_DEV_TOOLS
@@ -387,7 +394,7 @@ Settings withLine(Settings settings, std::string_view key, std::string_view valu
     IniReader reader(values);
     describe(settings, reader);
 
-    return settings;
+    return withDependencies(settings);
 }
 
 std::string iniText(const Settings& settings)
@@ -402,7 +409,8 @@ std::string iniText(const Settings& settings)
 
 void saveSettings(const std::filesystem::path& path, const Settings& settings)
 {
-    if (!inRange(settings)) throw std::runtime_error("Cannot save invalid Phantom FX settings.");
+    const auto resolved = withDependencies(settings);
+    if (!inRange(resolved)) throw std::runtime_error("Cannot save invalid Phantom FX settings.");
 
     auto temporary = path;
     temporary += L".tmp";
@@ -410,7 +418,7 @@ void saveSettings(const std::filesystem::path& path, const Settings& settings)
     {
         std::ofstream output(temporary, std::ios::trunc);
         output.imbue(std::locale::classic());
-        writeDescribed(output, settings);
+        writeDescribed(output, resolved);
         output.close();
         if (!output) throw std::runtime_error("Cannot write the Phantom FX settings.");
 

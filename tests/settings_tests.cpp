@@ -59,7 +59,25 @@ void everySettingSurvivesASaveAndLoad(const fs::path& root)
     saveSettings(path, saved);
     const Settings loaded = loadSettings(path);
 
-    expect(loaded == saved, "Every setting comes back as it was saved.");
+    expect(loaded == withDependencies(saved), "Every setting comes back as it was saved.");
+}
+
+void hdrKeepsColorPrecisionOn(const fs::path& root)
+{
+    const auto path = settingsPath(root);
+    {
+        std::ofstream file(path);
+        file << "hdr=1\ncolor_precision=0\n";
+    }
+    const Settings loaded = loadSettings(path);
+    expect(loaded.hdr.on && loaded.colorPrecision.on, "HDR output keeps 16-bit color precision on.");
+
+    const Settings off{.colorPrecision = {.on = false}};
+    saveSettings(path, off);
+    expect(!loadSettings(path).colorPrecision.on, "With HDR off, 16-bit color precision can be off.");
+
+    saveSettings(path, Settings{.hdr = {.on = true}, .colorPrecision = {.on = false}});
+    expect(loadSettings(path).colorPrecision.on, "Saving with HDR on keeps 16-bit color precision on.");
 }
 
 void unknownKeysAreIgnored(const fs::path& root)
@@ -180,6 +198,7 @@ int main()
         fs::create_directories(root);
         sunAndLampLightChoice();
         everySettingSurvivesASaveAndLoad(root);
+        hdrKeepsColorPrecisionOn(root);
         unknownKeysAreIgnored(root);
         aMissingFileIsAFirstLaunch(root);
         oldPartialFileKeepsOldDefaults(root);

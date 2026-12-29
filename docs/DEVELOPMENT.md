@@ -2515,7 +2515,7 @@ grading, as RenoDX's mods do, and the grading and output follow RenoDX's and Lum
 
 **The float scene in SDR.** On a supported build the scene keeps its light in SDR too (since
 2026-10-30, issue #54) while 16-bit color precision is on (Image, `color_precision=1` by default, a
-restart applies it): all of the below but the swap chain, the light the grading gives back and
+restart applies it; HDR output keeps it on): all of the below but the swap chain, the light the grading gives back and
 the HDR output. With the switch off, SDR keeps the game's own 8-bit scene and dither. In 8 bits,
 smooth fog showed steps of one and two levels, a few of three (measured in a screenshot at
 3840x2160, DLSS Quality); the game hid them with an 8x8 dither before the upscaler, which the

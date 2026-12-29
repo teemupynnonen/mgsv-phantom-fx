@@ -202,17 +202,17 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     State output = State::Working;
     std::string outputMessage;
-    if (wanted.hdr.on != hdr::active())
+    if (wanted.hdr.on && !hdr::active() && hdr::output() == hdr::Output::Unavailable)
+    {
+        output = State::Unavailable;
+        outputMessage = "HDR output is unavailable (see PhantomFX.log).";
+    }
+    else if (wanted.hdr.on != hdr::active())
     {
         output = State::Restart;
         outputMessage = wanted.hdr.on ? "Restart the game to turn HDR on." : "Restart the game to turn HDR off.";
     }
     else if (!wanted.hdr.on) output = State::Off;
-    else if (hdr::output() == hdr::Output::Unavailable)
-    {
-        output = State::Unavailable;
-        outputMessage = "HDR output is unavailable (see PhantomFX.log).";
-    }
     else if (hdr::output() == hdr::Output::Sdr)
     {
         output = State::NotRunning;
@@ -228,7 +228,7 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
         else if (hdr::output() == hdr::Output::Unavailable)
         {
             precision = State::Unavailable;
-            precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";
+            precisionMessage = "HDR output is unavailable (see PhantomFX.log).";
         }
         else
         {
@@ -368,7 +368,7 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     const auto precisionFeature = infoOf<ColorPrecision>();
     add({.id = precisionFeature.menuId, .name = precisionFeature.name, .tech = precisionFeature.tech ? precisionFeature.tech : "",
-            .section = at(precisionFeature.section), .state = precision, .toggle = wanted.hdr.on ? nullptr : &wanted.colorPrecision.on,
+            .section = at(precisionFeature.section), .state = precision, .toggle = &wanted.colorPrecision.on, .toggleEnabled = !wanted.hdr.on,
             .message = precisionMessage},
         {{Pass::HdrEncode, "Encoding the scene"}, {Pass::HdrDecode, "Decoding copies"}, {Pass::HdrGrade, "Grading"}});
 
