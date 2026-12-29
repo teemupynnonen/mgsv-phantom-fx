@@ -5,10 +5,14 @@
 - **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
   its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
   scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
+- **Water and glass reflections no longer smear without DLSS Ray Reconstruction.** FSR and DLSS now get the water and glass surface depth for their motion and a history mask on river water, the sea and glass, so ripples and reflections stay sharp instead of melting into the previous frames.
+- **Reflections cost less to denoise without DLSS Ray Reconstruction.** The reflections and the copy of them the game blends into its shiny surfaces now go through one denoiser together, where each had its own. On an Intel Arc B390 that denoising took as long as tracing them, or longer.
+- **Distant sun shadows agree between direct light and bounce light.** The sun's shadow pass and the visibility rays of bounced light now use one 5 km reach instead of 5 km and 10 km; a blocker between the two ranges no longer shades one and not the other.
 - **Bounce light's cache is now NVIDIA's SHaRC.** Global illumination and reflections reuse light from a cache in the
   world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same. In a WIP measurement
   limited to commit `42ba427` (Intel Arc B390): 6.1% less GPU frame over six Mother Base GI-only views and 7.0% less
   over three Africa all-ray-traced views. Ray tracing now needs a graphics card with 16-bit shader types.
+- **Far trees cost less in the ray-traced scene.** Skinned characters and trees farther than 25 m from the eye are now posed and refitted every other frame, their previous pose standing in between, halving that per-frame work without changing near characters or wind-swayed trees up close.
 - **Ray-traced sun shadows are fast with one sun shadow ray.** The default one-ray trace avoids the multi-ray loop, which made it several milliseconds slower in the shader on Intel Arc.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.

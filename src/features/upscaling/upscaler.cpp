@@ -760,7 +760,7 @@ NVSDK_NGX_Result evaluateDlss(const NVSDK_NGX_D3D11_DLSS_Eval_Params& evaluation
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_MotionVectors, evaluation.pInMotionVectors);
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_TransparencyMask, nullptr);
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_ExposureTexture, evaluation.pInExposureTexture);
-    NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, nullptr);
+    NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, evaluation.pInBiasCurrentColorMask);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Jitter_Offset_X, evaluation.InJitterOffsetX);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Jitter_Offset_Y, evaluation.InJitterOffsetY);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Sharpness, 0.0f);
@@ -771,6 +771,7 @@ NVSDK_NGX_Result evaluateDlss(const NVSDK_NGX_D3D11_DLSS_Eval_Params& evaluation
     for (const char* base : {NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y,
              NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y,
              NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_X, NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_Y,
+             NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_SubrectBase_X, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_SubrectBase_Y,
              NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y})
         NVSDK_NGX_Parameter_SetUI(parameters, base, 0);
     NVSDK_NGX_Parameter_SetUI(parameters, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, evaluation.InRenderSubrectDimensions.Width);
@@ -1340,10 +1341,10 @@ bool upscale(const FxaaPass& pass, const Frame& current)
     inOwnState([&]
     {
         performance::Timed timed(immediate.Get(), performance::Pass::UpscalerInputs);
-        ComPtr<ID3D11ShaderResourceView> glassDepth;
-        if (guides) glassDepth = forward_surfaces::guideReconstruction(immediate.Get(), guides->normalAccess.Get(), ray_tracing::reflectionDistanceAccess(width, height));
+        auto surface = forward_surfaces::upscalerGuides(immediate.Get(), width, height, guides ? guides->normalAccess.Get() : nullptr,
+            guides ? ray_tracing::reflectionDistanceAccess(width, height) : nullptr);
 
-        runInputs(current, reprojection, objectVelocity, linear, sceneBeforeDof.Get(), glassDepth.Get());
+        runInputs(current, reprojection, objectVelocity, linear, sceneBeforeDof.Get(), surface.depth.Get());
         timed.next(performance::Pass::Upscaler);
         if (guides)
         {
@@ -1392,6 +1393,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
             inputs.jitter[0] = current.jitter[0];
             inputs.jitter[1] = current.jitter[1];
             inputs.frameTime = frameTime;
+            inputs.history = surface.history.Get();
             inputs.cameraNear = current.view->nearPlane;
             inputs.cameraFar = current.view->farPlane;
             inputs.verticalFov = static_cast<float>(2 * std::atan(1 / current.view->projection[5]));
@@ -1410,6 +1412,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
             evaluation.pInDepth = depthTarget.texture.Get();
             evaluation.pInMotionVectors = motionTarget.texture.Get();
             evaluation.pInExposureTexture = exposureTexture.Get();
+            evaluation.pInBiasCurrentColorMask = surface.history.Get();
             evaluation.InJitterOffsetX = current.jitter[0];
             evaluation.InJitterOffsetY = current.jitter[1];
             evaluation.InRenderSubrectDimensions = {width, height};

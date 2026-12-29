@@ -2010,7 +2010,8 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Camera.** Reversed-Z with a finite far plane (`FFX_UPSCALE_ENABLE_DEPTH_INVERTED`, not
   infinite); near and far from `m_viewportSize.zw`, the vertical field of view from P11, metres.
   Motion vectors and jitter are DLSS's: render pixels, motion toward the previous frame without the
-  jitter, jitter with y down. There is no reactive mask, as DLSS gets no bias mask.
+  jitter, jitter with y down. FSR's transparency-and-composition mask, and DLSS's bias-current-colour mask, take the
+  forward surfaces' history mask (`forward_surfaces::upscalerGuides`): 1 on water and the sea, the cover on glass.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
@@ -2128,10 +2129,13 @@ the multi-bounce path below, for reflections in reflections and bounced light in
 averages 1, 2 or 4 of them a pixel in either. Both trace the same with or without DLSS Ray Reconstruction; only the
 denoiser changes. With it, it denoises them. Without it, NRD does (`passes/ray_tracing/radiance_denoiser.*`), an instance
 for each on guides they share (`PrepareDenoiseGuides`). An instance stays while its effect runs, whether or not a
-frame has something for it, and a gap restarts its history alone. RELAX's specular denoiser takes the reflections,
-without the specular albedo it would blur (`PrepareReflectionDenoise`), and its specular SH denoiser the reflection
-map: the map's light times how much it blends, with that share and its travel in the SH's second texture, which it
-filters by the same weights. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
+frame has something for it, and a gap restarts its history alone. RELAX's specular SH denoiser takes the reflections,
+without the specular albedo it would blur (`PrepareReflectionDenoise`): `TraceReflections` leaves it off when the
+denoiser runs, and `ApplyReflectionDenoise` multiplies it back. The reflection map goes with them: the map is the same
+rays' light, less of it, so the SH's second texture, which the denoiser filters by the same weights, holds how much it
+blends, that times its travel and that times its light's luminance, and its colour is the reflections' unfiltered-by-albedo
+light, which keeps every channel. Where a blur mixes sky and hits, the map takes the mix's tint. Until 2026-12-29 the map had a
+second denoiser of its own. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
 got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
 packs it). `TraceLampLight` also leaves every lamp's own specular light without shadows, so without noise, and
 `ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. The unshadowed light stays before
@@ -2281,6 +2285,13 @@ light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLa
     same. Blending the albedos too gained no more than repeat runs differ by (0.0074 to 0.0070) and takes three textures, so
     they stay as they are. The gap left to 85% is unexplained; the reflection's noise is the suspect, as neighbouring pixels
     differ by about four times its mean.
+  - **FSR and DLSS without Ray Reconstruction** (`forward_surfaces::upscalerGuides`, `surface_guides.cs.hlsl`). They have no
+    normal, roughness or hit-distance inputs: a water surface's ripples scroll and the sea's waves change its normal without
+    a motion vector matching the shading, and most glass draws no depth. So the same pass gives them the dominating
+    forward surface's depth for their motion, and a history mask (1 on river water and the sea, the cover on glass) that
+    FSR takes as its transparency-and-composition mask and DLSS as its bias-current-colour mask. It is one compute dispatch
+    a frame, on the render size, when the reflections are on. Until 2026-12-29 the depth and mask reached only Ray
+    Reconstruction, through its guides, and water and glass smeared under FSR and DLSS.
   - The glass with `Prim_TppFxGlassMat*` and `tpp3dfw_MetalicBacteriaGlass` are
     no part of this: none drew in 205 F10 records.
 - **Hits** (`HitMaterialOf`, `gi_hit_light.hlsli`). The G-buffer's shaders (`fox3ddf_blin` and its family) take a
@@ -3351,7 +3362,9 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   Each frame with a new snapshot the palettes go up with the frame's other uploads and `Skin`
   (`gi_scene.hlsl`) poses every character's meshes into their rooms, a thread a vertex, as the game's
   skinning shaders do (each weight's bone's 3x4 matrix, the weights scaled to add up to one); the
-  structures are refitted, and built again every 30 frames. The palettes are not the snapshot's: it reads them at the
+  structures are refitted, and built again every 30 frames. Characters within 25 m of the eye are posed and refitted
+  every frame; farther ones take turns every other frame (`CharacterRefitFrames`), their last pose standing
+  between them, a turn missed without a newer snapshot taken at the next. The palettes are not the snapshot's: it reads them at the
   frame's first visibility test, before the game animates the bones for the frame it draws (2026-10-24:
   in the helicopter a lamp's shadow of Snake trailed his moving arms and face; at the kick 10 to 15% of
   the palettes had moved on, every kick in the next game frame). Each main-camera draw of a skinned mesh
@@ -4719,7 +4732,8 @@ at `t14` with `s15`; `cPSMaterial` at `b4`, whose `[0]` holds the normal map's t
   front of the bed takes them too, as it hides the bed. `World > Water caustics` holds the switch and the **Intensity**.
 
 The surfaces take one ray a pixel. Ray Reconstruction sees what the composite added, as the composite runs before the
-exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`).
+exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`). Without Ray
+Reconstruction the upscaler gets that depth and a history mask instead (`forward_surfaces::upscalerGuides`).
 
 ## Depth of field
 

@@ -6,6 +6,7 @@
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/reflections_shaders.hpp"
 #include "features/ray_traced_reflections/surface_shaders.hpp"
+#include "features/sea/sea.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/ray_tracing.hpp"
 #include "performance.hpp"
@@ -26,6 +27,11 @@ constexpr float ClearColor[4]{};
 struct CompositeParameters
 {
     float strength, padding[3];
+};
+
+struct GuideParameters
+{
+    std::uint32_t hasSurfaces, hasSea, padding[2];
 };
 
 // What a deferred context, then its command list, recorded: a surface drawn, into the scene `scene`; the draw that ends the
@@ -57,16 +63,16 @@ std::mutex resourceMutex;
 ComPtr<ID3D11Device> device;
 ComPtr<ID3D11PixelShader> compositeShader;
 ComPtr<ID3D11VertexShader> fullScreenShader;
-ComPtr<ID3D11ComputeShader> guidesShader;
+ComPtr<ID3D11ComputeShader> guidesShader, upscalerGuideShader;
 ComPtr<ID3D11PixelShader> glassShader, colorGlassShader, mirrorShader;
 ComPtr<ID3D11PixelShader> waterShaders[2][2][2]; // [isLayeredRiver][hasTwoChannelNormal][hasRipples] (game_shaders.hpp)
 ComPtr<ID3D11BlendState> surfaceBlend, colorOnly;
 ComPtr<ID3D11DepthStencilState> behindGameDepth;
-ComPtr<ID3D11Buffer> compositeParameters;
+ComPtr<ID3D11Buffer> compositeParameters, upscalerGuideParameters;
 ComPtr<ID3D11ShaderResourceView> lit;      // 1x1, read with a comparison that never passes: no map shadow
 ComPtr<ID3D11SamplerState> litSampler;     // comparison ALWAYS
 Target depthTarget, normalTarget, weightTarget;
-ComputeTexture reflection, forwardShadow;
+ComputeTexture reflection, forwardShadow, historyMask;
 // The scene, as the composite reads it while it draws into it.
 ComPtr<ID3D11Texture2D> sceneCopy;
 ComPtr<ID3D11ShaderResourceView> sceneCopyView;
@@ -88,6 +94,8 @@ bool ensurePipeline()
         compositeParameters = makeConstantBuffer(device.Get(), sizeof(CompositeParameters), "Creating the surfaces' constants");
 
         guidesShader = computeShader(device.Get(), surface_shaders::ReconstructionGuides, "surfaces-guides");
+        upscalerGuideShader = computeShader(device.Get(), surface_shaders::UpscalerGuides, "surfaces-upscaler-guides");
+        upscalerGuideParameters = makeConstantBuffer(device.Get(), sizeof(GuideParameters), "Creating the upscalers' forward-surface guide constants");
 
         // The nearest surface is the last drawn: the game sorts what blends. The weights blend as the game blends the
         // surfaces, so a pane drawn twice weighs as it shows.
@@ -264,6 +272,7 @@ void detach() noexcept
     compositeShader.Reset();
     fullScreenShader.Reset();
     guidesShader.Reset();
+    upscalerGuideShader.Reset();
     glassShader.Reset();
     colorGlassShader.Reset();
     mirrorShader.Reset();
@@ -274,10 +283,11 @@ void detach() noexcept
     colorOnly.Reset();
     behindGameDepth.Reset();
     compositeParameters.Reset();
+    upscalerGuideParameters.Reset();
     lit.Reset();
     litSampler.Reset();
     depthTarget = normalTarget = weightTarget = {};
-    reflection = forwardShadow = {};
+    reflection = forwardShadow = historyMask = {};
     sceneCopy.Reset();
     sceneCopyView.Reset();
     scene.Reset();
@@ -466,19 +476,55 @@ void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
     }
 }
 
-ComPtr<ID3D11ShaderResourceView> guideReconstruction(ID3D11DeviceContext* immediate, ID3D11UnorderedAccessView* normals, ID3D11UnorderedAccessView* hitDistance) noexcept
+UpscalerGuides upscalerGuides(ID3D11DeviceContext* immediate, UINT width, UINT height, ID3D11UnorderedAccessView* normals,
+    ID3D11UnorderedAccessView* hitDistance) noexcept
 {
-    std::lock_guard lock(resourceMutex);
-    if (!std::exchange(hasReflected, false) || !normals || !hitDistance) return nullptr;
+    if (!reflections::isTracingSurfaces()) return {};
 
-    ID3D11ShaderResourceView* inputs[]{normalTarget.texture.view.Get(), weightTarget.texture.view.Get(), reflection.view.Get()};
-    ID3D11UnorderedAccessView* outputs[]{depthTarget.texture.access.Get(), normals, hitDistance};
-    immediate->CSSetShader(guidesShader.Get(), nullptr, 0);
-    immediate->CSSetShaderResources(0, 3, inputs);
-    immediate->CSSetUnorderedAccessViews(0, 3, outputs, nullptr);
-    immediate->Dispatch((weightTarget.texture.width + 7) / 8, (weightTarget.texture.height + 7) / 8, 1);
+    // Their mutexes are not held under resourceMutex.
+    const auto sceneDepth = ray_tracing::surfaceDepth(width, height);
+    const auto seaDepth = sea::surfaceDepth(width, height);
+
+    std::lock_guard lock(resourceMutex);
+    const bool hasSurfaces = std::exchange(hasReflected, false);
+    if (!upscalerGuideShader || !depthTarget.texture.texture || depthTarget.texture.width != width || depthTarget.texture.height != height) return {};
+
+    if (normals || hitDistance)
+    {
+        if (!hasSurfaces || !normals || !hitDistance) return {};
+
+        ID3D11ShaderResourceView* inputs[]{normalTarget.texture.view.Get(), weightTarget.texture.view.Get(), reflection.view.Get()};
+        ID3D11UnorderedAccessView* outputs[]{depthTarget.texture.access.Get(), normals, hitDistance};
+        immediate->CSSetShader(guidesShader.Get(), nullptr, 0);
+        immediate->CSSetShaderResources(0, 3, inputs);
+        immediate->CSSetUnorderedAccessViews(0, 3, outputs, nullptr);
+        immediate->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
+        immediate->ClearState();
+
+        return {depthTarget.texture.view, nullptr};
+    }
+
+    const bool hasSea = seaDepth != nullptr && sceneDepth != nullptr;
+    if (!hasSurfaces && !hasSea) return {};
+    if (!weightTarget.texture.texture || weightTarget.texture.width != width || weightTarget.texture.height != height) return {};
+
+    if (historyMask.width != width || historyMask.height != height)
+        historyMask = makeComputeTexture(device.Get(), width, height, DXGI_FORMAT_R8_UNORM, "Creating the upscalers' forward-surface mask", SharedWithD3D12);
+
+    GuideParameters parameters{};
+    parameters.hasSurfaces = hasSurfaces ? 1u : 0u;
+    parameters.hasSea = hasSea ? 1u : 0u;
+    if (FAILED(write(immediate, upscalerGuideParameters.Get(), parameters))) return {};
+
+    ID3D11ShaderResourceView* inputs[]{normalTarget.texture.view.Get(), weightTarget.texture.view.Get(), sceneDepth.Get(), seaDepth.Get()};
+    ID3D11UnorderedAccessView* outputs[]{depthTarget.texture.access.Get(), historyMask.access.Get()};
+    immediate->CSSetShader(upscalerGuideShader.Get(), nullptr, 0);
+    immediate->CSSetConstantBuffers(0, 1, upscalerGuideParameters.GetAddressOf());
+    immediate->CSSetShaderResources(0, 4, inputs);
+    immediate->CSSetUnorderedAccessViews(0, 2, outputs, nullptr);
+    immediate->Dispatch((width + 7) / 8, (height + 7) / 8, 1);
     immediate->ClearState();
 
-    return depthTarget.texture.view;
+    return {depthTarget.texture.view, historyMask.texture};
 }
 }
