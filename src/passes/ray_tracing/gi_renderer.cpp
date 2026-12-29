@@ -9,12 +9,14 @@
 #endif
 #include "dev_tools.hpp"
 #include "features/global_illumination/gi_light.hpp"
-#include "features/path_tracing/path_tracing_rays.hpp"
+#include "features/direct_lighting/lamp_rays.hpp"
+#include "features/ray_traced_reflections/reflection_rays.hpp"
 #include "features/ray_traced_shadows/gi_shadow.hpp"
 #include "dev/dev.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/gi_d3d12.hpp"
 #include "passes/ray_tracing/gi_scene.hpp"
+#include "passes/ray_tracing/radiance_denoiser.hpp"
 #include "passes/ray_tracing/light_bins.hpp"
 #include "passes/ray_tracing/scene_contents.hpp"
 #include "features/clouds/clouds.hpp"
@@ -65,11 +67,11 @@ constexpr float DefaultAlbedo = 0.2f;
 // The sun's ray-traced shadows: how much of the sun cut-out geometry without its texture (not copied
 // yet, or a mesh without texture coordinates) blocks beyond the game's shadow map, and how far the rays
 // look for what blocks the sun.
-constexpr float AlphaTestedBlocking = 0.5f, ShadowRayLength = 5000;
+constexpr float AlphaTestedBlocking = 0.5f;
 // How far global illumination's diffuse rays look for a hit with Short rays, metres (LightRayReach in gi_hit_light.hlsli):
 // what lies further out lights little, and the long rays cost the most to trace.
 constexpr std::uint32_t LightRayReach = 100;
-// The light cache's distance and samples last sent to the rays, for the log.
+// The light cache's distance and frames last sent to the rays, for the log.
 std::uint32_t sentCacheReach{};
 float sentCacheSamples{};
 // Diagnostics: the most phases a frame's list times.
@@ -178,8 +180,12 @@ struct State
         FrameBinding binding;
         ID3D12Resource* reflection{};
         ID3D12Resource* shadow{}; // The sun's visibility at the surface, written beside the reflection
+        nrd_common::Camera camera;  // For their denoiser
+        std::uint32_t frameIndex{};
     };
     std::optional<SurfaceTrace> surfaceTrace;
+    // Glass, a mirror or water was drawn since the reflections last needed NRD: the targets alone do not say so.
+    bool hasSeenSurfaces{};
     HANDLE event{};
     std::uint64_t frames{};
 
@@ -203,6 +209,9 @@ struct State
 
     std::unique_ptr<gi_light::Light> light;
     std::unique_ptr<gi_shadow::Shadows> shadows;
+    // NRD for the traced light Ray Reconstruction does not denoise.
+    std::unique_ptr<radiance_denoiser::Guides> denoiseGuides;
+    std::unique_ptr<radiance_denoiser::Denoiser> reflectionDenoiser, lampDenoiser, surfaceDenoiser;
     // Diagnostics (the shadow debug view and probe): the probe, read back when the frame's slot comes
     // round again, and each frame's instances of the game's models.
     ComPtr<ID3D12Resource> probe;
@@ -452,8 +461,8 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
     constants.nearFar = {frame.nearPlane, frame.farPlane, DefaultAlbedo, frame.outputScale};
     constants.counts = {newGeometries, 0, 0, 0};
     constants.shadowRange = {frame.shadowRange[0], frame.shadowRange[1], frame.shadowRange[2], frame.shadowRange[3]};
-    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, ShadowRayLength, 0};
-    constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, 0};
+    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, GI_SUN_SHADOW_DISTANCE, 0};
+    constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, frame.pathTracedReflections ? 1u : 0u};
     constants.rayCone = {2 * std::tan(frame.verticalFov / 2) / static_cast<float>(std::max(frame.height, 1u)), 0, 0, 0};
     constants.jitter = {frame.jitter[0], frame.jitter[1], frame.jitter[2], frame.jitter[3]};
 
@@ -480,7 +489,8 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
             {{light.maskRows[0][0], light.maskRows[0][1], light.maskRows[0][2], light.maskRows[0][3]},
                 {light.maskRows[1][0], light.maskRows[1][1], light.maskRows[1][2], light.maskRows[1][3]},
                 {light.maskRows[2][0], light.maskRows[2][1], light.maskRows[2][2], light.maskRows[2][3]}},
-            {light.maskTile, 0, 0, 0}};
+            {light.maskTile, light.hasOwnRay ? 1u : 0u, 0, 0},
+            {std::bit_cast<std::uint32_t>(light.glow.halfWidth), std::bit_cast<std::uint32_t>(light.glow.alpha), light.glow.model, light.glow.texture}};
     }
     constants.localLightCount = {static_cast<std::uint32_t>(localLights), frame.localLightRays, 0, 0};
     light_bins::fill(constants);
@@ -549,6 +559,11 @@ void start(ID3D11Device* device11, HANDLE sharedFence, bool usesMicromaps)
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
     s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
     if (options.RaytracingTier < D3D12_RAYTRACING_TIER_1_1) throw std::runtime_error("The GPU or its driver cannot trace rays from compute shaders (DXR 1.1).");
+
+    // The light cache's shaders (SHaRC) use 16-bit types.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 types{};
+    s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &types, sizeof(types));
+    if (!types.Native16BitShaderOpsSupported) throw std::runtime_error("The GPU or its driver has no 16-bit shader types.");
 
     const D3D12_COMMAND_QUEUE_DESC queue{D3D12_COMMAND_LIST_TYPE_COMPUTE};
     check(s->device->CreateCommandQueue(&queue, IID_PPV_ARGS(&s->queue)), "Creating the Direct3D 12 queue");
@@ -704,16 +719,13 @@ void logStats(State& s)
 
     const auto value = [&](std::uint32_t counter) { return std::to_string((*counters)[counter]); };
     log("Global illumination's rays: " + value(GI_COUNTER_HITS) + " hits (" + value(GI_COUNTER_NEAR_HITS) + " within 25 cm), "
-        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_VISIBILITY0) + " into the cache, " + value(GI_COUNTER_FULL_BUCKETS)
-        + " without room in it), " + value(GI_COUNTER_VISIBILITY1) + " multibounce rays kept (" + value(GI_COUNTER_MULTIBOUNCE_AWAY)
-        + " of those traced reached the sky), " + value(GI_COUNTER_LIGHTS) + " cache hits lit, " + value(GI_COUNTER_COPIES)
-        + " copies of a surface skipped, " + value(GI_COUNTER_UPDATE_TILES) + " cache tiles updated, " + value(GI_COUNTER_FOLIAGE)
-        + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL) + " without room in the foliage memory), "
-        + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from " + std::to_string(sentCacheReach) + " cells, "
-        + std::to_string(sentCacheSamples) + " samples a cell, as last sent to the rays).");
+        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_BOUNCES_CACHED) + " bounces, the reflections' too, lit by the light cache), "
+        + value(GI_COUNTER_CACHE_HITS_LIT) + " hits lit for the light cache (" + value(GI_COUNTER_CACHE_CELLS) + " cells in use), " + value(GI_COUNTER_COPIES)
+        + " copies of a surface skipped, " + value(GI_COUNTER_FOLIAGE) + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL)
+        + " without room in the foliage memory), " + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from "
+        + std::to_string(sentCacheReach) + " cells, " + std::to_string(sentCacheSamples) + " frames a cell, as last sent to the rays).");
 
-    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a cell's direct light", "a cell's indirect light",
-        "a multibounce", "a ray's light", "a denoised light pixel", "a render pixel"};
+    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a light cache cell", "a ray's light", "a denoised light pixel", "a render pixel"};
     std::string maxima;
     for (std::uint32_t i = 0; i < GI_COUNTER_MAXIMA; ++i)
         maxima += std::string(i ? ", " : "") + MaximumNames[i] + " " + std::to_string(std::bit_cast<float>((*counters)[GI_COUNTER_MAXIMA_FIRST + i]));
@@ -859,7 +871,7 @@ std::pair<std::string, std::string> describeProbe(const State& s, std::span<cons
     // When the terrain rings were last made, and the game's models whose world bounds the ray crosses
     // past the receiver.
     const auto [alongRay, nearest] = s.contents->describeRay({probe.receiver.x, probe.receiver.y, probe.receiver.z}, {probe.ray.x, probe.ray.y, probe.ray.z},
-        ShadowRayLength);
+        GI_SUN_SHADOW_DISTANCE);
     text += std::format("frame {}; ", static_cast<std::uint32_t>(probe.terrain.w)) + alongRay;
     key += std::format("|{}", nearest);
     return {text + "\n" + scene, key};
@@ -1051,6 +1063,34 @@ Result render(Frame& frame)
         s.shadows.reset();
     }
 
+    // Kept while their effects run, whatever this frame has to trace: a lamp coming into view makes nothing anew.
+    const bool keepsReflections = traces.isReflecting && !traces.isForReconstruction, keepsLamps = traces.isDirectLighting && !traces.isForReconstruction;
+    const auto dropDenoiser = [&](auto& denoiser) {
+        if (!denoiser) return;
+
+        waitForAll();
+        denoiser.reset();
+    };
+    const bool fitsGuides = s.denoiseGuides && s.denoiseGuides->width() == frame.width && s.denoiseGuides->height() == frame.height;
+    if (!keepsReflections || !fitsGuides)
+    {
+        dropDenoiser(s.reflectionDenoiser);
+        dropDenoiser(s.surfaceDenoiser);
+    }
+    if (!keepsReflections) s.hasSeenSurfaces = false;
+    if (!keepsLamps || !fitsGuides) dropDenoiser(s.lampDenoiser);
+    if ((!keepsReflections && !keepsLamps) || !fitsGuides) dropDenoiser(s.denoiseGuides);
+    if ((keepsReflections || keepsLamps) && !s.denoiseGuides)
+        s.denoiseGuides = std::make_unique<radiance_denoiser::Guides>(s.device.Get(), frame.width, frame.height);
+    const auto makeDenoiser = [&](auto& denoiser, radiance_denoiser::Signal signal, const char* name) {
+        denoiser = std::make_unique<radiance_denoiser::Denoiser>(s.device.Get(), *s.denoiseGuides, signal);
+        log(std::string("The ") + name + " denoiser at " + std::to_string(frame.width) + "x" + std::to_string(frame.height) + ".");
+    };
+    if (keepsReflections && !s.reflectionDenoiser) makeDenoiser(s.reflectionDenoiser, radiance_denoiser::Signal::Reflections, "reflections'");
+    // Not before there is glass, a mirror or water to denoise: its first frame goes undenoised.
+    if (keepsReflections && s.hasSeenSurfaces && !s.surfaceDenoiser) makeDenoiser(s.surfaceDenoiser, radiance_denoiser::Signal::Surfaces, "forward surfaces'");
+    if (keepsLamps && !s.lampDenoiser) makeDenoiser(s.lampDenoiser, radiance_denoiser::Signal::Lamps, "lamps'");
+
     {
         std::lock_guard lock(probeMutex);
         if (!frame.debugShadows) probeText.clear();
@@ -1105,33 +1145,38 @@ Result render(Frame& frame)
         auto* velocity = (traces.tracesSun || traces.tracesLight) && frame.textures.velocity
             ? openShared(s, s.velocity, frame.textures.velocity, "Opening the velocity").Get()
             : nullptr;
-        // Path tracing's: Ray Reconstruction's guides, the reflections' and the lamps' (path_tracing_rays.hpp).
-        path_tracing_rays::Textures traced;
-        if (traces.tracesReflections || traces.tracesLampLight) traced.guideNormals = openShared(s, s.guideNormals, frame.textures.guideNormals, "Opening the normals guide").Get();
+        // The reflections' and the lamps' guides and outputs (reflection_rays.hpp, lamp_rays.hpp).
+        reflection_rays::Textures reflected;
+        lamp_rays::Textures lamps;
+        if (traces.tracesReflections || traces.tracesLampLight)
+        {
+            if (traces.tracesReflections) reflected.guideNormals = openShared(s, s.guideNormals, frame.textures.guideNormals, "Opening the normals guide").Get();
+            if (traces.tracesLampLight) lamps.guideNormals = openShared(s, s.guideNormals, frame.textures.guideNormals, "Opening the normals guide").Get();
+        }
         if (traces.tracesReflections)
         {
-            traced.guideSpecular = openShared(s, s.guideSpecular, frame.textures.guideSpecular, "Opening the specular albedo guide").Get();
-            traced.reflection = openShared(s, s.reflection, frame.textures.reflection, "Opening the reflections").Get();
-            traced.reflectionDistance = openShared(s, s.reflectionDistance, frame.textures.reflectionDistance, "Opening the reflections' hit distance").Get();
-            traced.reflectionMap = openShared(s, s.reflectionMap, frame.textures.reflectionMap, "Opening the reflection map").Get();
+            reflected.guideSpecular = openShared(s, s.guideSpecular, frame.textures.guideSpecular, "Opening the specular albedo guide").Get();
+            reflected.reflection = openShared(s, s.reflection, frame.textures.reflection, "Opening the reflections").Get();
+            reflected.reflectionDistance = openShared(s, s.reflectionDistance, frame.textures.reflectionDistance, "Opening the reflections' hit distance").Get();
+            reflected.reflectionMap = openShared(s, s.reflectionMap, frame.textures.reflectionMap, "Opening the reflection map").Get();
             if (traces.tracesGlass)
             {
-                traced.surfaceDepth = openShared(s, s.surfaceDepth, frame.textures.surfaceDepth, "Opening the glass's depth").Get();
-                traced.surfaceNormal = openShared(s, s.surfaceNormal, frame.textures.surfaceNormal, "Opening the glass's normals").Get();
-                traced.surfaceReflection = openShared(s, s.surfaceReflection, frame.textures.surfaceReflection, "Opening the glass's reflections").Get();
-                traced.forwardShadow = openShared(s, s.forwardShadow, frame.textures.forwardShadow, "Opening the surfaces' shadow").Get();
+                reflected.surfaceDepth = openShared(s, s.surfaceDepth, frame.textures.surfaceDepth, "Opening the glass's depth").Get();
+                reflected.surfaceNormal = openShared(s, s.surfaceNormal, frame.textures.surfaceNormal, "Opening the glass's normals").Get();
+                reflected.surfaceReflection = openShared(s, s.surfaceReflection, frame.textures.surfaceReflection, "Opening the glass's reflections").Get();
+                reflected.forwardShadow = openShared(s, s.forwardShadow, frame.textures.forwardShadow, "Opening the surfaces' shadow").Get();
             }
         }
         if (traces.tracesLampLight)
         {
-            traced.guideMaterial = openShared(s, s.guideMaterial, frame.textures.guideMaterial, "Opening the material guide").Get();
-            traced.guideLobe = openShared(s, s.guideLobe, frame.textures.guideLobe, "Opening the lobe guide").Get();
-            traced.specularTable = openShared(s, s.specularTable, frame.textures.specularTable, "Opening the game's specular table").Get();
-            if (frame.textures.lampMasks) traced.lampMasks = openShared(s, s.lampMasks, frame.textures.lampMasks, "Opening the masks").Get();
-            traced.lampDiffuse = openShared(s, s.lampDiffuse, frame.textures.lampDiffuse, "Opening the lamps' diffuse light").Get();
-            traced.lampSpecular = openShared(s, s.lampSpecular, frame.textures.lampSpecular, "Opening the lamps' specular light").Get();
+            lamps.guideMaterial = openShared(s, s.guideMaterial, frame.textures.guideMaterial, "Opening the material guide").Get();
+            lamps.guideLobe = openShared(s, s.guideLobe, frame.textures.guideLobe, "Opening the lobe guide").Get();
+            lamps.specularTable = openShared(s, s.specularTable, frame.textures.specularTable, "Opening the game's specular table").Get();
+            if (frame.textures.lampMasks) lamps.lampMasks = openShared(s, s.lampMasks, frame.textures.lampMasks, "Opening the masks").Get();
+            lamps.lampDiffuse = openShared(s, s.lampDiffuse, frame.textures.lampDiffuse, "Opening the lamps' diffuse light").Get();
+            lamps.lampSpecular = openShared(s, s.lampSpecular, frame.textures.lampSpecular, "Opening the lamps' specular light").Get();
         }
-        auto* materialSpecular = traces.isPathTraced
+        auto* materialSpecular = traces.tracesReflections
             ? openShared(s, s.materialSpecular, frame.textures.materialSpecular, "Opening the materials' specular colours").Get()
             : nullptr;
         auto* skyCube = frame.textures.skyCube ? openShared(s, s.skyCube, frame.textures.skyCube, "Opening the sky's cube").Get() : nullptr;
@@ -1190,10 +1235,9 @@ Result render(Frame& frame)
 
             constants.terrainPatchMesh = {static_cast<std::uint32_t>(update.patchMeshIndexOffset), static_cast<std::uint32_t>(update.patchMeshVertexOffset), 0, 0};
         }
-        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
+        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
-        if (traces.tracesSun) s.shadows->fill(constants, frame.ffxShadowDenoiser);
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};
         const auto probePixel = frame.probePixel.value_or(std::array{frame.width / 2, frame.height / 2});
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
@@ -1204,9 +1248,9 @@ Result render(Frame& frame)
         const float cloudTexel = clouds::ShadowExtent / clouds::ShadowSize;
         constants.cloudShadow = {cloudShadow ? std::floor(frame.eye[0] / cloudTexel) * cloudTexel : 0.0f,
             cloudShadow ? std::floor(frame.eye[2] / cloudTexel) * cloudTexel : 0.0f, cloudShadow ? clouds::ShadowExtent : 0.0f, clouds::LayerBase};
-        constants.emission = {frame.emissionScale, frame.emissionCap, 0, 0};
+        constants.emission = {frame.emissionScale, frame.emissionCap, frame.selfLitLights ? 1.0f : 0.0f, 0};
         constants.closestRayFlags = {s.hasMicromapSupport ? GI_RAY_FLAG_FORCE_OMM_2_STATE : 0u, 0, 0, 0};
-        if (traces.isPathTraced)
+        if (frame.selfLitLights)
         {
             const auto emitters = std::min<std::size_t>(update.emitters.size(), GI_MAX_EMITTERS);
             std::copy_n(update.emitters.begin(), emitters, constants.emitters);
@@ -1251,9 +1295,13 @@ Result render(Frame& frame)
             descriptors.outputTexture(binding::ShadowDebug, shadowDebug, DXGI_FORMAT_R8G8B8A8_UNORM);
         }
         if (lightDebug) descriptors.outputTexture(binding::LightDebug, lightDebug, DXGI_FORMAT_R8G8B8A8_UNORM);
-        if (traces.tracesReflections || traces.tracesLampLight) path_tracing_rays::describe(descriptors, traced);
+        if (traces.tracesReflections) reflection_rays::describe(descriptors, reflected);
+        if (traces.tracesLampLight) lamp_rays::describe(descriptors, lamps);
+        if (s.denoiseGuides) s.denoiseGuides->describe(descriptors);
+        for (const auto* denoiser : {s.reflectionDenoiser.get(), s.lampDenoiser.get(), s.surfaceDenoiser.get()})
+            if (denoiser) denoiser->describe(descriptors);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
-        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
+        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow);
         trace::TraceBindings bindings{constants, descriptors, tracesTextures};
         for (auto* each : trace::inOrder())
             if (each->runsIn(traces)) each->bind(traceFrame, bindings);
@@ -1277,8 +1325,9 @@ Result render(Frame& frame)
         constexpr auto Read = D3D12_RESOURCE_STATE_NON_PIXEL_SHADER_RESOURCE, Write = D3D12_RESOURCE_STATE_UNORDERED_ACCESS;
         const std::pair<ID3D12Resource*, D3D12_RESOURCE_STATES> shared[]{{depth, Read}, {normal, Read}, {albedo, Read}, {output, Write},
             {shadow, Write}, {shadowDebug, Write}, {lightDebug, Write}, {velocity, Read}, {terrainPages, Read},
-            {terrainHeights, Read}, {traced.guideNormals, Read}, {traced.guideSpecular, Read}, {traced.reflection, Write}, {traced.reflectionDistance, Write}, {traced.reflectionMap, Write},
-            {traced.guideMaterial, Read}, {traced.guideLobe, Read}, {traced.specularTable, Read}, {traced.lampMasks, Read}, {traced.lampDiffuse, Write}, {traced.lampSpecular, Write}};
+            {terrainHeights, Read}, {reflected.guideNormals ? reflected.guideNormals : lamps.guideNormals, Read}, {reflected.guideSpecular, Read}, {reflected.reflection, Write}, {reflected.reflectionDistance, Write},
+            {reflected.reflectionMap, Write}, {lamps.guideMaterial, Read}, {lamps.guideLobe, Read}, {lamps.specularTable, Read}, {lamps.lampMasks, Read},
+            {lamps.lampDiffuse, Write}, {lamps.lampSpecular, Write}};
         const auto transitionShared = [&](bool toCommon) {
             std::vector<D3D12_RESOURCE_BARRIER> barriers;
             if (toCommon) barriers.push_back(uavBarrier());
@@ -1331,27 +1380,19 @@ Result render(Frame& frame)
         // traces"). The debug views read the sun's rays straight after them, and the scene view has no light passes.
         const bool isAlongsideLight = traces.tracesLight && traces.isForReconstruction && !frame.showScene && !frame.debugShadows;
         const auto alongsideLight = [&] {
-            if (traces.tracesLampLight) path_tracing_rays::dispatchLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.ffxShadowDenoiser);
+            if (traces.tracesLampLight) lamp_rays::dispatchLamps(recorder, frame.width, frame.height);
+            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.sunRays > 1u);
         };
         if (!isAlongsideLight)
         {
-            if (traces.tracesLampLight) path_tracing_rays::recordLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.ffxShadowDenoiser);
+            if (traces.tracesLampLight) lamp_rays::recordLamps(recorder, frame.width, frame.height);
+            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.sunRays > 1u);
         }
         if (frame.debugShadows)
         {
             recorder.mark("debug view and probe");
-            if (frame.ffxShadowDenoiser)
-            {
-                recorder.dispatch(Kernel::DebugShadowsFFX, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadowsFFX, 1, 1);
-            }
-            else
-            {
-                recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadows, 1, 1);
-            }
+            recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
+            recorder.dispatch(Kernel::ProbeShadows, 1, 1);
             recorder.barrier();
             recorder.transition(s.probe.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             list.CopyBufferRegion(s.probeReadback[slot].Get(), 0, s.probe.Get(), 0, sizeof(GIShadowProbe));
@@ -1368,9 +1409,33 @@ Result render(Frame& frame)
             s.light->record(recorder, parity, denoiserCamera(frame, true), slot, lightDebug && frame.lightDebugView == LightDebugView::Validation,
                 isAlongsideLight ? std::function<void()>{alongsideLight} : std::function<void()>{});
 
-        if (traces.tracesReflections) path_tracing_rays::recordReflections(recorder, frame.width, frame.height);
+        if (traces.tracesReflections) reflection_rays::recordReflections(recorder, frame.width, frame.height);
 
-        if (traces.tracesGlass) surfaceTrace = State::SurfaceTrace{slot, frame.width, frame.height, frameBinding, traced.surfaceReflection, traced.forwardShadow};
+        // Without Ray Reconstruction, NRD denoises the reflections and the lamps' light, after both traced.
+        const bool denoisesReflections = traces.tracesReflections && s.reflectionDenoiser, denoisesLamps = traces.tracesLampLight && s.lampDenoiser;
+        if (denoisesReflections || denoisesLamps)
+        {
+            recorder.mark("traced light's denoiser guides", denoisesReflections ? performance::Pass::Reflections : performance::Pass::LampLight);
+            radiance_denoiser::Guides::record(recorder, frame.width, frame.height);
+        }
+        if (denoisesReflections)
+        {
+            recorder.mark("reflections denoise", performance::Pass::Reflections);
+            reflection_rays::recordReflectionDenoisePrepare(recorder, frame.width, frame.height);
+            s.reflectionDenoiser->record(recorder.commands(), denoiserCamera(frame, false), slot, frame.frameIndex);
+            recorder.rebind();
+            reflection_rays::recordReflectionDenoiseApply(recorder, frame.width, frame.height);
+        }
+        if (denoisesLamps)
+        {
+            recorder.mark("lamps denoise", performance::Pass::LampLight);
+            s.lampDenoiser->record(recorder.commands(), denoiserCamera(frame, false), slot, frame.frameIndex);
+            recorder.rebind();
+            lamp_rays::recordLampDenoiseApply(recorder, frame.width, frame.height);
+        }
+
+        if (traces.tracesGlass) surfaceTrace = State::SurfaceTrace{slot, frame.width, frame.height, frameBinding, reflected.surfaceReflection, reflected.forwardShadow,
+                denoiserCamera(frame, false), frame.frameIndex};
 
         if constexpr (DiagnosticLog)
         {
@@ -1444,16 +1509,26 @@ bool traceSurfaces(std::uint64_t waitValue, std::uint64_t signalValue)
     check(s.surfaceAllocators[trace.slot]->Reset(), "Resetting a command allocator");
     check(s.surfaceList->Reset(s.surfaceAllocators[trace.slot].Get(), nullptr), "Resetting the command list");
     auto& list = *s.surfaceList.Get();
+    s.hasSeenSurfaces = true;
     try
     {
-        bindFrame(s, list, trace.binding);
+        const auto bind = [&] { bindFrame(s, list, trace.binding); };
+        bind();
         Recorder recorder(list, s.pipelines, s.dispatchSignature.Get(), s.dispatchArguments.Get());
         auto& marks = s.marks[trace.slot];
         const auto firstMark = static_cast<UINT>(marks.size());
         recorder.marker = timestampMarker(s, list, trace.slot);
+        recorder.rebinder = bind;
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_COMMON, D3D12_RESOURCE_STATE_UNORDERED_ACCESS);
-        path_tracing_rays::recordSurfaceReflections(recorder, trace.width, trace.height);
+        reflection_rays::recordSurfaceReflections(recorder, trace.width, trace.height);
+        if (s.surfaceDenoiser)
+        {
+            reflection_rays::recordSurfaceReflectionDenoisePrepare(recorder, trace.width, trace.height);
+            s.surfaceDenoiser->record(list, trace.camera, trace.slot, trace.frameIndex);
+            recorder.rebind();
+            reflection_rays::recordSurfaceReflectionDenoiseApply(recorder, trace.width, trace.height);
+        }
         recorder.transition(trace.shadow, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.transition(trace.reflection, D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COMMON);
         recorder.mark(nullptr);

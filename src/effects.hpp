@@ -10,7 +10,7 @@ namespace phantom_fx
 {
 // The lighting effects: those the enhancements switch (F1) holds.
 // In a cost measurement's order (performance.hpp): the sea first, so its cost holds the light the other
-// effects give its pixels, then the caustics, a draw of their own; path tracing, the ray-traced shadows and lights before the global illumination,
+// effects give its pixels, then the caustics, a draw of their own; traced reflections and light, the ray-traced shadows and lights before the global illumination,
 // so with it on, their steps give their own cost while its scene stays; the last of them left out takes the
 // scene with it.
 enum class Effect : std::uint8_t
@@ -22,7 +22,8 @@ enum class Effect : std::uint8_t
     Clouds,
     VolumetricFog, // Light shafts
     PhysicalSky,
-    PathTracing,
+    RayTracedReflections,
+    DirectLighting,
     RayTracedShadows,
     RayTracedLights,
     GlobalIllumination,
@@ -42,7 +43,7 @@ constexpr auto AllEffects = [] {
 }();
 
 // The effects that trace rays through the ray-traced scene, which they share.
-constexpr std::array RayTracedEffects{Effect::GlobalIllumination, Effect::RayTracedShadows, Effect::RayTracedLights, Effect::PathTracing};
+constexpr std::array RayTracedEffects{Effect::GlobalIllumination, Effect::RayTracedShadows, Effect::RayTracedLights, Effect::RayTracedReflections, Effect::DirectLighting};
 
 template<class T> struct ByEffect
 {

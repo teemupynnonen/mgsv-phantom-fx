@@ -7,22 +7,26 @@
 // physical one (NVIDIA's EnvBRDFApprox2), Snake's red arm, an 11% white specular of roughness 0.59,
 // reflected 3 to 4 times as much and the sky's light turned it grey. The sea (sea.hpp) is not one of the
 // game's materials: it reflects as water does, all of its light at grazing angles. Where the sky is: no
-// normal and roughness, albedo 0.5, no specular albedo. The specular albedo's alpha is 0 on the sea, which the game's
-// reflection blend leaves to its own reflectance (reflections.hlsl), and on the sky.
+// normal and roughness, albedo 0.5, no specular albedo. The specular albedo's alpha is the G-buffer's roughness, for the
+// game's reflection blend (reflections.hlsl); 0 on the sea, which the blend leaves to its own reflectance, and on the sky.
+// A material the game paints a cube map on (view_reflection.hpp) reflects the rays at the cube map's weight and sharpness
+// besides, so the roughness in the normals' w is the reflection's, and the lobe's w keeps the G-buffer's for the lamps.
+#include "painted_reflections.hlsli"
+
 Texture2D<float> g_Depth : register(t0);
-Texture2D<float4> g_Normal : register(t1);
+Texture2D<float4> g_Normal : register(t1);    // a: how sharp the cube map a *_vr material paints is, from its SRM's blue
 Texture2D<float4> g_Albedo : register(t2);    // Through an sRGB view: linear
 Texture2D<float4> g_Specular : register(t3);  // Roughness, intensity, material, translucency
 Texture2D<float4> g_Fresnel : register(t4);   // g_lut1: u the cosine, v F0
-Texture2D<float4> g_Materials : register(t5); // g_MaterialTexture: u the material, row 0.25 its colour, 0.75 its F0
+Texture2D<float4> g_Materials : register(t5); // g_MaterialTexture: u the material, row 0.25 its colour, 0.75 its F0, and in z how much of the painted cube map it shows
 Texture2D<float> g_SeaDepth : register(t6);   // The sea's depth where it drew (sea::surfaceDepth)
 Texture3D<float4> g_SpecularLobe : register(t7); // g_lut2: x the halfway vector's angle, y the roughness, z the anisotropy
 RWTexture2D<float4> g_NormalRoughness : register(u0);
 RWTexture2D<float4> g_DiffuseAlbedo : register(u1);
 RWTexture2D<float4> g_SpecularAlbedo : register(u2);
 RWTexture2D<float4> g_Material : register(u3); // Path tracing's: rgb the specular colour; a the translucency
-RWTexture2D<float4> g_Lobe : register(u4);     // x the light through the leaves' floor, the translucency times the material's; y F0; z the anisotropy
-RWTexture2D<float4> g_MaterialSpecular : register(u5); // Each material's specular colour at normal incidence, for the rays' hits (HitMaterialOf)
+RWTexture2D<float4> g_Lobe : register(u4);     // x the light through the leaves' floor, the translucency times the material's; y F0; z the anisotropy; w the G-buffer's roughness
+RWTexture2D<float4> g_MaterialSpecular : register(u5); // Each material's specular colour at normal incidence and painted cube-map share, for hits (HitMaterialOf)
 RWTexture2D<float4> g_SpecularTable : register(u6); // g_lut2's slices one below the other, which Direct3D 12's lamps read (direct_light.hlsl)
 
 cbuffer Parameters : register(b0)
@@ -36,6 +40,7 @@ cbuffer Parameters : register(b0)
     uint g_HasTables;
     float g_SkyReflectionFloor; // The sun pass's cPSLight c2.z, the frame before
     uint g_HasSea;
+    uint g_IsReflecting;       // The reflections are traced: the *_vr materials' cube map is left out
 };
 
 // The texel a point sampler takes at (u, v), as the sun pass reads the material table.
@@ -78,7 +83,11 @@ void main(uint2 id : SV_DispatchThreadID)
     if (any(id >= g_Size)) return;
 
     if (g_HasTables && id.y == 0 && id.x < 256)
-        g_MaterialSpecular[uint2(id.x, 0)] = float4(g_Materials.Load(int3(id.x, 0, 0)).rgb * FresnelAt(1, g_Materials.Load(int3(id.x, 1, 0)).x), 1);
+    {
+        const float4 color = g_Materials.Load(int3(id.x, 0, 0));
+        const float4 row = g_Materials.Load(int3(id.x, 1, 0));
+        g_MaterialSpecular[uint2(id.x, 0)] = float4(color.rgb * FresnelAt(1, row.x), row.z);
+    }
     if (g_HasTables && id.x < 64 && id.y < 256) g_SpecularTable[id] = g_SpecularLobe.Load(int4(id.x, id.y % 16, id.y / 16, 0));
 
     float depth = g_Depth.Load(int3(id, 0));
@@ -111,6 +120,7 @@ void main(uint2 id : SV_DispatchThreadID)
     float3 specularColor = specular.y;
     float3 reflected = specular.y * max(0.04, g_SkyReflectionFloor);
     float F0 = 0.04, anisotropy = 0;
+    float shown = 0;
     float translucencyScale = 0; // The material's (its table's row 0.25, w)
     if (g_HasTables)
     {
@@ -118,6 +128,7 @@ void main(uint2 id : SV_DispatchThreadID)
         float4 row = PointAt(g_Materials, specular.z, 0.75);
         F0 = row.x;
         anisotropy = row.w;
+        shown = row.z;
         specularColor = specular.y * color.rgb;
         reflected = specularColor * FresnelAt(toEyeN, max(F0, g_SkyReflectionFloor));
         translucencyScale = color.w;
@@ -126,9 +137,21 @@ void main(uint2 id : SV_DispatchThreadID)
     bool isSea = g_HasSea && g_SeaDepth.Load(int3(id, 0)) == depth;
     // The sea's translucency holds its sparkles (features/sea, surface.hlsl's Sparkle), not light through leaves.
     float translucency = isSea ? 0 : specular.w;
-    g_NormalRoughness[id] = float4(world, roughness);
+    float3 reflectance = saturate(reflected * ((1 - roughness) * 0.5));
+    float reflectionRoughness = roughness;
+    if (g_IsReflecting && !isSea && shown > 0)
+    {
+        float sharpness = g_Normal.Load(int3(id, 0)).w;
+        float3 painted = PaintedReflectance(specularColor, F0, shown, sharpness);
+        // One ray for both: as sharp as the one that reflects more of it.
+        float share = dot(painted, 1) / max(dot(painted + reflectance, 1), 1e-5);
+        reflectionRoughness = lerp(roughness, min(roughness, PaintedRoughness(sharpness)), share);
+        reflectance = saturate(reflectance + painted);
+    }
+
+    g_NormalRoughness[id] = float4(world, reflectionRoughness);
     g_DiffuseAlbedo[id] = float4(g_HasAlbedo ? g_Albedo.Load(int3(id, 0)).rgb : 0.5, 1);
-    g_SpecularAlbedo[id] = float4(isSea ? WaterReflectance(toEyeN, roughness) : saturate(reflected * ((1 - roughness) * 0.5)), isSea ? 0 : 1);
+    g_SpecularAlbedo[id] = isSea ? float4(WaterReflectance(toEyeN, roughness).xxx, 0) : float4(reflectance, max(roughness, 1.0 / 255));
     g_Material[id] = float4(saturate(specularColor), translucency);
-    g_Lobe[id] = float4(saturate(translucency * translucencyScale), F0, anisotropy, 0);
+    g_Lobe[id] = float4(saturate(translucency * translucencyScale), F0, anisotropy, roughness);
 }

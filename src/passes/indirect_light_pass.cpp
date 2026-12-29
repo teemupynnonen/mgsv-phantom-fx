@@ -4,7 +4,7 @@
 #include "features/ambient_occlusion/gtvbao.hpp"
 #include "features/global_illumination/light_combine.hpp"
 #include "features/indirect_light/ssgi.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
@@ -350,12 +350,12 @@ bool drawResolveForGlobal(ID3D11DeviceContext* context, const ui_redirect::DrawC
 
     std::lock_guard lock(resourceMutex);
     if (!ensurePipeline()) return false;
-    // Path tracing's sun pass has no sky reflection and its reflections are traced, so its specular light is left as it is.
-    const bool dimsSpecular = !ray_tracing::isPathTracing();
+    // With traced reflections the sun pass has no sky reflection, so the specular light is left as it is.
+    const bool dimsSpecular = !reflections::isReflecting();
     if (!light_combine::combine(context, diffuse.Get(), specular.Get(), light, depth.Get(), size, dimsSpecular, diffuseWithLight, occludedSpecular))
         return false;
-    // Path tracing's reflections join the specular light after its occlusion: the rays already occlude them.
-    auto* specularWithReflections = path_tracing::addReflections(context, occludedSpecular.view.Get(), size);
+    // Traced reflections join the specular light after its occlusion: the rays already occlude them.
+    auto* specularWithReflections = reflections::addReflections(context, occludedSpecular.view.Get(), size);
 
     context->PSGetShaderResources(OcclusionSlot, 1, gameOcclusion.GetAddressOf());
     if (composition.showGlobalIllumination)

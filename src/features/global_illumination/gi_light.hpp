@@ -5,13 +5,14 @@
 #include "passes/ray_tracing/shaders/gi_shared.h"
 
 #include <d3d12.h>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <optional>
 
 // The global illumination's indirect light on its Direct3D 12 device (docs/DEVELOPMENT.md, "Global
 // illumination", "Light"): a ray a pixel of a grid half the render size each way, its hits lit afresh,
-// its bounce from the two-level hash grid cache, NRD's denoiser, then the render size
+// its bounce from the light cache (NVIDIA's SHaRC), NRD's denoiser, then the render size
 // (gi_light.hlsl), with their memory at one render size. For DLSS Ray Reconstruction, which denoises
 // itself, a sample a render pixel and no denoiser.
 namespace phantom_fx::gi_light
@@ -27,9 +28,9 @@ public:
     UINT height() const { return renderHeight; }
     bool isPerRenderPixel() const { return !denoiser; }
 
-    // The light's and the hash grid's constants; `verticalFov` in radians, `maxSamples` the samples a cell averages
-    // over (Diagnostics).
-    void fill(gi::GIFrameConstants& constants, float verticalFov, std::uint32_t parity, float maxSamples) const;
+    // The light's and the light cache's constants; `verticalFov` in radians, `cacheFrames` the frames a cell averages
+    // over (Diagnostics). Once a traced frame: it tells from the last one's eye whether the cache starts over.
+    void fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames);
     // Its views in the frame's tables.
     void describe(gi_d3d12::Descriptors& descriptors, std::uint32_t parity) const;
     // The passes, from the rays to the light in the output (u0), on the frame slot's room (`frameSlot`), with
@@ -40,6 +41,9 @@ public:
         bool isValidationShown, const std::function<void()>& alongsideRays = {});
 
 private:
+    // Light pixels across the block a cache path starts from.
+    std::uint32_t cachePathStride() const;
+
     UINT renderWidth, renderHeight, lightWidth, lightHeight;
     std::uint32_t rayCount;
     // None for Ray Reconstruction.
@@ -53,12 +57,13 @@ private:
     gi_d3d12::ComPtr<ID3D12Resource> viewZ[2], normalRoughness, motion, noisy[2], denoised[2], partial, path;
     // Which render pixel of its 2 x 2 each light pixel's sample is from (PrepareGuides), and NRD's validation layer.
     gi_d3d12::ComPtr<ID3D12Resource> pick, validation;
-    gi_d3d12::ComPtr<ID3D12Resource> hash, decay, values, indirectValues, updateTiles, updateValues, updateIndirectValues, visibility,
-        visibilityCells, visibilityQueries, multibounce, lights, packedTiles[2];
+    // The light cache (light_cache.hlsli): its cells' keys, the frame's light into them and their light.
+    gi_d3d12::ComPtr<ID3D12Resource> cacheKeys, cacheAdded, cacheLight;
+    std::optional<std::array<float, 3>> lastEye, pendingEye;
+    bool emptiesCache{};
+    // The first hits TraceLight hands to ShadeLightHits, a light pixel's worth: the hits and their light pixels.
+    gi_d3d12::ComPtr<ID3D12Resource> lightHits, lightHitPixels;
     // The foliage memory (gi_light.hlsl, "Foliage's light by world position").
     gi_d3d12::ComPtr<ID3D12Resource> foliageKeys, foliageTouched, foliageAdded, foliageLight;
 };
-
-// The hash grid's size: 2^12 buckets of 16 tiles, tiles of 8 x 8 cells and three smaller mips.
-constexpr std::uint32_t HashBuckets = 1u << 12, HashTilesPerBucket = 1u << 4, HashTileCellRatio = 8;
 }

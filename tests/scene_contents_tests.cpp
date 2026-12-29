@@ -531,6 +531,58 @@ void characters()
         "A character past the frame's palette budget waits.");
 }
 
+// Far from the eye, characters take turns: each is posed and refitted every other frame; one near the eye
+// is posed and refitted every frame.
+void characterRefitCadence()
+{
+    TestScene scene;
+    const auto soldier = model(Soldier, {mesh(0, 0), mesh(1, 1)}, 1);
+    CharacterInstance firstCharacter = listed(7, Soldier, {true, true});
+    firstCharacter.transform[3] = 100.0f;
+    CharacterInstance secondCharacter = listed(24, Soldier, {true, true});
+    secondCharacter.transform[3] = 100.0f;
+    GameFrame farFrame{.newModels = {soldier}, .characters = {firstCharacter, secondCharacter}};
+    scene.run(farFrame);
+    expect(scene.memory.rebuilt.size() == 2, "New far characters are both built.");
+    const auto first = scene.memory.rebuilt[0], second = scene.memory.rebuilt[1];
+
+    farFrame.newModels.clear();
+    auto update = scene.run(farFrame);
+    expect(scene.memory.refitted == std::vector<BlasId>{first} && scene.memory.rebuilt.empty() && update.skins.size() == 2 && update.palettes.size() == 12,
+        "On the next frame only the first far character is posed and refitted.");
+    update = scene.run(farFrame);
+    expect(scene.memory.refitted == std::vector<BlasId>{second} && update.skins.size() == 2 && update.palettes.size() == 12,
+        "The following frame only the second far character is posed and refitted.");
+    scene.run(farFrame);
+    expect(scene.memory.refitted == std::vector<BlasId>{first}, "The far characters alternate.");
+
+    TestScene nearScene;
+    nearScene.run({.newModels = {soldier}, .characters = {listed(24, Soldier)}});
+    const auto nearBlas = nearScene.structureWith(Use::Refit, 2);
+    const auto nearUpdate = nearScene.run({.characters = {listed(24, Soldier)}});
+    expect(nearScene.memory.refitted == std::vector<BlasId>{nearBlas} && nearUpdate.skins.size() == 2, "A character near the eye is posed and refitted every frame.");
+
+    TestScene missed;
+    CharacterInstance overdue = listed(7, Soldier, {true, true});
+    overdue.transform[3] = 100.0f;
+    GameFrame missedFrame{.newModels = {soldier}, .characters = {overdue}};
+    missed.run(missedFrame);
+    const auto overdueBlas = missed.structureWith(Use::Refit, 2);
+    missedFrame.newModels.clear();
+    for (int frame = 2; frame <= 7; ++frame)
+    {
+        if (frame % 2 == 0)
+        {
+            const auto skipped = missed.run({.hasNewLists = false});
+            expect(skipped.skins.empty() && missed.memory.refitted.empty(), "Without a newer list no character is posed.");
+            continue;
+        }
+        const auto update = missed.run(missedFrame);
+        expect(missed.memory.refitted == std::vector<BlasId>{overdueBlas} && update.skins.size() == 2,
+            "An overdue far character is posed and refitted at the next snapshot, even when its parity frame had none.");
+    }
+}
+
 // Without a newer list the last placements and poses stand: the same instances, no character posed or
 // refitted again.
 void noNewerLists()
@@ -741,6 +793,7 @@ int main()
         textureReplacement();
         textureRelease();
         characters();
+        characterRefitCadence();
         noNewerLists();
         instanceCap();
         terrainRings();

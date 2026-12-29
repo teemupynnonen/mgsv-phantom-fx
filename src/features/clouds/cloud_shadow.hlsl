@@ -12,7 +12,8 @@ float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOOR
     float3 eye = CloudEye();
     float2 centre = CloudShadowCentre(eye);
     float2 xz = centre + (position.xy / ShadowSize - 0.5) * ShadowExtent;
-    float3 start = float3(xz.x, LayerBase, xz.y);
+    float layerBase = CloudLayerBase();
+    float3 start = float3(xz.x, layerBase, xz.y);
 
     // The sun the ground is lit by, which the shadow is read with (gi_common.hlsli, CloudShadowAt): the game keeps it 26 degrees up,
     // where the sky's own sun sets below the horizon. Built along the sky's, the shadows lay far from the clouds that cast them.
@@ -20,7 +21,7 @@ float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOOR
     if (SkyParameters.Load(int3(CloudSunTexel, 0, 0)).a > 0.5) towardsSun = SkyParameters.Load(int3(GroundSunTexel, 0, 0)).xyz;
     // A sun at the horizon would send the ray through the layer for hundreds of kilometres: past this it is treated as set.
     float rise = max(towardsSun.y, 0.1);
-    float pathLength = (LayerTop - LayerBase) / rise;
+    float pathLength = (LayerTop - layerBase) / rise;
     float dt = pathLength / ShadowSteps;
 
     float2 windXZ = CloudWindXZ();

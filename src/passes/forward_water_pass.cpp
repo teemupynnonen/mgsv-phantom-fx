@@ -1,8 +1,8 @@
 #include "passes/forward_water_pass.hpp"
 
 #include "d3d11_helpers.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/water.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/water.hpp"
 #include "features/water_caustics/water_caustics.hpp"
 
 namespace phantom_fx::forward_water_pass

@@ -11,14 +11,20 @@ namespace
 using gi_d3d12::groups;
 using gi_d3d12::Kernel;
 
-constexpr std::uint32_t HashTiles = HashBuckets * HashTilesPerBucket;
-constexpr std::uint32_t CellsPerTile = HashTileCellRatio * HashTileCellRatio + 16 + 4 + 1; // Mips 0 to 3
-constexpr std::uint32_t HashCells = HashTiles * CellsPerTile;
-// Capsaicin's defaults: cells of 32 pixels on screen, no smaller than 10 cm, and 70% of the multibounce rays left
-// out. Its 16 samples a cell are Diagnostics' (fill).
-constexpr float HashCellPixels = 32, HashMinCellSize = 0.1f, DiscardMultibounce = 0.7f;
-// Hits a cell takes its light from each frame (gi_light.hlsl, HashGridCache_QueueLight).
-constexpr std::uint32_t CellSamplesPerFrame = 4;
+// SHaRC's suggested size: 144 MiB in its three buffers.
+constexpr std::uint32_t CacheCells = 1u << 22, CacheCellsPerGroup = 256;
+// Cells of up to 32 render pixels on screen, no smaller than 10 cm.
+constexpr float CacheCellPixels = 32, CacheMinCellSize = 0.1f;
+// SHaRC's compact keys hold 8 bits of a cell's position: past this scale, two cells of one distance could share a key.
+constexpr float CacheMaxSceneScale = 64;
+// They repeat every 256 cells, 25.6 m for the smallest: after a longer jump of the eye than this, metres, a cell kept from
+// before it could pass for one here.
+constexpr float CacheMaxEyeJump = 5;
+// SHaRC sums light in whole steps of 1 / this, rounded down: the light by night is far under its usual 1 / 1000.
+constexpr float CacheRadianceScale = 1e5f;
+constexpr std::uint32_t CacheKeptFrames = 50;
+// A path for each block of 4 x 4 render pixels, as NVIDIA's path tracing sample has it.
+constexpr std::uint32_t CachePathPixels = 4;
 }
 
 Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixel)
@@ -43,46 +49,43 @@ Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixe
         viewZ[i] = denoiserTexture(DXGI_FORMAT_R32_FLOAT, "Creating the light's view depth");
         noisy[i] = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the light's rays");
         denoised[i] = denoiserTexture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the denoised light");
-        packedTiles[i] = buffer(std::uint64_t{HashTiles} * 4, "Creating the packed tiles");
     }
     partial = texture(DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the rays' own light");
-    path = texture(DXGI_FORMAT_R32G32B32A32_UINT, "Creating the rays' bounces");
+    path = texture(DXGI_FORMAT_R32G32_UINT, "Creating the rays' directions");
     pick = denoiserTexture(DXGI_FORMAT_R8_UINT, "Creating the light's samples");
     validation = denoiserTexture(DXGI_FORMAT_R8G8B8A8_UNORM, "Creating the denoiser's validation layer");
 
-    hash = buffer(std::uint64_t{HashTiles} * 4, "Creating the hash grid");
-    decay = buffer(std::uint64_t{HashTiles} * 4, "Creating the hash grid's ages");
-    values = buffer(std::uint64_t{HashCells} * 8, "Creating the hash grid's light");
-    indirectValues = buffer(std::uint64_t{HashCells} * 8, "Creating the hash grid's indirect light");
-    updateTiles = buffer(std::uint64_t{HashTiles} * 4, "Creating the updated tiles");
-    updateValues = buffer(std::uint64_t{HashCells} * 16, "Creating the hash grid's new light");
-    updateIndirectValues = buffer(std::uint64_t{HashCells} * 16, "Creating the hash grid's new indirect light");
-    // Second hits (a ray's bounce) first, then third hits (their cells' multibounce rays), then the distant first
-    // hits that light their cells (TraceLight): a light pixel's worth of room each.
-    visibility = buffer(std::uint64_t{rayCount} * 3 * 16, "Creating the hits");
-    visibilityCells = buffer(std::uint64_t{rayCount} * 3 * 4, "Creating the hits' cells");
-    visibilityQueries = buffer(std::uint64_t{rayCount} * 3 * 4, "Creating the hits' rays");
-    multibounce = buffer(std::uint64_t{rayCount} * 8, "Creating the multibounce weights");
-    lights = buffer(std::uint64_t{rayCount} * 3 * 4, "Creating the hits to light");
+    cacheKeys = buffer(std::uint64_t{CacheCells} * 4, "Creating the light cache");
+    cacheAdded = buffer(std::uint64_t{CacheCells} * 16, "Creating the light cache's new light");
+    cacheLight = buffer(std::uint64_t{CacheCells} * 16, "Creating the light cache's light");
+    lightHits = buffer(std::uint64_t{rayCount} * 16, "Creating the light's hits to shade");
+    lightHitPixels = buffer(std::uint64_t{rayCount} * 4, "Creating the light's hits' pixels");
     foliageKeys = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's keys");
     foliageTouched = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's ages");
     foliageAdded = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 16, "Creating the foliage memory's new light");
     foliageLight = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 8, "Creating the foliage memory's light");
 }
 
-void Light::fill(gi::GIFrameConstants& constants, float verticalFov, std::uint32_t parity, float maxSamples) const
+void Light::fill(gi::GIFrameConstants& constants, float verticalFov, float cacheFrames)
 {
-    const float width = static_cast<float>(renderWidth), height = static_cast<float>(renderHeight);
-    const float scale = std::max(1.0f / height, height / (width * width));
-    const float hashCell = std::tan(verticalFov * HashCellPixels * scale);
-    constants.lightLayout = {lightWidth, lightHeight, rayCount, parity};
-    constants.cellSizes = {0, hashCell, HashMinCellSize, hashCell * HashTileCellRatio};
-    constants.hashCounts = {HashBuckets, HashTiles, HashCells, HashTilesPerBucket};
-    constants.hashTileSizes = {HashTileCellRatio, HashTileCellRatio / 2, HashTileCellRatio / 4, HashTileCellRatio / 8};
-    constants.hashTileCells = {64, 16, 4, 1};
-    constants.hashTileFirstCells = {0, 64, 80, 84};
-    constants.hashMisc = {CellsPerTile, parity, CellSamplesPerFrame, 0};
-    constants.hashSamples = {maxSamples, DiscardMultibounce, maxSamples, static_cast<float>(HashTileCellRatio)};
+    const std::array eye{constants.eye.x, constants.eye.y, constants.eye.z};
+    pendingEye = eye;
+    emptiesCache = lastEye && std::hypot(eye[0] - (*lastEye)[0], eye[1] - (*lastEye)[1], eye[2] - (*lastEye)[2]) > CacheMaxEyeJump;
+
+    // A cell at distance d is between d / 2 and d over the scene scale wide.
+    const float height = static_cast<float>(renderHeight), width = static_cast<float>(renderWidth);
+    const float cellAngle = std::tan(verticalFov * CacheCellPixels * std::max(1.0f / height, height / (width * width)));
+    const float sceneScale = std::min(1.0f / cellAngle, CacheMaxSceneScale);
+    // SHaRC's nearest level is 1: the bias makes its cells the smallest.
+    const float levelBias = 1.0f - std::log2(CacheMinCellSize * sceneScale);
+    constants.lightLayout = {lightWidth, lightHeight, rayCount, 0};
+    constants.lightCacheGrid = {sceneScale, levelBias, CacheRadianceScale, emptiesCache ? 1.0f : 0.0f};
+    constants.lightCache = {CacheCells, static_cast<std::uint32_t>(std::max(cacheFrames, 1.0f)), CacheKeptFrames, cachePathStride()};
+}
+
+std::uint32_t Light::cachePathStride() const
+{
+    return isPerRenderPixel() ? CachePathPixels : CachePathPixels / 2;
 }
 
 void Light::describe(gi_d3d12::Descriptors& d, std::uint32_t parity) const
@@ -96,21 +99,12 @@ void Light::describe(gi_d3d12::Descriptors& d, std::uint32_t parity) const
     d.outputTexture(binding::Light_Denoised.at(0), denoised[0].Get(), DXGI_FORMAT_R16G16B16A16_FLOAT);
     d.outputTexture(binding::Light_Denoised.at(1), denoised[1].Get(), DXGI_FORMAT_R16G16B16A16_FLOAT);
     d.outputTexture(binding::Light_Partial, partial.Get(), DXGI_FORMAT_R16G16B16A16_FLOAT);
-    d.outputTexture(binding::Light_Path, path.Get(), DXGI_FORMAT_R32G32B32A32_UINT);
-    d.outputBuffer(binding::HashGridCache_HashBuffer, hash.Get(), 4, HashTiles);
-    d.outputBuffer(binding::HashGridCache_DecayTileBuffer, decay.Get(), 4, HashTiles);
-    d.outputBuffer(binding::HashGridCache_ValueBuffer, values.Get(), 8, HashCells);
-    d.outputBuffer(binding::HashGridCache_ValueIndirectBuffer, indirectValues.Get(), 8, HashCells);
-    d.outputBuffer(binding::HashGridCache_UpdateTileBuffer, updateTiles.Get(), 4, HashTiles);
-    d.outputBuffer(binding::HashGridCache_UpdateCellValueBuffer, updateValues.Get(), 4, std::uint64_t{HashCells} * 4);
-    d.outputBuffer(binding::HashGridCache_UpdateCellValueIndirectBuffer, updateIndirectValues.Get(), 4, std::uint64_t{HashCells} * 4);
-    d.outputBuffer(binding::HashGridCache_VisibilityBuffer, visibility.Get(), 16, std::uint64_t{rayCount} * 3);
-    d.outputBuffer(binding::HashGridCache_VisibilityCellBuffer, visibilityCells.Get(), 4, std::uint64_t{rayCount} * 3);
-    d.outputBuffer(binding::HashGridCache_VisibilityQueryBuffer, visibilityQueries.Get(), 4, std::uint64_t{rayCount} * 3);
-    d.outputBuffer(binding::HashGridCache_MultibounceInfoBuffer, multibounce.Get(), 8, rayCount);
-    d.outputBuffer(binding::HashGridCache_PackedTileIndexBuffer, packedTiles[now].Get(), 4, HashTiles);
-    d.outputBuffer(binding::HashGridCache_PreviousPackedTileIndexBuffer, packedTiles[last].Get(), 4, HashTiles);
-    d.outputBuffer(binding::HashGridCache_LightBuffer, lights.Get(), 4, std::uint64_t{rayCount} * 3);
+    d.outputTexture(binding::Light_Path, path.Get(), DXGI_FORMAT_R32G32_UINT);
+    d.outputBuffer(binding::LightCache_Keys, cacheKeys.Get(), 4, CacheCells);
+    d.outputBuffer(binding::LightCache_Added, cacheAdded.Get(), 16, CacheCells);
+    d.outputBuffer(binding::LightCache_Light, cacheLight.Get(), 16, CacheCells);
+    d.outputBuffer(binding::Light_Hits, lightHits.Get(), 16, rayCount);
+    d.outputBuffer(binding::Light_HitPixels, lightHitPixels.Get(), 4, rayCount);
     d.outputTexture(binding::Light_LastViewZ, viewZ[last].Get(), DXGI_FORMAT_R32_FLOAT);
     d.outputBuffer(binding::FoliageMemory_Keys, foliageKeys.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
     d.outputBuffer(binding::FoliageMemory_Touched, foliageTouched.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
@@ -132,6 +126,11 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
         if (frame < 250.0) smoothedFrameMilliseconds += (frame - smoothedFrameMilliseconds) / (1.0 + samples);
     }
     lastRecord = now;
+    if (pendingEye)
+    {
+        lastEye = pendingEye;
+        pendingEye.reset();
+    }
 
     const auto lightPixels = [&](Kernel kernel) {
         r.dispatch(kernel, groups(lightWidth, 8), groups(lightHeight, 8));
@@ -141,27 +140,33 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
     r.mark("guides", performance::Pass::GiRays);
     r.dispatch(Kernel::ClearCounters, 1);
     r.barrier();
-    // Tiles nothing touched for 50 frames leave the cache.
-    r.indirect(Kernel::PurgeTiles, GI_COUNTER_PACKED_TILES + 1 - parity, 64);
     // The denoiser's guides, and which render pixel of its 2 x 2 a light pixel samples: none for Ray Reconstruction.
     if (denoiser) lightPixels(Kernel::PrepareGuides);
 
+    // A frame that empties the cache fills none of it: its rays work out their bounces' light themselves.
+    if (!emptiesCache)
+    {
+        r.mark("light cache: paths", performance::Pass::GiRays);
+        const auto stride = cachePathStride();
+        r.dispatch(Kernel::UpdateLightCache, groups(lightWidth, 8 * stride), groups(lightHeight, 8 * stride));
+        r.barrier();
+    }
+    r.mark("light cache: resolve", performance::Pass::GiRays);
+    r.dispatch(Kernel::ResolveLightCache, groups(CacheCells, CacheCellsPerGroup));
+    r.barrier();
+
     r.mark("rays and their hits' light", performance::Pass::GiRays);
     // No barrier between the rays and what runs alongside them: each dispatch's last waves leave most of the GPU
-    // idle, which the others fill. The albedos the rays' hits read are learned after them.
+    // idle, which the others fill. The hits the rays hand off are lit in full waves after them; the albedos the hits
+    // read are learned after that.
     r.dispatch(Kernel::TraceLight, groups(lightWidth, 8), groups(lightHeight, 8));
     if (alongsideRays) alongsideRays();
     r.barrier();
+    r.indirect(Kernel::ShadeLightHits, GI_COUNTER_SHADED_HITS, 64);
     r.dispatch(Kernel::LearnAlbedo, groups(std::uint64_t{groups(lightWidth, 16)} * groups(lightHeight, 16), 64));
     r.barrier();
 
-    r.mark("cache: multibounce rays", performance::Pass::GiRays);
-    r.indirect(Kernel::PopulateMultibounceCells, GI_COUNTER_VISIBILITY0, 32);
-    r.mark("cache: hit lighting (shadow rays)", performance::Pass::GiRays);
-    r.indirect(Kernel::PopulateCells, GI_COUNTER_LIGHTS, 32);
-    r.mark("cache update", performance::Pass::GiRays);
-    r.indirect(Kernel::UpdateTiles, GI_COUNTER_UPDATE_TILES, 1);
-    r.indirect(Kernel::UpdateMultibounceCells, GI_COUNTER_VISIBILITY1, 32);
+    r.mark("foliage memory", performance::Pass::GiRays);
     lightPixels(Kernel::ResolveLight);
     // The foliage memory takes the frame's light; its empty slots return at once.
     r.dispatch(Kernel::UpdateFoliageMemory, groups(GI_FOLIAGE_MEMORY_SLOTS, 64));

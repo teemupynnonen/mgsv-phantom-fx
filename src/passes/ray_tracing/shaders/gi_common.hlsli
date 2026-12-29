@@ -43,8 +43,8 @@ RWStructuredBuffer<uint4> g_GeometryAlbedo : register(u6); // Sums of linear alb
 Texture2D<float4> g_ObjectVelocity : register(t17);
 
 // Path tracing's hits (gi_hit_light.hlsli): each row of the game's material table as its specular colour at normal
-// incidence (the guides' pass, ray_tracing.cpp); and the sky as the game draws it, from every side (sky_capture.hpp),
-// in the same units as the sky's light.
+// incidence in rgb (the guides' pass, ray_tracing.cpp), and the painted cube map's share (row 0.75 z) in alpha; and the
+// sky as the game draws it, from every side (sky_capture.hpp), in the same units as the sky's light.
 Texture2D<float4> g_MaterialSpecular : register(t23);
 TextureCube<float4> g_SkyCube : register(t24);
 Texture2D<float> g_CloudShadow : register(t28); // The sun's transmittance through the clouds, over a square of the world (g_Frame.cloudShadow)
@@ -647,6 +647,68 @@ void MaxDiagnostic(uint counter, float3 value)
 }
 
 // ---- Point and spot lights ----
+// How a lamp made from one of the game's glows looks: its light at a metre, its reach, its lamp's size, which softens its
+// shadows, how far short of it its shadow rays end, metres, and its raw strength for the pre-exposure GI cache.
+struct GlowLook
+{
+    float strength, reach, radius, clearance, bounceStrength;
+};
+
+// The warning beacon keeps its brightness in daylight too, like the radio: its strength is scaled by the frame's output
+// scale so the light stays visible around the beacon in daytime. Its bounce keeps the old raw strength in the GI cache.
+static const GlowLook BeaconLook = {3200.0f, 11.3f, 0.28f, 0.57f, 350.0f};
+static const GlowLook ClaymoreLook = {1.3f, 0.7f, 0.02f, 0.03f, 1.3f};
+// The radio's indicator keeps the brightness it has in a dark room: its strength is scaled by the frame's output scale
+// (g_Frame.nearFar.w, exposure / LightScale) so daylight does not dim it. 150 is about half the old 1.6 at a dark room's
+// output scale of 199. Its bounce keeps the old raw 1.6 strength in the GI cache.
+static const GlowLook RadioLook = {150.0f, 1.1f, 0.03f, 0.05f, 1.6f};
+static const GlowLook NoLook = {0.0f, 0.01f, 0.0f, 0.0f, 0.0f};
+
+// The low halves of the game's path hashes (`glowlights` lists them), for each kind of lamp.
+static const uint BeaconModel = 0x4a5102acu, ClaymoreModel = 0xfb628122u, RadioModel = 0xf4387f77u;
+// The beacon's halo names it by itself: it is drawn towards the eye, so whether it is within reach of its lamp's box changes
+// with the view, and the lamps on moving cranes and distant platforms are in no list of placed models.
+static const uint BeaconHaloTexture = 0x6ea917f4u;
+// A radio's shelf can be taken for what its light sits on.
+static const uint RadioShelfModel = 0xbf393eabu, SmallLightTexture = 0xc89d7fc6u;
+
+bool IsBeacon(uint model, uint texture)
+{
+    return model == BeaconModel || texture == BeaconHaloTexture;
+}
+
+// By the model the glow sits on, or its texture: each kind of lamp has a look of its own. Any other glow gives no light: a claymore's beam sits on none.
+GlowLook LookOf(uint model, uint texture)
+{
+    if (IsBeacon(model, texture)) return BeaconLook;
+    if (model == ClaymoreModel) return ClaymoreLook;
+    if (model == RadioModel || (model == RadioShelfModel && texture == SmallLightTexture)) return RadioLook;
+    return NoLook;
+}
+
+// The frame's light `i`. A glow's arrives as its colour and place, and is made a lamp here. Direct light compensates for
+// exposure so glows stay visible by day; the GI cache keeps raw pre-exposure light so exposure changes do not stale it.
+GILocalLight FrameLight(uint i, bool compensateExposure)
+{
+    GILocalLight light = g_Frame.localLights[i];
+    if (light.glow.x == 0u) return light;
+
+    GlowLook look = LookOf(light.glow.z, light.glow.w);
+    float reach = min(look.reach, light.position.w);
+    light.position.w = reach;
+    float strength = compensateExposure ? look.strength : look.bounceStrength;
+    // The beacons and the radio's small indicator stay visible in daylight: undo the frame's exposure before lighting with them.
+    if (compensateExposure && (IsBeacon(light.glow.z, light.glow.w) || light.glow.z == RadioModel
+        || (light.glow.z == RadioShelfModel && light.glow.w == SmallLightTexture)))
+        strength /= max(g_Frame.nearFar.w, 1e-4f);
+    light.color.rgb *= strength;
+    light.color.w = 1.0f / (reach * reach * reach * reach);
+    light.shape.x = look.clearance;
+    light.falloff.w = look.radius;
+    light.scales.z = look.radius;
+    return light;
+}
+
 // A point or spot light's light reaching `world`, without shadows, as the game's light shaders work it out
 // (Lighting_*_NA, SSLighting2_*), in the sun colour's units, before the surface's cosine: its falloff, a
 // spot's cone, and the game's volume for it; its direction and distance in `toLight` and `lightDistance`. A
@@ -819,7 +881,7 @@ uint ShadowRayTowards(uint light)
 // Whether a hit stops a ray: one towards a light as the game's shadow maps would have it
 // (StopsShadowRay); any other ray passes what the game draws into its shadow maps alone (a stand-in,
 // GI_GEOMETRY_SHADOW_ONLY), as the camera never sees it, and a self-lit mesh while those give no light
-// (g_Frame.emission.x: without path tracing, or with its slider at 0): it would be a black hit.
+// (g_Frame.emission.x: without direct lighting or the reflections): it would be a black hit.
 bool IsShadowOnly(uint instance, uint geometry)
 {
     GIInstanceDesc desc = g_Instances[instance];

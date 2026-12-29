@@ -71,6 +71,8 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 #define GI_TERRAIN_PATCH_TRIANGLES 65536u
 // How far a patch's rect may miss a ring cell's, in metres, and still be taken to cover it (its float error).
 #define GI_TERRAIN_PATCH_SLACK 1e-3f
+// How far the sun's shadow rays look, metres; also the sun visibility rays of bounced light.
+#define GI_SUN_SHADOW_DISTANCE 5000.0f
 
 // The instances' masks. An instance whose geometry all lets rays towards lights through (GI_GEOMETRY_NO_SHADOW: a tree fern's
 // fronds) is GI_MASK_VIEW_ONLY, so those rays skip it whole, its micromaps' opaque triangles too; every other is GI_MASK_CASTS.
@@ -85,34 +87,28 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 #define GI_PROBE_LIGHT_RAYS 64u
 
 // Counters in the counter buffer.
-#define GI_COUNTER_PACKED_TILES   0u // Two, by GIFrameConstants.hashMisc.y
-#define GI_COUNTER_UPDATE_TILES   2u
-#define GI_COUNTER_VISIBILITY0    3u // Second hits, the bounce rays', whose cells the light reads
-#define GI_COUNTER_VISIBILITY1    4u // The second hits' cells' multibounce rays: their third hits, and those that got away
-#define GI_COUNTER_LIGHTS         5u // Hits whose light PopulateCells works out
+#define GI_COUNTER_SHADED_HITS    0u // First hits TraceLight hands to ShadeLightHits, one a light pixel at most
 // Diagnostics, read back with the output's statistics.
 #define GI_COUNTER_HITS           6u // The light's rays that hit something
 #define GI_COUNTER_NEAR_HITS      7u // The light's rays that hit something within 25 cm
 #define GI_COUNTER_COPIES         8u // Hits skipped as copies of the surface a ray left
-#define GI_COUNTER_FULL_BUCKETS   9u // Bounce hits the hash grid had no room for
+#define GI_COUNTER_BOUNCES_CACHED 9u // Bounce hits that took their light from the light cache (BounceHitLight)
 #define GI_COUNTER_BOUNCE_HITS    10u // Bounce rays that hit something (the rest reach the sky)
 #define GI_COUNTER_FOLIAGE        11u // Light pixels on the game's foliage (PrepareGuides)
 #define GI_COUNTER_FOLIAGE_MEMORY_FULL 12u // Foliage light pixels the foliage memory had no room for (ResolveLight)
-#define GI_COUNTER_MULTIBOUNCE_AWAY 13u // Multibounce rays that reach the sky (PopulateMultibounceCells)
-#define GI_COUNTER_VISIBILITY2    14u // Distant first hits queued to light their cells (TraceLight); counts past the room they have
+#define GI_COUNTER_CACHE_HITS_LIT 13u // Hits lit for the light cache (UpdateLightCache)
+#define GI_COUNTER_CACHE_CELLS    14u // The light cache's cells in use (ResolveLightCache)
 #define GI_COUNTER_CACHED_HITS    15u // The light's first hits that took their light from a cell (TraceLight)
 // The frame's largest value (asuint of a float, its largest channel) at each step of the light
 // (MaxDiagnostic in gi_light.hlsl), to find where light grows past what the sun and sky give.
 #define GI_COUNTER_MAX_ALBEDO     16u // A hit's albedo
-#define GI_COUNTER_MAX_DIRECT     17u // A hit's direct light (TraceLight, PopulateCells)
-#define GI_COUNTER_MAX_CELL       18u // A cell's direct light, after its update (UpdateTiles)
-#define GI_COUNTER_MAX_INDIRECT   19u // A cell's indirect light, after its update
-#define GI_COUNTER_MAX_BOUNCE     20u // A third hit's light into its second hit's cell (UpdateMultibounceCells)
-#define GI_COUNTER_MAX_TRACED     21u // A ray's light, before the denoiser (ResolveLight)
-#define GI_COUNTER_MAX_DENOISED   22u // A light pixel's denoised light (CompositeLight)
-#define GI_COUNTER_MAX_OUTPUT     23u // A pixel's light at the render size, before the exposure (CompositeLight)
+#define GI_COUNTER_MAX_DIRECT     17u // A hit's direct light (TraceLight)
+#define GI_COUNTER_MAX_CELL       18u // A light cache cell's light (ResolveLightCache)
+#define GI_COUNTER_MAX_TRACED     19u // A ray's light, before the denoiser (ResolveLight)
+#define GI_COUNTER_MAX_DENOISED   20u // A light pixel's denoised light (CompositeLight)
+#define GI_COUNTER_MAX_OUTPUT     21u // A pixel's light at the render size, before the exposure (CompositeLight)
 #define GI_COUNTER_MAXIMA_FIRST   16u
-#define GI_COUNTER_MAXIMA         8u
+#define GI_COUNTER_MAXIMA         6u
 #define GI_COUNTER_COUNT          32u
 #define GI_COUNTER_NONE           0xFFFFFFFFu
 
@@ -165,7 +161,10 @@ struct GILocalLight
     // Path tracing (direct_light.hlsl): x its specular's scale, y its diffuse's (cPSLight c8), z its size (c4.w)
     float4 scales;
     float4 mask[3]; // A masked spot's mask projection from the world: the rows for x, y and w
-    uint4 maskTile; // x: its tile in the mask atlas, from 1; 0 for none
+    uint4 maskTile; // x: its tile in the mask atlas, from 1; 0 for none; y: 1 for a light with a ray of its own (direct_light.hlsl)
+    // A glow made a lamp (FrameLight): x its half diagonal in metres, 0 for the game's own lights, and y its alpha, floats' bits; z the model
+    // it sits on, 0 for none, and w its texture, the low halves of the game's path hashes
+    uint4 glow;
 };
 
 // The self-lit meshes a frame's light rays aim at (SampledEmitterLight in gi_hit_light.hlsli): the strongest near the eye.
@@ -199,25 +198,22 @@ struct GIFrameConstants
     uint4 dimensions;    // xy: render size; z: frame index; w: instance count
     float4 nearFar;      // x: near plane; y: far plane; z: albedo where none is known; w: output scale (the exposure)
     uint4 counts;        // x: the frame's new geometries (ClearNewGeometries)
-    // The light (gi_light.hlsl): its rays, from a grid half the render size each way, and the hash grid
-    // cache (AMD Capsaicin's HashGridCacheConstants).
-    uint4 lightLayout;        // xy: the light's size; z: its pixels; w: frame parity
+    // The light (gi_light.hlsl): its rays, from a grid half the render size each way, and the light
+    // cache (light_cache.hlsli).
+    uint4 lightLayout;        // xy: the light's size; z: its pixels
     uint4 lightRays;          // x: rays a light pixel, 1, 2 or 4, twice on foliage (TraceLight); y: how far they look, metres (0: no end);
                               // z: from how far a first hit takes its light from the cache, in its cells (0: never);
                               // w: what is left out to time the rest (Diagnostics): 1 the bounce rays, 2 the hits' own light
-    float4 cellSizes;         // y: hash cell size; z: smallest hash cell; w: hash tile size
-    uint4 hashCounts;         // x: buckets; y: tiles; z: cells; w: tiles per bucket
-    uint4 hashTileSizes;      // Cells across a tile, mips 0 to 3
-    uint4 hashTileCells;      // Cells in a tile, mips 0 to 3
-    uint4 hashTileFirstCells; // First cell of each mip in a tile
-    uint4 hashMisc;           // x: cells in a tile, all mips; y: packed tile parity; z: samples a cell takes a frame
-    float4 hashSamples;       // x: most samples; y: chance a multibounce ray is not traced; z: most multibounce samples; w: tile cell ratio
+    float4 lightCacheGrid;    // SHaRC's: x: scene scale; y: level bias; z: radiance scale; w: 1 to empty the cache
+    uint4 lightCache;         // x: cells, 0 without the light; y: frames a cell averages over; z: frames it is kept without a path;
+                              // w: light pixels across the block a path starts from (UpdateLightCache)
     // The sun's ray-traced shadows (gi_shadow.hlsl).
     float4 shadowRange;  // The game's shadow map range (cPSLight): x: centre depth (c8.x); y: start distance (c8.y); z: fade rate (c6.x); w: 1 once known
-    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: 1 on a fresh start of the FidelityFX denoiser
+    float4 shadowParams; // x: tangent of the sun's angular radius (SunSample); y: how much sun an alpha-tested mesh blocks; z: ray length; w: unused
     // Scalability: rays a pixel from the menu's ray-count choices. x: the sun's shadow rays (TraceSunShadows, 1 to 4);
-    // y: path tracing's reflection rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: lights path tracing's lamps pick
-    // (TraceLampLight, 1 to 4); w: unused.
+    // y: reflections' rays (TraceReflections, TraceSurfaceReflections, 1 to 4); z: direct lighting's lamps pick
+    // (TraceLampLight, 1 to 4); w: 1 while reflections are path traced (continue through bounces), 0 for one hit
+    // shaded from the light cache (reflections.hlsl, ReflectedLight).
     uint4 rayCounts;
     uint4 objectMotion;  // x: 1 when g_ObjectVelocity (gi_common.hlsli) holds this frame's velocity of the game's moving meshes
     uint4 shadowDiagnostics; // x: 1 for every surface casting from both sides (ShadowRayTowards); y: 1 for the debug view of where the shadow rays leave (ShadowStartColor); zw: the pixel the probes read
@@ -255,8 +251,8 @@ struct GIFrameConstants
     uint4 lightBinsX[GI_LIGHT_BINS_ACROSS];
     uint4 lightBinsY[GI_LIGHT_BINS_HIGH];
     uint4 lightBinsZ[GI_LIGHT_BINS_ACROSS];
-    // Self-lit meshes: x their light's scale from the game's units (the menu's strength times the light scale); y the
-    // most radiance one lights others with, so scaled. And those the rays aim at: x how many.
+    // Self-lit meshes: x their light's scale from the game's units; y the most radiance one lights others with, so
+    // scaled; z 1 while they light others diffusely (Direct lighting's switch). And those the rays aim at: x how many.
     float4 emission;
     uint4 emitterCount;
     uint4 closestRayFlags; // x: what closest-hit rays add to their flags (TraceClosest)

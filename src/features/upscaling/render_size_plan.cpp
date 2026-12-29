@@ -37,4 +37,9 @@ RenderSizePlan planRenderSize(const Upscaling& wanted, render_scale::Size output
     return {.render = render, .output = output, .quality = dlssQuality(wanted.mode, scale), .upscaler = wanted.upscaler, .mode = wanted.mode,
         .customScale = wanted.customRenderScale};
 }
+
+render_scale::Size outputReferenceSize(render_scale::Size chosen, render_scale::Size display)
+{
+    return chosen.width && chosen.height ? chosen : display;
+}
 }

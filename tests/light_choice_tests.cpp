@@ -301,6 +301,9 @@ void bulbRadiusWhenSizelessOrShadowMapped()
     auto sizeless = lamp;
     sizeless.light.size = 0;
     expect(forRays(sizeless, {}).radius == 0.03f, "A light without a size takes a bulb's.");
+    auto dimmed = sizeless;
+    dimmed.highlight = 0.25f;
+    expect(forRays(dimmed, {}).specularScale == forRays(sizeless, {}).specularScale * 0.25f, "A rule's share of the highlight reaches the rays.");
 
     auto shadowMapped = lamp;
     shadowMapped.game = &ShadowMappedSpot;

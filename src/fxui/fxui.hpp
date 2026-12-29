@@ -91,6 +91,7 @@ struct Line
     float ms{};               // Measured; 0 where it did not run
     std::vector<Pass> passes; // The budget's breakdown
     bool* toggle{};           // Its on/off setting, switched from the budget and from its item
+    bool toggleEnabled{true}; // False draws the switch dim and ignores clicks
     std::string_view replacedBy;
     std::string message;      // Why it is not running, or what a restart changes
 };
@@ -166,13 +167,13 @@ struct ItemSpec
     const char* id{};
     const char* name{};
     const char* tech{};     // Its technical name, dim beside the name
-    const char* tag{};      // An outlined tag, such as "Experimental", before the summary
     const char* tip{};      // The long explanation, on the name's tooltip
     const char* summary{};  // One plain line, first when it folds out
     const char* keywords{}; // More words a search finds it by, such as its settings' labels
     bool isChanged{};       // A setting in it is not at its default: a dot after the name
     // Without a budget line of the same id:
     bool* toggle{};
+    bool toggleEnabled{true};
     std::optional<State> state;
     std::string_view message;
     std::optional<float> ms; // A cost to show, such as the sum of the lines it sets

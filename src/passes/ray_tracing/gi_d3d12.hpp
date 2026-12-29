@@ -17,8 +17,8 @@
 #include <string>
 
 // Direct3D 12 helpers shared by the global illumination's renderer (gi_renderer.cpp), its light's
-// passes (gi_light.cpp), the sun's ray-traced shadows (gi_shadow.cpp) and path tracing's rays
-// (path_tracing_rays.cpp): one root signature, one descriptor table pair per frame, and the kernels of
+// passes (gi_light.cpp), the sun's ray-traced shadows (gi_shadow.cpp) and reflections and direct lighting's rays
+// (reflection_rays.cpp, lamp_rays.cpp): one root signature, one descriptor table pair per frame, and the kernels of
 // src/shaders.
 namespace phantom_fx::gi_d3d12
 {
@@ -27,7 +27,7 @@ using Microsoft::WRL::ComPtr;
 using Pipelines = std::array<ComPtr<ID3D12PipelineState>, static_cast<std::size_t>(Kernel::Count)>;
 
 // The descriptor tables.
-constexpr UINT SrvCount = 32, UavCount = 112, TableSize = SrvCount + UavCount;
+constexpr UINT SrvCount = 32, UavCount = 128, TableSize = SrvCount + UavCount;
 static_assert(binding::TextureSlots <= SrvCount && binding::OutputSlots <= UavCount);
 
 // The GI files call these as gi_d3d12::check and so on (d3d12_helpers.hpp, hresult.hpp).

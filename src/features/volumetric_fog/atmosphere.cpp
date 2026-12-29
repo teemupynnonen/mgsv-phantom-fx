@@ -4,7 +4,7 @@
 #include "d3d11_helpers.hpp"
 #include "device_check.hpp"
 #include "features/hdr/hdr.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/volumetric_fog/atmosphere_shaders.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
@@ -211,7 +211,6 @@ bool ensurePipeline()
         parameterShader = computeShader(device.Get(), shaders::SkyParameterPass, "sky-parameters");
         skyViewShader = computeShader(device.Get(), shaders::SkyView, "sky-view");
         ambientShader = computeShader(device.Get(), shaders::SkyAmbient, "sky-ambient");
-        // The float scene takes TppTonemap out of the scene for the session.
         // The float scene takes TppTonemap out of the scene for the session; both HDR clamps are made,
         // since HDR output can turn on and off while the game runs.
         for (const bool hdrOutput : {false, true})

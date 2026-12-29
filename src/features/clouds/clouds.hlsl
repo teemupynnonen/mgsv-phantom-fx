@@ -79,6 +79,9 @@ float3 Encode(float3 linearColor)
 
 // The game's sun is ~68 after exposure; these bring a lit top near 0.9 without clipping the shadows away.
 static const float SunScale = 0.1, AmbientScale = 1.4;
+// The ACC without physical sky borrows the world's cloud light, tuned for the field's sky; its deck around the eye reads too bright.
+// A rainy or dusk sky can dim the captured sky light almost to nothing, so keep a little of it for an overcast grey.
+static const float SkyOnlyExposure = 0.25, SkyOnlyLightFloor = 0.035;
 // The shading inside a cloud, tuned by eye against photographs of cumulus:
 // SelfShadow how much the billow 120 m towards the sun shades this point; PowderDepth the metres over which the scattered light
 // builds up and PowderFloor how dark a rim is before it does; SkyOcclusion how much the cloud above takes from the sky's light and
@@ -107,6 +110,7 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
 {
     float exposure = m_scene[23].z;
     float3 eye = CloudEye();
+    float layerBase = CloudLayerBase();
 
     float3 ray;
     float2 pixel = position.xy; // In the render's own pixels
@@ -151,9 +155,9 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     // The layer follows the Earth's curve: a flat slab ran a horizon ray through 150 km of cloud and packed the deck into a wall.
     // Curved, a level ray from the deck meets the base about 105 km out and leaves through the top soon after.
     float tEnter = 0, tExit = -1;
-    float riseBase = CurvedCrossing(eye.y, ray.y, LayerBase, true), riseTop = CurvedCrossing(eye.y, ray.y, LayerTop, true);
-    float fallBase = CurvedCrossing(eye.y, ray.y, LayerBase, false), fallTop = CurvedCrossing(eye.y, ray.y, LayerTop, false);
-    if (eye.y < LayerBase)
+    float riseBase = CurvedCrossing(eye.y, ray.y, layerBase, true), riseTop = CurvedCrossing(eye.y, ray.y, LayerTop, true);
+    float fallBase = CurvedCrossing(eye.y, ray.y, layerBase, false), fallTop = CurvedCrossing(eye.y, ray.y, LayerTop, false);
+    if (eye.y < layerBase)
     {
         tEnter = riseBase;
         tExit = riseTop;
@@ -201,8 +205,9 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         // Between sunset and moonrise the game's light is 0; the sky is lit still, as by the moon at least.
         float follow = max(dot(sunNow, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight)
             / max(dot(CloudWindState[3].xyz, float3(0.2126, 0.7152, 0.0722)), DomeMoonLight);
-        sunLight = sunNow * CloudWindState[2].w * exposure;
-        ambient = CloudWindState[2].xyz * follow * exposure + 0.00025 * sunLight;
+        follow = max(follow, SkyOnlyLightFloor);
+        sunLight = sunNow * CloudWindState[2].w * exposure * SkyOnlyExposure;
+        ambient = CloudWindState[2].xyz * follow * exposure * SkyOnlyExposure + 0.00025 * sunLight;
         ambient = lerp(ambient, dot(ambient, float3(0.2126, 0.7152, 0.0722)).xxx, 0.65);
         towardsSun = normalize(m_materials[0].xyz);
     }
@@ -315,7 +320,7 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             float overcast = Overcast(baseCover);
             if (overcast > 0) skyT = lerp(skyT, lerp(0.3, 0.45, exp(-(lightAbove + lightAbove2) * Extinction * 0.3)), overcast);
 
-            float height = saturate((where.y - LayerBase) / (LayerTop - LayerBase));
+            float height = saturate((where.y - layerBase) / (LayerTop - layerBase));
             float3 scatter = sunLight * phase * sunT * SunScale + ambient * skyT * lerp(0.55, 1.0, height) * AmbientScale;
 
             // Energy-conserving step: the light this slab scatters, dimmed by what is in front of it.

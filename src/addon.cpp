@@ -23,10 +23,11 @@
 #include "features/lamp_contact_shadows/lamp_contact_shadows.hpp"
 #include "features/depth_of_field/depth_of_field.hpp"
 #include "features/motion_blur/motion_blur.hpp"
-#include "features/path_tracing/forward_surfaces.hpp"
-#include "features/path_tracing/glass.hpp"
-#include "features/path_tracing/path_tracing.hpp"
-#include "features/path_tracing/sky_capture.hpp"
+#include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/ray_traced_reflections/glass.hpp"
+#include "features/ray_traced_reflections/view_reflection.hpp"
+#include "features/ray_traced_reflections/reflections.hpp"
+#include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
@@ -98,7 +99,7 @@ void registerDrawOwners()
     drawOwners.add(10, "atmosphere", atmosphere::draw);
     drawOwners.add(20, "indirect light pass", indirect_light_pass::draw);
     drawOwners.add(30, "sun light pass", sun_light_pass::draw);
-    drawOwners.add(40, "path tracing", path_tracing::draw);
+    drawOwners.add(40, "reflections", reflections::draw);
     drawOwners.add(50, "sea", sea::draw);
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);
@@ -265,6 +266,7 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             game_shaders::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             terrain_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             model_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            view_reflection::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             hdr::pixelShaderCreated(shader->code, reinterpret_cast<ID3D11PixelShader*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
@@ -296,7 +298,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     ray_tracing::note(context, call, shader);
     atmosphere::note(context, call, shader);
     indirect_light_pass::note(context, call, shader);
-    path_tracing::note(context, call, shader);
+    reflections::note(context, call, shader);
     forward_surfaces::note(context, shader);
     sea::note(context, call, shader);
 
@@ -337,8 +339,10 @@ bool onDrawIndexed(command_list* list, uint32_t indices, uint32_t instances, uin
     game_shaders::DrawnShader shader(context);
     ray_tracing::note(context, call, shader);
     sea::note(context, call, shader);
+    // Whoever draws it.
+    const view_reflection::WithoutCubeMap withoutCubeMap(context, shader);
     // The one order among the owners that matters is a light's two draws (registerDrawOwners).
-    if (hiddenUi(list) || drawIndexedOwners.run(context, call, shader) != nullptr)
+    if (hiddenUi(list) || drawIndexedOwners.run(context, call, shader) != nullptr || withoutCubeMap.draw(call))
         return true;
 
     // The sky's dome and clouds, then again for the rays.
@@ -379,9 +383,18 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
 
 void onBindPipeline(command_list* list, pipeline_stage stages, pipeline pipeline)
 {
-    // A sky shader's clamp follows HDR output as it is now: its other variant binds in its place.
     if ((stages & pipeline_stage::pixel_shader) == pipeline_stage::pixel_shader)
-        if (auto* other = hdr::shaderFor(reinterpret_cast<ID3D11PixelShader*>(pipeline.handle))) native(list)->PSSetShader(other, nullptr, 0);
+    {
+        // A sky shader's clamp follows HDR output as it is now: its other variant binds in its place.
+        auto* shader = reinterpret_cast<ID3D11PixelShader*>(pipeline.handle);
+        if (auto* other = hdr::shaderFor(shader))
+        {
+            native(list)->PSSetShader(other, nullptr, 0);
+            shader = other;
+        }
+
+        game_shaders::pixelShaderBound(native(list), reinterpret_cast<IUnknown*>(shader));
+    }
 
     if ((stages & pipeline_stage::vertex_shader) != pipeline_stage::vertex_shader) return;
 
@@ -614,12 +627,14 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
     relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
+    game_shaders::pixelShaderContextFinished(native(secondary));
     sun_contact_shadows::contextFinished(native(secondary));
     lamp_contact_shadows::contextFinished(native(secondary));
 }
 
 void onDestroyCommandList(command_list* list)
 {
+    game_shaders::pixelShaderContextFinished(native(list));
     upscaler::forget(list->get_native());
     performance::forget(list->get_native());
     ray_tracing::forget(list->get_native());
@@ -738,12 +753,13 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     terrain_parallax::initialize(directory);
     model_parallax::initialize(directory);
     core::initialize(directory, isSupportedGameBuild());
-    // The game makes its swap chain and targets next, so the float scene is decided now: with HDR on, or
-    // with HDR switchable while the game runs. Otherwise HDR takes a restart (hdr/settings.hpp).
+    // The game makes its swap chain and targets next, so the float scene is decided now: HDR output,
+    // 16-bit color precision, or HDR switching while the game runs needs it. Without it SDR is the
+    // game's own 8-bit scene.
     if (isSupportedGameBuild())
     {
-        const auto& hdrSettings = core::currentSettings().hdr;
-        if (hdrSettings.on || hdrSettings.hot) hdr::enable();
+        const auto settings = core::currentSettings();
+        hdr::enable(settings.hdr.on || settings.hdr.hot || settings.colorPrecision.on, settings.hdr.hot, settings.hdr.on);
     }
 
     // Frame generation takes over the swap chain the game creates next, so it starts with the game.

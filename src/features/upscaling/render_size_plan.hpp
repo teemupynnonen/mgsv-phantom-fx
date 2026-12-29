@@ -34,4 +34,7 @@ DlssQuality dlssQuality(Mode mode, float scale);
 // Custom, FSR and without one. Odd sizes are rounded up to even, as the engine rounds its own
 // (0x2496A0), up to the output size.
 RenderSizePlan planRenderSize(const Upscaling& wanted, render_scale::Size output, std::optional<render_scale::Size> dlssOptimal);
+// The size the upscaler outputs and the UI draws at: the engine's chosen resolution when it has one
+// (borderless at a lower resolution than the desktop), otherwise the swap chain's.
+render_scale::Size outputReferenceSize(render_scale::Size chosen, render_scale::Size display);
 }

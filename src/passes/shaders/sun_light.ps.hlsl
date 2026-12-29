@@ -4,7 +4,7 @@
 // the sky reflection (SKY_REFLECTION 0). Plus the add-on's options in b6: soft shadows filter the
 // shadow map, the screen-space shadow in t7 multiplies the sun's shadow, and the ray-traced shadow in
 // t6 takes the place of the game's. With all off they give the game's output bit for bit (checked on
-// WARP with random inputs). For path tracing (PATH_TRACED 1, path_tracing.hpp), the rays' shadow alone,
+// WARP with random inputs). For path tracing (PATH_TRACED 1, direct_lighting.hpp), the rays' shadow alone,
 // and the clouds' inside the shadow range (CLOUD_SHADOW 1). Split into literals, as MSVC limits each to 16 KB.
 #include "../../shaders/relief.hlsli"
 

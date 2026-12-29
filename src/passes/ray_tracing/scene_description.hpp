@@ -184,6 +184,9 @@ struct ModelInstance
     Transform transform{};
     std::uint64_t hiddenGroups{};
     Rejection rejection{};
+    // Its model's local box (min, max), when the game's model object could be read.
+    std::array<float, 3> boxLow{}, boxHigh{};
+    bool hasBox{};
 };
 
 // One of the game's characters (engine_scene.hpp): a skinned model in the pose the game gives it this

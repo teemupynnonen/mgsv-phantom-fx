@@ -6,7 +6,7 @@
 #include "d3d11_helpers.hpp"
 #include "dev/perf_record.hpp"
 #include "dev_tools.hpp"
-#include "features/path_tracing/path_tracing.hpp"
+#include "features/direct_lighting/direct_lighting.hpp"
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights_shaders.hpp"
 #include "dev/dev.hpp"
@@ -56,6 +56,8 @@ constexpr UINT VolumeBytes = 4096, VolumeVertexStart = 1024;
 
 // The game's lights with specular have a scale of 1; it is 0 for those without, as its flashlights.
 constexpr float AddedSpecular = 1.0f;
+// An opened spot stands a hand from its wall, where the highlight of a point is a glare the lamp's wide pane would not give.
+constexpr float WideSpecular = 0.05f;
 // 1 / the penumbra (penumbraScale) from which a shadow-mapped spot is a beam the game shines in from
 // outside through an opening (isBeam). The cells' moonlight has 100000; every other light in 13
 // captures had at most 66 (2026-10-24).
@@ -107,7 +109,18 @@ struct Light
     std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
     Volume volume; // None when it could not be copied: drawn over all its reach
     bool traced{}; // Given to the rays at the frame's kick: the share holds its shadow
+    bool isMoved{}; // Or opened, by a remastering rule
 };
+
+// A world direction in the light pass's view space, the inverse of game_constants::toWorld's rotation.
+std::array<float, 3> worldToView(const SceneConstants& scene, const std::array<float, 3>& world)
+{
+    std::array<float, 3> view{};
+    for (int row = 0; row < 3; ++row)
+        for (int column = 0; column < 3; ++column) view[column] += scene.view[row][column] * world[row];
+
+    return view;
+}
 
 // What a deferred context, then its command list, recorded: its lights, and whether it has a draw point
 // (noteDrawPoint).
@@ -123,9 +136,9 @@ struct Notes
     }
 };
 
-// What the effect plan asked for (configure): the ray-traced lights, or path tracing alone, which takes the
-// game's lights only while it runs (ray_tracing::isPathTracing).
-std::atomic<bool> wantedRunning{}, isForPathTracingOnly{};
+// What the effect plan asked for (configure): the ray-traced lights, or traced light alone, which takes the
+// game's lights only while it runs (ray_tracing::isDirectLighting).
+std::atomic<bool> wantedRunning{}, isForDirectLightingOnly{};
 // On with the pipeline and a twin of the game's: the draw points and the lists are followed. Active once a
 // frame also had a draw point, whose list draws them again: the game's lights are taken over. Menus and
 // loading screens, without one, keep the game's.
@@ -188,8 +201,8 @@ std::unordered_map<std::uint64_t, KeptBounds> volumeBounds;
 // the kick, or the shadow not traced), those of them drawn without their volume, left to the next frame's
 // camera or over the mask's bits at the kick, and lost (a frame ended without a draw point after them).
 std::atomic<std::uint64_t> drawnShadowed{}, drawnUnshadowed{}, drawnWithoutVolume{}, otherFrame{}, overCap{}, lost{};
-// And those path tracing lit (drawPathTracedLights).
-std::atomic<std::uint64_t> drawnPathTraced{};
+// And those direct lighting lit (drawTracedLights).
+std::atomic<std::uint64_t> drawnDirectLighting{};
 // Diagnostics: contexts' or lists' notes never handed over (CommandListNotes::present).
 std::atomic<std::uint64_t> expiredNotes{};
 
@@ -334,10 +347,25 @@ std::optional<Light> noteOf(ID3D11DeviceContext* context, const GameLight* game)
     }
     else
     {
-        // A lamp the remastering rules tune (remaster/README.md, "Lamps").
+        // A lamp the remastering rules tune (remaster/README.md, "Lamps" and "Prefabs": its brightness and its prefab's
+        // move).
         auto& lamp = noted.drawn.light;
-        const float brightness = remaster::lampBrightness(game_constants::toWorld(noted.drawn.scene, lamp.position, 1), {lamp.color[0], lamp.color[1], lamp.color[2]});
-        for (auto& channel : lamp.color) channel *= brightness;
+        const auto at = game_constants::toWorld(noted.drawn.scene, lamp.position, 1);
+        const bool isSpot = game->shape == game_lights::Shape::Spot;
+        const auto change = remaster::lampChange(at, {lamp.color[0], lamp.color[1], lamp.color[2]},
+            isSpot ? std::optional(game_constants::toWorld(noted.drawn.scene, lamp.axis, 0)) : std::nullopt);
+        for (auto& channel : lamp.color) channel *= change.brightness;
+        const auto delta = worldToView(noted.drawn.scene, change.offset);
+        for (int i = 0; i < 3; ++i) lamp.position[i] += delta[i];
+        if (isSpot && change.isWide)
+        {
+            // Past any cosine, so the cone's term is 1 every way.
+            lamp.cutOffCosine = -2;
+            lamp.penumbraScale = 1;
+            lamp.coneExponent = 1;
+        }
+        if (isSpot && change.isWide) noted.drawn.highlight = WideSpecular;
+        noted.isMoved = (isSpot && change.isWide) || change.offset != std::array<float, 3>{};
     }
 
     return noted;
@@ -484,6 +512,7 @@ void drawAgain(const Light& light)
         {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
+    constants.specularScale *= drawn.highlight;
     check(write(immediate, passBuffer.Get(), pass), "Writing the lights' constants");
     check(write(immediate, sceneBuffer.Get(), drawn.scene), "Writing the lights' constants");
     check(write(immediate, lightBuffer.Get(), constants), "Writing the lights' constants");
@@ -666,14 +695,14 @@ void saveForRecord(const std::filesystem::path& folder, int batch, const char* w
     }
 }
 
-// Path tracing's light (path_tracing::addLampLight) once for every light the frame's kick traced (`traced`);
+// Direct lighting (direct_lighting::addLampLight) once for every light the frame's kick traced (`traced`);
 // false while it does not light them.
-bool addPathTracedLights()
+bool addDirectLighting()
 {
     const auto traced = std::ranges::find_if(frameLights, &Light::traced);
-    if (traced == frameLights.end() || !path_tracing::addLampLight(immediate, traced->targets[0].Get(), traced->targets[1].Get())) return false;
+    if (traced == frameLights.end() || !direct_lighting::addLampLight(immediate, traced->targets[0].Get(), traced->targets[1].Get())) return false;
 
-    drawnPathTraced += std::ranges::count_if(frameLights, &Light::traced);
+    drawnDirectLighting += std::ranges::count_if(frameLights, &Light::traced);
 
     return true;
 }
@@ -693,8 +722,8 @@ void drawFrameLights()
             return;
         }
 
-        // Path tracing lit the lights the kick traced, timed as its own; the others are drawn again, unshadowed.
-        const bool isPathTraced = addPathTracedLights();
+        // Direct lighting lit the lights the kick traced, timed as its own; the others are drawn again, unshadowed.
+        const bool isDirectLighting = addDirectLighting();
         const performance::Timed timed(immediate, performance::Pass::LocalLights);
         immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         immediate->IASetInputLayout(nullptr);
@@ -707,7 +736,7 @@ void drawFrameLights()
         else saveForRecord(record, recordBatch, "before");
 
         for (const auto& light : frameLights)
-            if (!isPathTraced || !light.traced) drawAgain(light);
+            if (!isDirectLighting || !light.traced) drawAgain(light);
 
         measureVolumes();
         if (!record.empty()) saveForRecord(record, recordBatch++, "after");
@@ -749,8 +778,8 @@ void logLights()
     const auto withoutVolumeCount = drawnWithoutVolume.exchange(0);
     const auto otherCount = otherFrame.exchange(0), overCount = overCap.exchange(0), lostCount = lost.exchange(0);
     const auto expiredCount = expiredNotes.exchange(0);
-    const auto pathTracedCount = drawnPathTraced.exchange(0);
-    if (shadowedCount + unshadowedCount + otherCount + overCount + lostCount + expiredCount + pathTracedCount == 0) return;
+    const auto directLightingCount = drawnDirectLighting.exchange(0);
+    if (shadowedCount + unshadowedCount + otherCount + overCount + lostCount + expiredCount + directLightingCount == 0) return;
 
     std::size_t boundsCount{};
     {
@@ -758,7 +787,7 @@ void logLights()
         boundsCount = volumeBounds.size();
     }
 
-    log("Lights in ten seconds: " + std::to_string(pathTracedCount) + " path traced, " + std::to_string(shadowedCount) + " drawn with their ray-traced shadow, "
+    log("Lights in ten seconds: " + std::to_string(directLightingCount) + " lit by direct lighting, " + std::to_string(shadowedCount) + " drawn with their ray-traced shadow, "
         + std::to_string(unshadowedCount)
         + " without (recorded after the kick, or not traced), " + std::to_string(withoutVolumeCount)
         + " of all drawn without the game's volume; at the kicks " + std::to_string(otherCount) + " left for another frame's camera, "
@@ -825,11 +854,11 @@ void detach() noexcept
 
 void configure(const Configuration& configuration) noexcept
 {
-    // Path tracing lights them from their records (path_tracing::addLampLight), with or without the ray-traced lights.
+    // Direct lighting lights them from their records (direct_lighting::addLampLight), with or without the ray-traced lights.
     const bool rayTraced = configuration.effects.runs(Effect::RayTracedLights);
-    const bool running = rayTraced || configuration.effects.runs(Effect::PathTracing);
+    const bool running = rayTraced || configuration.effects.runs(Effect::DirectLighting);
     wantedRunning = running;
-    isForPathTracingOnly = !rayTraced;
+    isForDirectLightingOnly = !rayTraced;
     flashlightBrightness = configuration.settings.rayTracedLights.flashlightBrightness;
     beyondVolumes = static_cast<BeyondVolumes>(std::clamp(configuration.diagnostics.lightVolumes, 0, 2));
 
@@ -862,8 +891,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         const auto* game = gameLightOf(shader.row());
         if (!game || isBeam(context, *game)) return false;
 
-        // For path tracing alone, the game draws its lights while the rays do not light them.
-        if (isForPathTracingOnly.load(std::memory_order_relaxed) && !ray_tracing::isPathTracing()) return false;
+        // For direct lighting alone, the game draws its lights while the rays do not light them.
+        if (isForDirectLightingOnly.load(std::memory_order_relaxed) && !ray_tracing::isDirectLighting()) return false;
 
         // A smaller camera's light, as the intro mirror's: the rays trace the main view only.
         if (!viewportFillsTarget(context)) return false;
@@ -885,7 +914,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         auto noted = noteOf(context, game);
         if (!noted) return false;
 
-        noted->volume = volumeOf(context, call);
+        // The game's volume fits the light where the game has it, and cuts a moved one off along its faces.
+        if (!noted->isMoved) noted->volume = volumeOf(context, call);
 
         // The lighting draw keeps its stencil work, without its light: no pixel shader.
         context->PSSetShader(nullptr, nullptr, 0);

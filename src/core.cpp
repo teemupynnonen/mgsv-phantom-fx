@@ -151,7 +151,7 @@ void initialize(const std::filesystem::path& directory, bool supportedBuild) noe
     }
 
     // Whatever came, the tools build takes none of it into the frame.
-    settings = unchanged(settings);
+    settings = withDependencies(unchanged(settings));
 
     configureModules();
 }
@@ -192,7 +192,7 @@ Settings currentSettings()
 void applySettings(const Settings& wanted)
 {
     std::lock_guard lock(settingsMutex);
-    settings = unchanged(wanted);
+    settings = withDependencies(unchanged(wanted));
     unsavedChange = GetTickCount64();
     configureModules();
 }

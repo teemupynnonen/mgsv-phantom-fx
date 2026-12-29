@@ -83,6 +83,13 @@ if(CMAKE_CROSSCOMPILING AND EXISTS "${nrd_SOURCE_DIR}/Resources/Version.h")
     file(CREATE_LINK "Version.h" "${nrd_SOURCE_DIR}/Resources/version.h" SYMBOLIC)
 endif()
 
+# NVIDIA's Spatially Hashed Radiance Cache v1.8.3, the light cache of the global illumination (light_cache.hlsli): shader headers only.
+FetchContent_Declare(sharc
+    GIT_REPOSITORY https://github.com/NVIDIA-RTX/SHARC.git
+    GIT_TAG 4e21b585c33c83d723ca9a1e11bbb1090d145793 # v1.8.3
+)
+FetchContent_MakeAvailable(sharc)
+
 # Downloads `source|path|sha256` entries from raw.githubusercontent.com into `directory`.
 function(download_pinned directory)
     foreach(entry IN LISTS ARGN)
@@ -231,10 +238,8 @@ find_program(DXC_EXECUTABLE dxc HINTS "$ENV{WindowsSdkVerBinPath}x64" ${DXC_SDK_
 set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
 set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
-    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_shadow_ffx.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli"
-    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_filter.h"
-    "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_tileclassification.h"
-    "${CMAKE_SOURCE_DIR}/third_party/ffx_denoiser_shadows/ffx_denoiser_shadows_util.h" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli")
+    "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli" "${GI_SHADER_SHARED}/light_cache.hlsli"
+    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${GI_SHADER_SHARED}/painted_reflections.hlsli" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli" "${sharc_SOURCE_DIR}/include/SharcCommon.h")
 set(GI_SHADER_HEADERS)
 set(GI_KERNELS)
 # Each kernel's one home: the Kernel enum and the table of their DXIL come from this list, in this order, and C++ takes their
@@ -243,7 +248,7 @@ function(add_gi_kernels source)
     foreach(entry IN LISTS ARGN)
         set(output "${GI_SHADER_DIR}/${entry}.h")
         add_custom_command(OUTPUT "${output}" "${GI_SHADER_DIR}/${entry}.dxil"
-            COMMAND "${DXC_EXECUTABLE}" -nologo -T cs_6_5 -E ${entry} -HV 2021 -O3 -WX -I "${GI_SHADER_SHARED}" -I "${CMAKE_SOURCE_DIR}/third_party" -I "${nrd_SOURCE_DIR}/Shaders"
+            COMMAND "${DXC_EXECUTABLE}" -nologo -T cs_6_5 -E ${entry} -HV 2021 -enable-16bit-types -O3 -WX -I "${GI_SHADER_SHARED}" -I "${CMAKE_SOURCE_DIR}/third_party" -I "${nrd_SOURCE_DIR}/Shaders" -I "${sharc_SOURCE_DIR}/include"
                 -Fh "${output}" -Vn GI_${entry} -Fo "${GI_SHADER_DIR}/${entry}.dxil"
                 "${CMAKE_SOURCE_DIR}/src/${source}"
             DEPENDS "${CMAKE_SOURCE_DIR}/src/${source}" ${GI_SHADER_INCLUDES}
@@ -258,14 +263,14 @@ function(add_gi_kernels source)
 endfunction()
 file(MAKE_DIRECTORY "${GI_SHADER_DIR}")
 add_gi_kernels(passes/ray_tracing/shaders/gi_scene.hlsl ClearNewGeometries DebugScene TerrainGrid TerrainPatches Skin BakeMicromaps)
-add_gi_kernels(features/global_illumination/shaders/gi_light.hlsl ClearCounters GenerateDispatch PrepareGuides TraceLight LearnAlbedo PurgeTiles PopulateMultibounceCells PopulateCells
-    UpdateTiles UpdateMultibounceCells ResolveLight UpdateFoliageMemory CompositeLight)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows UnpackShadow DebugShadows ProbeShadows)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_ffx.hlsl TraceSunShadowsFFX ClassifyShadowTilesFFX DebugShadowsFFX ProbeShadowsFFX)
-add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow_filter.hlsl FilterShadowsFFX)
+add_gi_kernels(features/global_illumination/shaders/gi_light.hlsl ClearCounters GenerateDispatch PrepareGuides UpdateLightCache ResolveLightCache TraceLight ShadeLightHits LearnAlbedo
+    ResolveLight UpdateFoliageMemory CompositeLight)
+add_gi_kernels(features/ray_traced_shadows/shaders/gi_shadow.hlsl TraceSunShadows TraceSunShadowsMulti UnpackShadow DebugShadows ProbeShadows)
 add_gi_kernels(features/ray_traced_lights/shaders/light_shadows.hlsl TraceLocalLightShadows FilterLocalLightShadows ProbeLocalLights)
-add_gi_kernels(features/path_tracing/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
-add_gi_kernels(features/path_tracing/shaders/direct_light.hlsl TraceLampLight)
+add_gi_kernels(features/ray_traced_reflections/shaders/reflections.hlsl TraceReflections TraceSurfaceReflections)
+add_gi_kernels(passes/ray_tracing/shaders/denoise_guides.hlsl PrepareDenoiseGuides)
+add_gi_kernels(features/ray_traced_reflections/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise PrepareSurfaceReflectionDenoise ApplySurfaceReflectionDenoise)
+add_gi_kernels(features/direct_lighting/shaders/direct_light.hlsl TraceLampLight ApplyLampDenoise)
 if(PHANTOM_FX_DEV_TOOLS)
     include(src/dev/dev.cmake)
     include(src/devkit/devkit.cmake)
@@ -273,7 +278,7 @@ if(PHANTOM_FX_DEV_TOOLS)
     # The kernels' sources and DXC's command, for their hot reload (src/dev/hot_kernels.hpp), in the Kernel enum's order.
     set(hot_kernels "// Generated by CMakeLists.txt for src/dev/hot_kernels.cpp. Do not edit.\n#pragma once\n")
     string(APPEND hot_kernels "inline constexpr const wchar_t* HotDxc = LR\"(${DXC_EXECUTABLE})\";\n")
-    string(APPEND hot_kernels "inline constexpr const wchar_t* HotIncludes[]{LR\"(${GI_SHADER_SHARED})\", LR\"(${CMAKE_SOURCE_DIR}/third_party)\", LR\"(${nrd_SOURCE_DIR}/Shaders)\"};\n")
+    string(APPEND hot_kernels "inline constexpr const wchar_t* HotIncludes[]{LR\"(${GI_SHADER_SHARED})\", LR\"(${CMAKE_SOURCE_DIR}/third_party)\", LR\"(${nrd_SOURCE_DIR}/Shaders)\", LR\"(${sharc_SOURCE_DIR}/include)\"};\n")
     string(APPEND hot_kernels "struct HotKernel { const wchar_t* entry; const wchar_t* source; };\ninline constexpr HotKernel HotKernelList[]{\n")
     foreach(entry source IN ZIP_LISTS GI_KERNELS GI_KERNEL_SOURCES)
         string(APPEND hot_kernels "    {L\"${entry}\", LR\"(${source})\"},\n")
@@ -283,6 +288,15 @@ if(PHANTOM_FX_DEV_TOOLS)
         string(APPEND hot_kernels "    LR\"(${file})\",\n")
     endforeach()
     string(APPEND hot_kernels "};\n")
+    # A cross-build's paths are its container's: these are the same folders, and a Windows DXC, as the game sees them.
+    set(PHANTOM_HOT_SOURCE_DIR "" CACHE STRING "The checkout as the running game sees it, for the kernels' hot reload")
+    set(PHANTOM_HOT_BINARY_DIR "" CACHE STRING "The build tree as the running game sees it")
+    set(PHANTOM_HOT_DXC "" CACHE STRING "The dxc.exe the running game starts")
+    if(PHANTOM_HOT_SOURCE_DIR AND PHANTOM_HOT_BINARY_DIR AND PHANTOM_HOT_DXC)
+        string(REPLACE "(${DXC_EXECUTABLE})" "(${PHANTOM_HOT_DXC})" hot_kernels "${hot_kernels}")
+        string(REPLACE "(${CMAKE_BINARY_DIR}/" "(${PHANTOM_HOT_BINARY_DIR}/" hot_kernels "${hot_kernels}")
+        string(REPLACE "(${CMAKE_SOURCE_DIR}/" "(${PHANTOM_HOT_SOURCE_DIR}/" hot_kernels "${hot_kernels}")
+    endif()
     file(CONFIGURE OUTPUT "${GI_SHADER_DIR}/gi_hot_kernels.h" CONTENT "${hot_kernels}" @ONLY)
 endif()
 
@@ -320,7 +334,7 @@ add_custom_target(gi_kernels DEPENDS ${GI_SHADER_HEADERS} ${GI_GENERATED_HEADERS
 set(PHANTOM_FX_FEATURES src/features/upscaling/settings.cpp src/features/frame_generation/settings.cpp src/features/sun/settings.cpp src/features/ray_traced_shadows/settings.cpp src/features/soft_shadows/settings.cpp
     src/features/ray_traced_lights/settings.cpp
     src/features/contact_shadows/settings.cpp src/features/global_illumination/settings.cpp src/features/ambient_occlusion/settings.cpp
-    src/features/indirect_light/settings.cpp src/features/path_tracing/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
+    src/features/indirect_light/settings.cpp src/features/ray_traced_reflections/settings.cpp src/features/direct_lighting/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
     src/features/motion_blur/settings.cpp src/features/depth_of_field/settings.cpp)
 
 # The parts every add-on links: its own CMake project, so a second add-on builds it too.
@@ -335,8 +349,8 @@ add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/fea
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
     src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
-    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/path_tracing/path_tracing.cpp src/features/path_tracing/forward_surfaces.cpp src/features/path_tracing/glass.cpp src/features/path_tracing/water.cpp src/features/path_tracing/path_tracing_rays.cpp src/features/path_tracing/sky_capture.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
-    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
+    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
+    src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/radiance_denoiser.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
 add_dependencies(phantom_fx gi_kernels)
 
@@ -371,7 +385,7 @@ set_target_properties(phantom_fx PROPERTIES
 # fxc cannot include gi_shared.h (it is DXC's), so mask_copy.cs.hlsl repeats the mask atlas's size: fail the
 # configure if the two drift apart.
 file(READ "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders/gi_shared.h" _gi_shared)
-file(READ "${CMAKE_SOURCE_DIR}/src/features/path_tracing/shaders/mask_copy.cs.hlsl" _mask_copy)
+file(READ "${CMAKE_SOURCE_DIR}/src/features/direct_lighting/shaders/mask_copy.cs.hlsl" _mask_copy)
 foreach(_mask_constant GI_LAMP_MASK_TILES GI_LAMP_MASK_SIZE)
     string(REGEX MATCH "#define ${_mask_constant} +([0-9]+)" _ "${_gi_shared}")
     set(_shared_value "${CMAKE_MATCH_1}")
@@ -413,16 +427,17 @@ set(PHANTOM_FX_SHADERS
     lamp_contact_shadow|src/features/lamp_contact_shadows/shaders/light_shadow.ps.hlsl|ps_5_0
     lamp_point_light|src/features/lamp_soft_shadows/shaders/point_light.ps.hlsl|ps_5_0
     lamp_spot_light|src/features/lamp_soft_shadows/shaders/spot_light.ps.hlsl|ps_5_0
-    pt_add_reflections|src/features/path_tracing/shaders/add_reflections.cs.hlsl|cs_5_0
-    pt_full_screen|src/features/path_tracing/shaders/full_screen.vs.hlsl|vs_5_0
-    pt_add_lamp_light|src/features/path_tracing/shaders/add_lamp_light.ps.hlsl|ps_5_0
-    pt_mask_copy|src/features/path_tracing/shaders/mask_copy.cs.hlsl|cs_5_0
-    pt_reflection_blend|src/features/path_tracing/shaders/reflection_blend.ps.hlsl|ps_5_0
-    surfaces_guides|src/features/path_tracing/shaders/reconstruction_guides.cs.hlsl|cs_5_0
-    surfaces_glass|src/features/path_tracing/shaders/glass_surface.ps.hlsl|ps_5_0
-    surfaces_glass_color|src/features/path_tracing/shaders/glass_surface_color.ps.hlsl|ps_5_0
-    surfaces_mirror|src/features/path_tracing/shaders/mirror_surface.ps.hlsl|ps_5_0
-    surfaces_composite|src/features/path_tracing/shaders/surfaces_composite.ps.hlsl|ps_5_0
+    pt_add_reflections|src/features/ray_traced_reflections/shaders/add_reflections.cs.hlsl|cs_5_0
+    pt_full_screen|src/passes/shaders/full_screen.vs.hlsl|vs_5_0
+    pt_add_lamp_light|src/features/direct_lighting/shaders/add_lamp_light.ps.hlsl|ps_5_0
+    pt_mask_copy|src/features/direct_lighting/shaders/mask_copy.cs.hlsl|cs_5_0
+    pt_reflection_blend|src/features/ray_traced_reflections/shaders/reflection_blend.ps.hlsl|ps_5_0
+    surfaces_guides|src/features/ray_traced_reflections/shaders/reconstruction_guides.cs.hlsl|cs_5_0
+    surfaces_upscaler|src/features/ray_traced_reflections/shaders/surface_guides.cs.hlsl|cs_5_0
+    surfaces_glass|src/features/ray_traced_reflections/shaders/glass_surface.ps.hlsl|ps_5_0
+    surfaces_glass_color|src/features/ray_traced_reflections/shaders/glass_surface_color.ps.hlsl|ps_5_0
+    surfaces_mirror|src/features/ray_traced_reflections/shaders/mirror_surface.ps.hlsl|ps_5_0
+    surfaces_composite|src/features/ray_traced_reflections/shaders/surfaces_composite.ps.hlsl|ps_5_0
     sea_spectrum|src/features/sea/shaders/spectrum.cs.hlsl|cs_5_0
     sea_fft|src/features/sea/shaders/fft.cs.hlsl|cs_5_0
     sea_fft_columns|src/features/sea/shaders/fft_columns.cs.hlsl|cs_5_0
@@ -451,6 +466,8 @@ set(PHANTOM_FX_SHADERS
     sun_light_no_shadow_sky|src/passes/shaders/sun_light_no_shadow_sky.ps.hlsl|ps_5_0
     sun_light_no_shadow|src/passes/shaders/sun_light_no_shadow.ps.hlsl|ps_5_0
     sun_light_path_traced_cloud|src/passes/shaders/sun_light_path_traced_cloud.ps.hlsl|ps_5_0
+    sun_light_path_traced_cloud_sky|src/passes/shaders/sun_light_path_traced_cloud_sky.ps.hlsl|ps_5_0
+    sun_light_path_traced_sky|src/passes/shaders/sun_light_path_traced_sky.ps.hlsl|ps_5_0
     sun_light_path_traced|src/passes/shaders/sun_light_path_traced.ps.hlsl|ps_5_0
     visibility_prefilter|src/passes/shaders/visibility_prefilter.cs.hlsl|cs_5_0
     visibility_march|src/passes/shaders/visibility_march.cs.hlsl|cs_5_0
@@ -466,18 +483,18 @@ set(PHANTOM_FX_SHADERS
     light_shadow|src/features/ray_traced_lights/shaders/light_shadow.ps.hlsl|ps_5_0
     light_before_volume|src/features/ray_traced_lights/shaders/light_before_volume.ps.hlsl|ps_5_0
     light_bounds|src/features/ray_traced_lights/shaders/light_bounds.cs.hlsl|cs_5_0
-    sky_to_ray_units|src/features/path_tracing/shaders/sky_to_ray_units.cs.hlsl|cs_5_0
+    sky_to_ray_units|src/features/ray_traced_reflections/shaders/sky_to_ray_units.cs.hlsl|cs_5_0
     rt_pack|src/passes/ray_tracing/shaders/pack.cs.hlsl|cs_5_0
     rt_guides|src/passes/ray_tracing/shaders/guides.cs.hlsl|cs_5_0
     gtvbao_apply|src/features/ambient_occlusion/shaders/gtvbao_apply.ps.hlsl|ps_5_0
-    water_surface_0_0_0|src/features/path_tracing/shaders/water_surface_0_0_0.ps.hlsl|ps_5_0
-    water_surface_0_0_1|src/features/path_tracing/shaders/water_surface_0_0_1.ps.hlsl|ps_5_0
-    water_surface_0_1_0|src/features/path_tracing/shaders/water_surface_0_1_0.ps.hlsl|ps_5_0
-    water_surface_0_1_1|src/features/path_tracing/shaders/water_surface_0_1_1.ps.hlsl|ps_5_0
-    water_surface_1_0_0|src/features/path_tracing/shaders/water_surface_1_0_0.ps.hlsl|ps_5_0
-    water_surface_1_0_1|src/features/path_tracing/shaders/water_surface_1_0_1.ps.hlsl|ps_5_0
-    water_surface_1_1_0|src/features/path_tracing/shaders/water_surface_1_1_0.ps.hlsl|ps_5_0
-    water_surface_1_1_1|src/features/path_tracing/shaders/water_surface_1_1_1.ps.hlsl|ps_5_0
+    water_surface_0_0_0|src/features/ray_traced_reflections/shaders/water_surface_0_0_0.ps.hlsl|ps_5_0
+    water_surface_0_0_1|src/features/ray_traced_reflections/shaders/water_surface_0_0_1.ps.hlsl|ps_5_0
+    water_surface_0_1_0|src/features/ray_traced_reflections/shaders/water_surface_0_1_0.ps.hlsl|ps_5_0
+    water_surface_0_1_1|src/features/ray_traced_reflections/shaders/water_surface_0_1_1.ps.hlsl|ps_5_0
+    water_surface_1_0_0|src/features/ray_traced_reflections/shaders/water_surface_1_0_0.ps.hlsl|ps_5_0
+    water_surface_1_0_1|src/features/ray_traced_reflections/shaders/water_surface_1_0_1.ps.hlsl|ps_5_0
+    water_surface_1_1_0|src/features/ray_traced_reflections/shaders/water_surface_1_1_0.ps.hlsl|ps_5_0
+    water_surface_1_1_1|src/features/ray_traced_reflections/shaders/water_surface_1_1_1.ps.hlsl|ps_5_0
     sky_draw_0_0_0|src/features/volumetric_fog/shaders/sky_draw_0_0_0.ps.hlsl|ps_5_0
     sky_draw_0_0_1|src/features/volumetric_fog/shaders/sky_draw_0_0_1.ps.hlsl|ps_5_0
     sky_draw_0_1_0|src/features/volumetric_fog/shaders/sky_draw_0_1_0.ps.hlsl|ps_5_0
@@ -528,6 +545,7 @@ install(FILES "${STREAMLINE_DIR}/license.txt" DESTINATION PhantomFX RENAME NVIDI
 install(FILES "${FIDELITYFX_DIR}/license.md" DESTINATION PhantomFX RENAME AMD-FSR-SDK-LICENSE.txt COMPONENT addon)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME MinHook-LICENSE.txt COMPONENT addon)
 install(FILES "${nrd_SOURCE_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME NVIDIA-NRD-LICENSE.txt COMPONENT addon)
+install(FILES "${sharc_SOURCE_DIR}/License.md" DESTINATION PhantomFX RENAME NVIDIA-SHARC-LICENSE.txt COMPONENT addon)
 install(FILES "${RESHADE_DIR}/LICENSE.md" DESTINATION PhantomFX RENAME ReShade-LICENSE.txt COMPONENT addon)
 install(FILES "${RESHADE_DIR}/imgui/LICENSE.txt" DESTINATION PhantomFX RENAME ImGui-LICENSE.txt COMPONENT addon)
 # The sharpening shader is ported from FidelityFX FSR 1 RCAS; the screen-space shadows are Bend Studio's;

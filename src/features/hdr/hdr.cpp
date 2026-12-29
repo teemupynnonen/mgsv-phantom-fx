@@ -98,7 +98,7 @@ struct DofCopy
     ComPtr<ID3D11ShaderResourceView> view;
 };
 
-std::atomic<bool> floatScene{}, outputWanted{}, sceneFailed{}, unsupportedBuild{};
+std::atomic<bool> floatScene{}, outputWanted{}, liveHdr{}, sceneFailed{}, unsupportedBuild{};
 std::atomic<bool> twinsInUse{}, tenBitChain{};
 // The HDR output the swap chain's colour space was last set for; none after a new swap chain.
 std::mutex outputMutex;
@@ -356,10 +356,20 @@ void composeDofOverFloat(ID3D11DeviceContext* context)
 }
 }
 
-void enable() noexcept
+void enable(bool sceneFloat, bool hot, bool hdrOn) noexcept
 {
-    floatScene = true;
-    log("The scene targets are made float; HDR output follows the settings.");
+    floatScene = sceneFloat;
+    liveHdr = hot;
+    outputWanted = hdrOn;
+    if (!sceneFloat)
+    {
+        log("The scene stays the game's 8-bit one.");
+        return;
+    }
+
+    if (hot) log("The scene targets are made float; HDR output follows the settings.");
+    else if (hdrOn) log("HDR output is on: the swap chain and the scene targets are made for it.");
+    else log("The scene targets are made float, with SDR output.");
 }
 
 bool isSceneFloat() noexcept
@@ -374,9 +384,11 @@ bool active() noexcept
 
 Output output() noexcept
 {
+    // The float scene could not start.
+    if (sceneFailed) return Output::Unavailable;
     if (!outputWanted.load(std::memory_order_relaxed)) return Output::Off;
-    // The float scene could not start, or this build of the game is not supported.
-    if (sceneFailed || unsupportedBuild) return Output::Unavailable;
+    // This build of the game is not supported.
+    if (unsupportedBuild) return Output::Unavailable;
     // Started without the float scene: HDR needs the restart the menu asks for.
     if (!isSceneFloat()) return Output::Off;
 
@@ -441,9 +453,9 @@ void detach() noexcept
 
 void configure(const Configuration& configuration) noexcept
 {
-    // Kept whatever the scene is: the settings come before enable() at start, and HDR output must apply
-    // to the first frame. active() and output() take the scene into account.
-    outputWanted = configuration.settings.hdr.on;
+    // The settings come before enable() at start, and HDR output must apply to the first frame.
+    // Without `hot` HDR output takes a restart, so keep the setting from start.
+    if (!isSceneFloat() || liveHdr.load(std::memory_order_relaxed)) outputWanted = configuration.settings.hdr.on;
     unsupportedBuild = !configuration.supportedBuild;
     peakNits = configuration.settings.hdr.peakNits;
     paperWhiteNits = configuration.settings.hdr.paperWhiteNits;

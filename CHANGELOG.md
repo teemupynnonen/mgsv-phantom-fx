@@ -2,13 +2,84 @@
 
 ## Unreleased
 
-- **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`) keeps the scene
-  in 16-bit float from start, so the overlay's **HDR output** switch applies from the next frame: the colour space, the
-  grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in Windows first
-  and then in the game works without restarting. It is off by default: then the float scene starts only with HDR on, as
-  before, and SDR keeps the game's own 8-bit scene without the float scene's fog-banding fix (#242). With it, SDR writes
-  the 10-bit back buffer, which looked as before.
-
+- **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
+  in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
+  frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in
+  Windows first and then in the game works without restarting. With it off, HDR output takes a restart; SDR keeps 16-bit color
+  precision's own switch. With the scene in float, SDR writes the 10-bit back buffer, which looked as before.
+- **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
+  its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
+  scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
+- **Water and glass reflections no longer smear without DLSS Ray Reconstruction.** FSR and DLSS now get the water and glass surface depth for their motion and a history mask on river water, the sea and glass, so ripples and reflections stay sharp instead of melting into the previous frames.
+- **Reflections cost less to denoise without DLSS Ray Reconstruction.** The reflections and the copy of them the game blends into its shiny surfaces now go through one denoiser together, where each had its own. On an Intel Arc B390 that denoising took as long as tracing them, or longer.
+- **Distant sun shadows agree between direct light and bounce light.** The sun's shadow pass and the visibility rays of bounced light now use one 5 km reach instead of 5 km and 10 km; a blocker between the two ranges no longer shades one and not the other.
+- **Bounce light's cache is now NVIDIA's SHaRC.** Global illumination and reflections reuse light from a cache in the
+  world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same. In a WIP measurement
+  limited to commit `42ba427` (Intel Arc B390): 6.1% less GPU frame over six Mother Base GI-only views and 7.0% less
+  over three Africa all-ray-traced views. Ray tracing now needs a graphics card with 16-bit shader types.
+- **Far trees cost less in the ray-traced scene.** Skinned characters and trees farther than 25 m from the eye are now posed and refitted every other frame, their previous pose standing in between, halving that per-frame work without changing near characters or wind-swayed trees up close.
+- **Ray-traced sun shadows are fast with one sun shadow ray.** The default one-ray trace avoids the multi-ray loop, which made it several milliseconds slower in the shader on Intel Arc.
+- **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
+- **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
+- **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.
+- **Bright self-lit bulbs no longer blow out their rooms or reflections.** With **Self-lit surfaces** at half strength, a
+  desk lamp's bulb could light its room like the sun and make polished surfaces flare white; emitted light is now capped
+  at 1,000 game units, keeping the lamp's normal pool while glowing panels still light their surroundings.
+- **Warning beacons cast red light in daylight (dev builds).** The red warning lights around Mother Base keep their red pool of light during the day as well as at night.
+- **Every warning beacon casts its red light, near or far (dev builds).** Beacons on Mother Base's moving cranes and on distant platforms gave none, and others lost theirs as the view changed.
+- **The radio's red indicator stays visible in daylight.** Its small lamp now compensates for the frame's exposure, so
+  its red glow and the light it casts stay visible up close during the day as well as at night.
+- **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and
+  **Reflections** (RT) left it there, with the traced reflection barely showing on top. The picture now makes way, and the
+  rays reflect as strongly and as sharply as the material asks.
+- **No more bright lines between lamps on glossy floors.** With Direct lighting and without DLSS Ray Reconstruction,
+  two lamps lighting the same floor drew a streak where their light met, as on Mother Base's helipads. Each lamp now
+  keeps its own highlight.
+- **Self-lit surfaces now visibly light what is around them.** Glowing panels and lamps gave so little light that the
+  switch seemed to do nothing; they now give half their full strength, which can make interiors noticeably brighter.
+- **The sea around Mother Base and the rivers' effects work on every copy of the game's data.** Some installs carry
+  another release of the game's water shaders, which Phantom FX did not know: the **Sea** switch did nothing there, and
+  rivers kept the game's own reflections. Both releases are now recognised.
+- **Upscaling in borderless at a lower resolution now targets the chosen resolution.** When the game's window was larger than
+  the resolution set in its settings, the upscaler and the UI took the window's size as their output; they now follow the
+  chosen resolution, as DLAA and the game itself do, and the game stretches the frame to the window.
+- **Reflections are one ray by default, with Path-traced as a scalability option.** **Ray-traced** quality casts one ray a
+  pixel and shades its hit from the bounce light's cache, glowing surfaces or the sky, tracing more only where the
+  cache has nothing yet, so it
+  does not depend on Direct lighting, Self-lit surfaces or Steady rough reflections. **Path-traced** keeps the previous
+  multi-bounce reflections, reflections in reflections and bounced light inside them, and is where **Steady rough
+  reflections** now lives. Glass, mirrors and rivers' reflections use the same one-ray base and run with or without
+  Ray Reconstruction.
+- **Ray-traced reflections are a normal switch of their own.** **Reflections** (RT) now turns the traced reflections, glass
+  and mirrors, and water's traced reflections on and off on their own, apart from the traced sunlight and lamplight,
+  which live in the **Sun and lamp light** item. Ray-traced reflections no longer need a path
+  tracing mode; an old `path_tracing=1` turns both switches on.
+- **DLSS Ray Reconstruction is optional for reflections and traced light.** With it on, it denoises them; without
+  it, NVIDIA's NRD denoises them instead, so both run on any GPU that traces rays and **Traced light** still lights
+  every lamp from the rays rather than falling back to the game's shaders. Glass, mirrors and rivers' reflections are
+  traced and NRD-denoised too.
+- **Reflections and Traced light each work without the other.** With Traced light alone, surfaces keep the game's sky
+  reflections; with Reflections alone, the traced ones take their place.
+- **No more Experimental tags.** The outlined **Experimental** label is gone from Cloud, Bounce light, Sun shadows, Lamp
+  shadows, Reflections, Traced light and the sea; the effects are listed like the rest.
+- **Lighting Mode drops Ray traced: Ultra.** **Ray traced** now turns on traced reflections and traced light too, on any
+  GPU that traces rays: DLSS Ray Reconstruction is optional and no longer gates the mode. Reflections, Sun and lamp light,
+  Bounce light and the rest stay switches of their own under it. Saved settings that ran Ultra show as Ray traced with
+  everything on.
+- **Sun and lamp light is one item with one choice.** Under **Ray traced**, **Off / Shadows only / Traced light** replaces
+  the separate Sun shadows, Lamp shadows and Direct lighting switches, so the list no longer grows or shrinks with the
+  mode. **Shadows only** traces the sun's shadows and the lamps' (either can be unticked) while the game's shaders still
+  shade them; **Traced light** replaces both with traced shading (the old Direct lighting), so the difference between
+  traced shadows and traced light is explicit. **Traced light**'s settings show under it, and **Self-lit surfaces** is its
+  switch for glowing bulbs and signs lighting what is around them.
+- **Self-lit surfaces is now a switch.** The strength slider under **Traced light** becomes an on/off switch: on,
+  bulbs and signs light what is around them; off, they still glow and show in reflections but light nothing. An old
+  strength of 0 turns it off.
+- **Lights can be moved inside their prefab.** A lamp's light often sits inside the fixture's mesh, behind the surface
+  the rays shade. The remastering tool's **Prefab** controls move the light in its model's local space, so every
+  placement of that prefab moves together, and the redrawn light, the ray-traced lights and their shadows and the
+  bounce all follow. Prefab rules can also set the prefab lamps' **Brightness** together. Mother Base's
+  green caged wall lamps now shine from their fixtures, on the wall around them as well as the floor.
 - **Lamps no longer flicker on Linux.** With ray-traced lights on under Proton, lamps and floodlights lit a different
   patch each frame, even with the camera still: their redrawn light volumes read the upscaler's jitter from past the
   end of their constants, which is 0 on Windows but leftover memory under DXVK. The jitter is passed again, so the
@@ -23,6 +94,10 @@
   ground patches that still looked flat now show their stones like the ground around them, the gravel road's tyre ruts
   are deeper, and a wooden floor, stone room floors and a pile of nuts at a base have relief too. The stone floors' relief
   sinks into the floor rather than standing out of it, so the carpets laid on them are no longer pierced by the stones.
+- **Ray-traced global illumination is about 3 ms cheaper at 1440p.** Most of its rays find nothing nearby, and the
+  few that hit something used to light their hit while the rest of the GPU's batch waited. Those hits are now gathered
+  and lit together in full batches. At Afghanistan's free roam spawn (1440p DLAA, Ray Reconstruction) the frame went
+  from 51.6 to 48.4 ms of GPU time. The light is the same.
 - **PhantomFX.log says more when the game freezes or crashes.** It now names your GPU, its driver and the upscaler
   configured, logs each step of FSR's start, and records when the graphics driver loses the GPU and why, so a bug
   report's log shows where things stopped.
@@ -32,6 +107,8 @@
   shadows** shows **Shadow rays**, **Sun shadows** shows **Sun shadow rays** (also under **Reflections and light**), and
   **Reflections and light** shows **Reflection rays** and **Lamp rays** first, so ray-traced cost can be tuned on slower
   GPUs.
+- **Clouds and POM now start on, and Physical sky starts off.** Clouds also begin at Medium quality, so a fresh
+  install gets shaped clouds and surface relief without turning anything on, with the game's own sky.
 
 ## 2.1.0
 

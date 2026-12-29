@@ -132,8 +132,8 @@ imports any `D3DCompile*` function (`D3DReflect`, which only reads bytecode, is 
 `-Source` mode fails on `.cpp`, `.hpp` or `.h` files naming one outside `d3d11_helpers.hpp`,
 `shader_source.hpp` and `shader_source.cpp`.
 
-The Direct3D 12 kernels (ray tracing, global illumination, the rays' shadows and lights, path tracing's
-reflections) are separate `.hlsl` files compiled by DXC into DXIL headers, as before (`add_gi_kernels` in
+The Direct3D 12 kernels (ray tracing, global illumination, the rays' shadows and lights, the reflections and
+traced light) are separate `.hlsl` files compiled by DXC into DXIL headers, as before (`add_gi_kernels` in
 `CMakeLists.txt`).
 
 ## Test
@@ -185,7 +185,7 @@ and are handed over: once, a context starting empty after its finish or at a gon
 run inside a deferred context joining its notes in the order they run, a forgotten list, notes expiring
 at the fourth present, the next frame recorded during a present, and the lists waiting at the kick.
 `tests/kick_traces_tests.cpp`: what a kick traces, from settings through the effect plan and what the kick
-finds: path tracing keeping the rays of what it replaces, waiting for Ray Reconstruction, the lamps waiting
+finds: traced light keeping the rays of what it replaces, reflections on their own, with and without Ray Reconstruction, the lamps waiting
 for the game's tables, a kick without a sun or lights, a cost measurement leaving the light out, the scene
 view and the glass's targets. `tests/shared_textures_tests.cpp`: a shared output on a WARP device: nothing to
 read until written, the same size keeping what it holds, a new size or a replaced texture leaving it unwritten.
@@ -202,45 +202,6 @@ values. `tests/water_tests.cpp`: the water features' shaders compile and the cau
 `src/dev/remaster/marks_tests.cpp` (dev builds): the marks' file and a mark's material found again.
 The core brings its own three: the frame order and latch, the settings file format and the GPU timer.
 Everything else is checked in the game.
-
-### Comparing the shadow denoisers
-
-Two tools compare the sun shadow's two denoisers, AMD's FidelityFX (before NRD) and NRD's `SIGMA_SHADOW`, apart
-from the add-on, on the same CPU ray-traced scene (ground, boxes, a fence, a sphere; one sun ray a pixel as the
-game traces it, truth from 64 stratified rays over the sun's disc; scenarios: a still view, a camera pan, a moving
-occluder, a turning sun, a camera cut and open ground).
-
-**On the GPU, the real shaders, with pictures.** `tools/denoiser_gpu/` runs `master`'s FidelityFX HLSL (from git,
-compiled to SPIR-V by DXC) and NRD 4.18's SIGMA SPIR-V on the machine's Vulkan compute device, and writes a
-2x2 frame strip per frame (truth | one ray; FFX | SIGMA):
-
-```
-cmake -S tools/denoiser_gpu -B build/denoiser_gpu -DCMAKE_BUILD_TYPE=Release
-cmake --build build/denoiser_gpu
-build/denoiser_gpu/denoiser_gpu --out build/denoiser_gpu/out
-python3 tools/denoiser_gpu/make_view.py build/denoiser_gpu/out   # labelled MP4s, GIFs and index.html
-```
-
-It needs Vulkan, `git` and network at configure time (NRD fetches MathLib, ShaderMake and DXC); `README.md` has
-the options and what is simplified (the scene and the guide formats; FFX gets the game's object-velocity encoding).
-The report also times each denoiser's dispatches on the GPU with Vulkan timestamps (`--no-images --truth-samples 0`
-skips pictures and truth rays for timing runs); the CPU ray tracer is outside those numbers.
-
-**On the CPU, models, for tests.** `tools/denoiser_compare/` builds on its own without a GPU or network:
-`ffx_model.cpp` follows the FidelityFX shadow filter (`gi_shadow_filter.hlsl`) and AMD's headers, `sigma_model.cpp` follows NRD
-4.18's `SIGMA_*.cs.hlsl`, both written from the shaders rather than taken from them, so they show how each
-behaves, not its exact pixels.
-
-```
-cmake -S tools/denoiser_compare -B build/denoiser_compare -DCMAKE_BUILD_TYPE=Release
-cmake --build build/denoiser_compare
-ctest --test-dir build/denoiser_compare --output-on-failure
-build/denoiser_compare/denoiser_compare --out build/denoiser_compare/out [--scenario pan] [--sun-size 0.02]
-```
-
-Its `report.md` holds each scenario's errors (overall, penumbrae, depth edges, frame-to-frame, after the cut), with
-an image strip and each frame's error. The tests check only that both stay in range, beat the raw rays in penumbrae
-and keep open ground lit; the report is the comparison.
 
 ## Package a release
 
@@ -261,7 +222,7 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline and the frame generation model |
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
-| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
+| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
 
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
@@ -328,10 +289,11 @@ what draws it, when that is the feature's own.
 | `lamp_contact_shadows/` | `lamp_contact_shadows.*`: a shadow-mapped point or spot light's screen-space shadow, drawn into the light targets' alpha between its two draws. `shaders/light_shadow.ps.hlsl`: that draw |
 | `lamp_soft_shadows/` | `lamp_soft_shadows.*`: the replacement shaders a point or spot light with a shadow map lights with, and their options. `shaders/point_light.ps.hlsl`, `shaders/spot_light.ps.hlsl`: the game's `SSLighting2_Point` and `SSLighting2_Spot` rebuilt, with the light's shadow map filtered by contact-hardening soft shadows |
 | `contact_shadows/` | Settings only: one switch for the sun's and the lamps' contact shadows, and the contrast, reach, thickness and fade of their trace (`passes/contact_shadow_trace.*`) |
-| `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12, with the old AMD FidelityFX path kept for the live comparison (`shaders/gi_shadow_ffx.hlsl`, `shaders/gi_shadow_filter.hlsl`). `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
+| `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12. `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
 | `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces") |
 | `global_illumination/` | `river_light.*`: a river's own light under the global illumination. `gi_light.*`, `shaders/gi_light.hlsl`: the light on Direct3D 12, its rays, the denoiser's inputs and the render size (see "Global illumination"); their hits' light and the hash grid cache in `passes/ray_tracing/shaders/gi_hit_light.hlsli`. `gi_denoiser.*`: NVIDIA NRD's RELAX denoiser without NRI. `gi_lighting.*`: the game's sky and sun in the light's terms. `light_combine.*`: the traced light in place of the game's probe light at the resolve |
-| `path_tracing/` | `path_tracing.*`: path tracing on Direct3D 11: the traced reflections added at the resolve and blended as the game blends its own, the lamps' light added at the draw point, the masks' atlas (see "Path tracing"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/full_screen.vs.hlsl`: those draws. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"). `sky_capture.*`: the game's sky drawn again for the rays. `path_tracing_rays.*`: its passes on Direct3D 12. `shaders/reflections.hlsl`, `shaders/direct_light.hlsl`: the reflections and the point and spot lights |
+| `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays, quality and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), with or without Ray Reconstruction. `sky_capture.*`: the game's sky drawn again for the rays |
+| `direct_lighting/` | `settings.*`: Traced light's settings under **Sun and lamp light**, lamp rays and self-lit surfaces. `direct_lighting.*`: the lamps' light added at the draw point and the masks' atlas (see "Ray-traced reflections and direct lighting"). `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`: those draws. `lamp_rays.*`: its passes on Direct3D 12. `shaders/direct_light.hlsl`: the point and spot lights, and their light back from `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off |
 | `ambient_occlusion/` | `gtvbao.*`: GTVBAO's occlusion multiplied into the indirect light at the upscale. `shaders/gtvbao_apply.ps.hlsl`: that multiply |
 | `indirect_light/` | `ssgi.*`: VB-SSGI's bounce, added to the diffuse light the resolve reads. `shaders/ssgi_gather.cs.hlsl`, `shaders/ssgi_accumulate.cs.hlsl`, `shaders/ssgi_filter.cs.hlsl`, `shaders/ssgi_resolve.cs.hlsl` (with `shaders/ssgi_common.hlsli`): the gather (with its per-tap visibility test), the temporal accumulation, the a-trous denoiser and the resolve. A dev build compiles them from the checkout at run time, like every shader (see "VB-SSGI") |
 | `volumetric_fog/` | `atmosphere.*`: the larger fog texture, the game's fog pass over all of it, the shadowed fill before the resolve. `shaders/fog_media.cs.hlsl`, `shaders/fog_visibility.cs.hlsl`, `shaders/fog_integrate.cs.hlsl` (with `fog_inputs.hlsli`): the game's fog formula per froxel with the sun shadowed; `shaders/transmittance.cs.hlsl`, `shaders/multiple_scattering.cs.hlsl`, `shaders/sky_view.cs.hlsl`, `shaders/sky_ambient.cs.hlsl`, `shaders/sky_parameters.cs.hlsl`, `shaders/sky_draw.ps.hlsl` (variants `sky_draw_<moon>_<float scene>_<HDR output>.ps.hlsl`), `shaders/atmosphere.hlsli`: Hillaire's atmosphere tables, the physical fog and sky (Epic Games' reference, MIT) |
@@ -340,7 +302,7 @@ what draws it, when that is the feature's own.
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
 | `photo_mode/` | `photo_mode.*`: photo mode (F2), the game's pause, a free camera through the camera selector, the game's input held back; hiding the UI (F3); the dev build's Enter teleport. `focus.*`: its autofocus |
-| `hdr/` | `hdr.*`: the float scene, in SDR too, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
+| `hdr/` | `hdr.*`: the float scene, in SDR too while 16-bit color precision is on, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
 | `frame_rate/` | `frame_rate.*`: hook on the frame wait setter, the optional 60 fps unlock |
 | `motion_blur/` | `motion_blur.*`: hooks on the motion blur plugin, velocity passes every frame |
 | `depth_of_field/` | `depth_of_field.*`: the game's depth of field with its focus edges at the render size: each pixel's own cover from its depth, the far layer kept apart, the composite, and the lens's far blur (see "Depth of field"). `shaders/coverage.ps.hlsl`, `shaders/far_prefilter.ps.hlsl`, `shaders/far_gather.ps.hlsl`, `shaders/far_fill*.ps.hlsl`, `shaders/composite.ps.hlsl`, `shaders/lens_composite.ps.hlsl` (with `dof_common.hlsli`, `dof_composite.hlsli`): the cover, the lens's passes and the composites |
@@ -377,7 +339,7 @@ what draws it, when that is the feature's own.
 | `src/passes/ray_tracing/gi_d3d12.hpp` | The kernels, root signature and descriptor tables every ray-traced feature shares |
 | `src/passes/ray_tracing/gi_slots.hpp` | The slots of those tables, a type a kind; `gi_bindings.h`, generated, names each one (see "Kernels and their slots") |
 | `tools/kernel_bindings/` | Build tool: C++'s slot names, `Kernel` enum and table of DXIL, from the compiled kernels (see "Kernels and their slots") |
-| `src/passes/ray_tracing/shaders/` | HLSL the ray-traced features share: `gi_shared.h` (also C++), `gi_common.hlsli` (among much else, where a pixel's rays leave its surface), `gi_shadow.hlsli` (which side shadow rays leave from), `gi_shadow_sigma.hlsli`/`gi_shadow_ffx.hlsli` (both shadow denoisers' bindings), `gi_hit_light.hlsli` (a ray's hit lit as the global illumination lights it, the hash grid cache), `ggx_specular.hlsli` (the specular of what path tracing's rays hit), `gi_scene.hlsl` |
+| `src/passes/ray_tracing/shaders/` | HLSL the ray-traced features share: `gi_shared.h` (also C++), `gi_common.hlsli` (among much else, where a pixel's rays leave its surface), `gi_shadow.hlsli` (which side shadow rays leave from), `gi_shadow_sigma.hlsli` (the shadow denoiser's bindings), `gi_hit_light.hlsli` (a ray's hit lit as the global illumination lights it, the hash grid cache), `ggx_specular.hlsli` (the specular of what path tracing's rays hit), `gi_scene.hlsl` |
 | `src/passes/ray_tracing/nrd_common.hpp` | What the NRD denoisers share: the camera and the format and texture-pool helpers |
 
 ### Shared
@@ -445,7 +407,7 @@ A new lighting effect takes:
 
 1. Its folder in `src/features/`: `settings.cpp` and `settings.hpp` with its settings and
    `describe()`, which gives their `PhantomFX.ini` keys, ranges, controls and menu text, and what
-   the effect replaces or builds on (`needs`, `needsRayReconstruction`: it runs only while that runs); and what draws it. The settings file goes in `PHANTOM_FX_FEATURES` and the
+   the effect replaces or builds on (`needs`: it runs only while that runs); and what draws it. The settings file goes in `PHANTOM_FX_FEATURES` and the
    renderer's in `add_library` (`CMakeLists.txt`), its settings in `Settings` and `forEachFeature`
    (`src/phantom_fx_settings.hpp`), and its `Effect` in the lighting step that switches it on (`effectsAddedBy`):
    the step's menu shows its item. Two effects the player switches as one, such as the
@@ -735,6 +697,10 @@ every player's PhantomFX.ini. With it off and no capture running, the recorder a
 - The `perf <file> [<frames>]` line takes the same over a set number of the GPU's frames into a file of its own, recording
   or not. A debug case takes one before anything else, as `perf.json`.
   With no one timing, it takes a few presents more while the timing starts, all of the same frozen frame.
+- Each capture and row also holds `cpu` when both process CPU readings succeed: the game process's CPU time
+  (`GetProcessTimes`, all threads) as milliseconds a frame and as a percentage of one core (`100` is one core saturated),
+  so a CPU-bound regression shows up beside the frame and GPU times. On Linux `tools/automation/cpu_probe.py` samples the
+  same process from `/proc` for a release build.
 - `perf.py ab <test> ...` compares changes on the frame as it stands: base, test, base, test, base, each after settling,
   so a GPU that drifts as it warms shows up. Judge a difference only against the drift it reports. If a line fails it stops
   without a table. `--images` also saves each frame and says how far it moved from the base.
@@ -1322,10 +1288,10 @@ dark areas, worst at night in fog (issue #28). Found 2026-10-28 in the shaders' 
   1/128, so they keep their brightness. It runs before HDR's patch, which finds its TppTonemap the
   same way; both orders give the same code. The add-on's own sky draw has no dither either.
 - **SDR.** Without the dither SDR's 8-bit scene banded a little in smooth fog (2026-10-28: steps of 1
-  and 2 levels at DLSS Quality); with it, DLSS's image was softer. It comes out only while the scene
-  is float (HDR output, or SDR with `hdr_hot=1`), where the float scene dithers once at the output
-  (since 2026-10-30, issue #54, see "HDR"). Without the float scene, SDR keeps the game's own 8-bit
-  scene and its dither.
+  and 2 levels at DLSS Quality); with it, DLSS's image was softer. It comes out while the scene
+  is float: HDR output, SDR with `hdr_hot=1`, or SDR while 16-bit color precision is on (Image, on
+  by default), where the float scene dithers once at the output (since 2026-10-30, issue #54, see
+  "HDR"). Without the float scene, SDR keeps the game's own 8-bit scene and its dither.
 - **Left as they are.** The G-buffer's alpha test with the ordered alpha stipples cut-out edges (hair,
   manes) before DLSS too; taking it out would make those edges hard. The shadow filters'
   `MicroDither` and the sun pass's 2x2 tap offset move a comparison by an eighth of a texel.
@@ -1595,7 +1561,7 @@ level at Camp Omega's cliffs. No names in the exe: the class names here are desc
   and the shadow-only decal (alpha 128, shadow 66) test; alpha 16 (drawn forward, shadow 4) does not and casts a
   solid shadow. The scene takes alpha bits 5 and 7 as cut out, the rest as opaque. Alpha bit 4 marks a mesh drawn
   forward, not glass: most of those are `fox3DFW_ConstantSRGB`. One with shadow bit 0 the game never casts,
-  and the scene leaves it out for every model. Glass is known by its material instead (see "Path tracing",
+  and the scene leaves it out for every model. Glass is known by its material instead (see "Ray-traced reflections and direct lighting",
   "Glass and mirrors"): taken as solid, a helicopter's windows kept the sun out of its cabin (2026-10-25).
 
 ### Materials
@@ -1605,7 +1571,13 @@ memory at every draw, so a write to the pool shows at the next one. Zeroing the 
 the running game put out a floodlight panel and a wall lamp's bulb and they came back with the values; the light
 those lamps throw on the walls stayed, as it is a game light of its own (2026-11-01). The remastering tool
 (`src/remaster`, `src/dev/remaster`) stands on this, and tunes those game lights apart, by their place, where the add-on
-records their light draws (its README, "Lamps").
+records their light draws (its README, "Lamps"). A prefab rule there moves a lamp's light inside its prefab model
+("Prefabs"): `local_lights` converts the prefab's world offset into the light pass's view space and adds it to the
+recorded view-space `cPSSLight` position. A moved light takes no volume of the game's, which fits it only where the game has it: it shines over all
+its reach, stopped by the rays alone.
+`light_choice::forRays` then sees the moved world position, so the redrawn light, shadow rays, ray-traced lights and
+bounce all follow. Placements come from the scene snapshot (`remaster::setPrefabPlacements`).
+A light kind's rule finds spots by colour instead ("Light kinds") and can open their cone.
 
 - **The pool.** At `[0x2B743B0]`: its rows at `+0x8`, their number at `+0x10` (5248), those in use at `+0x14`, a slot
   for each row at `+0x20` (12 bytes: the next in its hash bucket at `+2`, its uses at `+4`, its state at `+8`). A handle
@@ -1748,9 +1720,11 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   request only applies while the display size matches the one it was planned for, and with flag 4
   set the step is left alone and corrected on the next frame. A mode change therefore costs one
   rebuild, like a resolution change, and Off renders at native resolution again from the next frame.
-- **Plan.** At each present, for the upscaling modes: NGX's optimal render size for the swap chain
-  size and the mode (Custom: output x scale), rounded up to even as the engine rounds its own. Only
-  the mode, the custom scale and the output size make a new plan; the overlay applies the custom
+- **Plan.** At each present, for the upscaling modes: NGX's optimal render size for the output size
+  and the mode (Custom: output x scale), rounded up to even as the engine rounds its own. The output
+  size is the engine's chosen resolution when it has one; in borderless below the desktop resolution
+  it is the game's resolution, not the swap chain's, and the game stretches the frame to the window.
+  Only the mode, the custom scale and the output size make a new plan; the overlay applies the custom
   scale and the texture bias when their sliders are released, so a drag does not rebuild the
   targets every frame. The feature is created for render -> output with the mode's quality value.
   Jitter phases follow the ratio, `ceil(8 x (output / render)^2)` (32 at Performance).
@@ -2036,7 +2010,8 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Camera.** Reversed-Z with a finite far plane (`FFX_UPSCALE_ENABLE_DEPTH_INVERTED`, not
   infinite); near and far from `m_viewportSize.zw`, the vertical field of view from P11, metres.
   Motion vectors and jitter are DLSS's: render pixels, motion toward the previous frame without the
-  jitter, jitter with y down. There is no reactive mask, as DLSS gets no bias mask.
+  jitter, jitter with y down. FSR's transparency-and-composition mask, and DLSS's bias-current-colour mask, take the
+  forward surfaces' history mask (`forward_surfaces::upscalerGuides`): 1 on water and the sea, the cover on glass.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
@@ -2100,6 +2075,21 @@ otherwise DLSS runs, and the upscaler's status line says why.
   of day, a scale for the sky map rather than for the material. Where the sky is: no normal or roughness,
   albedo 0.5, no specular albedo. The sun pass's `t9` and `t10` give the tables
   (`indirect_light_pass::materialTables`).
+- **The painted reflections** (`view_reflection.*`, `guides.cs.hlsl`). The game's `*_vr` G-buffer shaders ("view
+  reflection": bare metal, and variants for paint, skin and eyes, 49 pixel shaders) blend a cube map (`t11`, 256 x 256,
+  the same hillside everywhere) into the albedo. From the disassembly of `fox3ddf_blin_vr_ps` and eleven others (2026-12-23), with
+  `s` the SRM's red, `b` its blue, `v` the material table's row 0.75 `z` and `k = b + (1 - b) v`: the base colour is
+  dimmed by `1 - (s + (1 - s) v) v k`, and the cube map, at mip `5 (1 - b)`, is added times `s v k`, `F0 k` and the table's
+  colour. The normal target's alpha holds `b`. While the reflections are traced those draws leave `t11` unbound, and the
+  guides add that weight to the specular albedo, and interpolate the normals' `w` roughness from the G-buffer's towards
+  the sharper roughness whose lobe is as wide as a texel of that mip (0.06 to 0.31), in proportion to the painted part's
+  share of the total reflectance; the interpolated roughness can therefore exceed 0.31 when the G-buffer's is larger. The
+  lamps and the game's reflection blend keep the G-buffer's roughness, from the lobe guide's `w` and the specular albedo's
+  alpha. A lamp's cover (`*lightcover*_vr`) keeps its cube map, which is also the inside of its lamp. A Path-traced hit
+  that takes its material (a glossy surface's first hit and its later bounces, not the matte hits of rough surfaces or
+  Ray-traced quality's cached first hit) carries the same painted weight from the material table's row 0.75 `z` (in
+  the guides' material alpha) and the SRM's blue sharpness: a shiny material seen inside a reflection reflects as
+  strongly as itself, while its own direct light stays the base material's.
 - **Depth of field guide.** Ray Reconstruction runs after the game's depth of field, which blurs the
   noisy light into spots, and NVIDIA's guide asks for its guide then: `luminance(after - before)`, with
   luminance `(r + 2g + b) / 4`, `R16_FLOAT` at the render size, 0 where nothing was blurred. On a frame
@@ -2112,8 +2102,8 @@ otherwise DLSS runs, and the upscaler's status line says why.
   leaves the light and the shadows to it: the global illumination takes a sample a render pixel, one ray
   (two on foliage) whatever the **Ray count** setting, its grid the render size, without NRD (not even made) or
   `PrepareGuides`, and `CompositeLight` passes each render pixel's own rays' light on (`PerRenderPixel` in
-  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` writes the
-  output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
+  `gi_light.hlsl`), without the foliage memory, whose light is other pixels' and frames'; the sun's shadow is each pixel's rays as they found the sun (`TraceSunShadows` for one ray or
+  `TraceSunShadowsMulti` for two or four writes the output, the denoiser is left out and starts over after); the lights' shadows are each pixel's rays'
   share (`TraceLocalLightShadows` writes the output, the filter is left out), their starts white noise in
   place of the interleaved gradient noise, which is a pattern across the screen. A frame it left to DLSS, or
   none, turns the denoisers back on for the next. The global illumination's light is made again when its
@@ -2121,36 +2111,75 @@ otherwise DLSS runs, and the upscaler's status line says why.
   2026-10-30): the light 2.1 ms with NRD at half size, 1.8 ms a render pixel; the sun's shadows 2.8 to
   3.4 ms with the denoiser, 1.4 ms without.
 
-## Path tracing
+## Ray-traced reflections and direct lighting
 
-With **Path tracing** (`path_tracing=1`, under lighting) the reflections, the sun's light and every point
-and spot light's light come from the ray-traced scene, while DLSS Ray Reconstruction denoises (see "Ray
-Reconstruction") and the global illumination runs. It is a lighting effect of its own
-(`Effect::PathTracing`), which builds on the global illumination and Ray Reconstruction
-(`FeatureInfo::needs`, `needsRayReconstruction`: without them the plan has it `Lacking`, and its budget
-line says what it needs) and waits for Ray Reconstruction to denoise: the frames it denoised before take
-it (`kick_traces::KickTraces::isPathTraced`, `ray_tracing::isPathTracing`), and the budget line says when it
-waits. Primary visibility stays the G-buffer, as in Cyberpunk 2077's path tracing.
+Two lighting effects trace the scene's reflections and direct light while the global illumination runs.
+**Reflections** (`ray_traced_reflections=1`, under lighting, `Effect::RayTracedReflections`) traces the
+reflections, with its own switch like the other ray-traced effects; **Sun and lamp light** is one item under
+**Ray traced** with one choice (`Off / Shadows only / Traced light`), shared by three features
+(`FeatureInfo::menuId = SunAndLampMenuId`): **Shadows only** turns on the sun's and the lamps' traced shadows
+(`ray_traced_shadows`, `ray_traced_lights`), which can each be unticked, and **Traced light** (`direct_lighting=1`,
+`Effect::DirectLighting`) traces the sun and every point and spot light in place of their shaders and replaces both shadow effects while on. Both
+build on the global illumination (`FeatureInfo::needs`: without it the plan has them `Lacking`, and their
+budget lines say what they need). **Reflections** has two qualities: **Ray-traced** (`reflections_mode=ray_traced`, the
+default, `g_Frame.rayCounts.w = 0`) casts one reflection ray a pixel and shades its hit from the bounce light's cache,
+its own glow or the sky, tracing further only at a hit the cache has nothing for, and independent of Direct lighting, Self-lit surfaces, Steady
+rough reflections and Ray Reconstruction; **Path-traced** (`reflections_mode=path_traced`, `rayCounts.w = 1`) keeps
+the multi-bounce path below, for reflections in reflections and bounced light inside them. Reflection rays still
+averages 1, 2 or 4 of them a pixel in either. Both trace the same with or without DLSS Ray Reconstruction; only the
+denoiser changes. With it, it denoises them. Without it, NRD does (`passes/ray_tracing/radiance_denoiser.*`), an instance
+for each on guides they share (`PrepareDenoiseGuides`). An instance stays while its effect runs, whether or not a
+frame has something for it, and a gap restarts its history alone. RELAX's specular SH denoiser takes the reflections,
+without the specular albedo it would blur (`PrepareReflectionDenoise`): `TraceReflections` leaves it off when the
+denoiser runs, and `ApplyReflectionDenoise` multiplies it back. The reflection map goes with them: the map is the same
+rays' light, less of it, so the SH's second texture, which the denoiser filters by the same weights, holds how much it
+blends, that times its travel and that times its light's luminance, and its colour is the reflections' unfiltered-by-albedo
+light, which keeps every channel. Where a blur mixes sky and hits, the map takes the mix's tint. Until 2026-12-29 the map had a
+second denoiser of its own. Left out of the denoiser, the share stayed a coin toss a pixel and counted the rays that
+got away twice. RELAX's diffuse SH denoiser takes the lamps' diffuse light with where it comes from (`TraceLampLight`
+packs it). `TraceLampLight` also leaves every lamp's own specular light without shadows, so without noise, and
+`ApplyLampDenoise` keeps as much of it as the shadows left of the diffuse light. The unshadowed light stays before
+exposure in the half-float intermediate, the exposure applied after the shadows' share so a bright lamp's highlight
+cannot overflow it; past the denoiser's range the shadowed specular stays instead. Until 2026-12-23 it drew one
+highlight from the light's mean direction instead, which put bright lines where two lamps are as strong as each other.
+The sun's shadow keeps NRD SIGMA. Glass, mirrors and the
+rivers' reflections trace with or without Ray Reconstruction too: without it their signal runs its own RELAX specular
+denoiser, an instance made once the first of them is drawn, denoising from the frame after (`radiance_denoiser::Signal::Surfaces`), with guides from the surfaces' depth and normals (`PrepareSurfaceReflectionDenoise` /
+`ApplySurfaceReflectionDenoise`). The frames Ray Reconstruction denoised before take its noisy path
+(`kick_traces::KickTraces::isForReconstruction`, `ray_tracing::isForReconstruction`), while
+`isDirectLighting` and `isReflecting` run whether or not it is on. Primary visibility stays the G-buffer, as
+in Cyberpunk 2077's path tracing. An old `path_tracing=1` switch turns both on.
 
-It does what the ray-traced shadows and lights do, with rays of its own, so it replaces them in the plan
-while its switch, the global illumination's and Ray Reconstruction's are on, and with them what they
-replace (soft shadows, sun contact shadows, the lamps' contact and soft shadows): replacers chain, and the
-farthest along that is on takes the place (`EffectPlan::replacers`). The sun size and the flashlight
-brightness show in its item too. Without those switches the hybrid stays: the game's reflections and light
-shaders, with the ray-traced shadows and lights where they are on. Where Ray Reconstruction is asked for but
-cannot start, path tracing waits and the effects it replaces stay off; what it would take (the sun's rays,
-the game's lights) is left alone until it runs.
+Traced light does what the ray-traced shadows and lights do, with rays of its own, so it replaces them in
+the plan while its switch and the global illumination's are on, and with them what they replace (soft
+shadows, sun contact shadows, the lamps' contact and soft shadows): replacers chain, and the farthest along
+that is on takes the place (`EffectPlan::replacers`). The sun size and the flashlight brightness show in its
+item too. Without those switches the hybrid stays: the game's reflections and light shaders, with the
+ray-traced shadows and lights where they are on (and the reflections where their switch is on). While Traced
+light lacks the global illumination, the shadows' switches stay on and they run in its place, and the item says
+so in Traced light's message.
 
-- **Reflections** (`TraceReflections`, `src/features/path_tracing/shaders/reflections.hlsl`): `g_Frame.rayCounts.y`
+The menu draws Sun and lamp light as one item and `menu_budget.cpp` merges the three effects into one budget line
+(`sunAndLampLight`): the line holds the choice with `itemChoice()` instead of a switch, and its state is Traced
+light's when chosen, else the shadows'. `sunAndLampLightOf()` and `applySunAndLampLight()` in
+`phantom_fx_settings.cpp` map between the choice and the three switches.
+
+- **Reflections** (`TraceReflections`, `src/features/ray_traced_reflections/shaders/reflections.hlsl`): `g_Frame.rayCounts.y`
   rays a render pixel (**Reflection rays**, 1, 2 or 4, one by default) along a reflection the surface's roughness spreads (GGX's visible normals, Heitz 2018, roughness squared,
   from Ray Reconstruction's normal guide), averaged, whose alpha test reads cut-outs at the ray's cone, spread by the roughness
-  as its hits' textures are (`PixelCone`). On a surface of roughness 0.5 and up (`RoughSurface`), most of what
+  as its hits' textures are (`PixelCone`). In **Ray-traced** quality (`reflections_mode=ray_traced`, the default,
+  `g_Frame.rayCounts.w = 0`) each ray stops at its first hit: a self-lit mesh gives its glow (`HitMaterialOf`), any other
+  hit takes the light cache's light (`CachedLight`), and a ray that gets away takes the sky (`SkySeen`). A hit the cache
+  has nothing for is shaded matte, as a rough surface's below, with its shadow rays and diffuse ray: left dark, a hit
+  nearer than a cell is wide was black for good, where things touch. It reads neither **Steady rough reflections** nor
+  Direct lighting's self-lit switch or Ray Reconstruction. In **Path-traced** quality (`reflections_mode=path_traced`,
+  `rayCounts.w = 1`) the path below runs: on a surface of roughness 0.5 and up (`RoughSurface`), most of what
   the game draws, a reflection is a faint blur: the ray looks as far as the global illumination's diffuse rays
   (`LightRayReach`, 100 m with **Short rays**) and takes the sky past it, and its hit takes the light cache's light for
   its place (`CachedLight`), one ray a pixel; where no ray has lit that cell yet, at a self-lit mesh, and nearer than the cell is wide, it is
   shaded as below, but matte (`isMatte`, as the diffuse rays shade their hits): no specular light or normal map, the
   sun's ray left out by chance in dim light (`SunRayChance`), and the diffuse lobe's ray only, as the blur shows none of
-  the rest. A cell is a tile deep along the ray's main axis, a metre at a room's distance, through a wall:
+  the rest (unless **Steady rough reflections**, `tracesRoughHits`, `reconstruction.w = 1`, traces its hits' light). A cell is a tile deep along the ray's main axis, a metre at a room's distance, through a wall:
   until 2026-11-06 the rays from a dark room's wall beside a pipe 2 cm off it read the cell at the pipe's back, which
   held light the pipe lit afresh had none of, and drew a pale line along it at 4 to 10 times the wall's light, and
   dotted white blobs on a box (a debug case: recorded in 7 sessions the line lit 199 to 400 of 400 rows,
@@ -2164,9 +2193,10 @@ the game's lights) is left alone until it runs.
   sky the game draws (see "The sky" below), as the disc of the sun stays the sun's specular. Its light times the
   specular albedo guide and the exposure goes to the resolve, which scales it by the menu's **Reflections**
   strength (`path_traced_reflections`, 1 by default) and adds it to the game's specular light
-  (`path_tracing::addReflections`), and its hit distance to Ray Reconstruction (`pInSpecularHitDistance`,
+  (`reflections::addReflections`), and its hit distance to Ray Reconstruction (`pInSpecularHitDistance`,
   65504 where it got away), which moves the reflections with what they reflect. The game's sky reflections
-  make way: the sun pass leaves its own out (`SKY_REFLECTION 0`), indoors the sky's specular pass
+  make way: the sun pass leaves its own out (`SKY_REFLECTION 0`), traced light's too, which keeps it while reflections
+  are off (`sun_light_path_traced*_sky.ps.hlsl`); indoors the sky's specular pass
   (`SunLight_ES`) is skipped, and in rain the rain filter's on wet surfaces goes (below). With the sun pass's
   shaders unavailable its sky reflection stays (the budget line says so).
 - **The game's reflection blend, from the rays.** The game's reflection of what is around a surface is not a
@@ -2255,6 +2285,13 @@ the game's lights) is left alone until it runs.
     same. Blending the albedos too gained no more than repeat runs differ by (0.0074 to 0.0070) and takes three textures, so
     they stay as they are. The gap left to 85% is unexplained; the reflection's noise is the suspect, as neighbouring pixels
     differ by about four times its mean.
+  - **FSR and DLSS without Ray Reconstruction** (`forward_surfaces::upscalerGuides`, `surface_guides.cs.hlsl`). They have no
+    normal, roughness or hit-distance inputs: a water surface's ripples scroll and the sea's waves change its normal without
+    a motion vector matching the shading, and most glass draws no depth. So the same pass gives them the dominating
+    forward surface's depth for their motion, and a history mask (1 on river water and the sea, the cover on glass) that
+    FSR takes as its transparency-and-composition mask and DLSS as its bias-current-colour mask. It is one compute dispatch
+    a frame, on the render size, when the reflections are on. Until 2026-12-29 the depth and mask reached only Ray
+    Reconstruction, through its guides, and water and glass smeared under FSR and DLSS.
   - The glass with `Prim_TppFxGlassMat*` and `tpp3dfw_MetalicBacteriaGlass` are
     no part of this: none drew in 205 F10 records.
 - **Hits** (`HitMaterialOf`, `gi_hit_light.hlsli`). The G-buffer's shaders (`fox3ddf_blin` and its family) take a
@@ -2266,8 +2303,8 @@ the game's lights) is left alone until it runs.
   count at `+7` and first at `+10`, block 7's entries as a texture's (name, then index), each index four floats into
   section 1's part 0. The textures are copied as the base textures are (`gi_textures.cpp`), as data, not sRGB. Each
   row of the table becomes its specular colour at normal incidence in the guides' pass (`g_MaterialSpecular`,
-  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out),
-  which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
+  256 x 1: the row's colour times the Fresnel table at a cosine of 1, as the sun pass and the guides work it out), with
+  its painted cube-map share (row 0.75 `z`) in alpha, which the SRM's rate scales. The vertices' normals and tangents (usages 2 and 14, four halves each) go into the
   pool after a mesh's other bytes, 16 bytes a vertex (`GIGeometry::normalOffset`); `Skin` turns a character's with its
   pose. Normal maps and the SRM are read at the level of detail of the ray's cone; the reflections' cone spreads
   with the surface's roughness, so a sharp reflection reads sharp textures. Only the reflections read all this: to
@@ -2280,8 +2317,8 @@ the game's lights) is left alone until it runs.
   `MeshRole::Emissive`, whatever its alpha and shadow bytes (`0x10`, `0x25` on most), but for an additive one
   (alpha bit 0): those are glow cards around lamps, four vertices, no surface. The sky's dome, the moon (intensity 1)
   and a mesh painted black fall below it. Self-lit meshes give light and take none, and rays towards lights pass them
-  (`GI_GEOMETRY_EMISSIVE`, with `GI_GEOMETRY_NO_SHADOW`). While they give no light, without path tracing or with the
-  slider below at 0, every ray passes them, as a black hit would dim what is behind. A placed mesh within 200 m of the
+  (`GI_GEOMETRY_EMISSIVE`, with `GI_GEOMETRY_NO_SHADOW`). While they show nowhere, without direct lighting or the
+  reflections, every ray passes them, as a black hit would dim what is behind. A placed mesh within 200 m of the
   eye is an emitter: the 64 strongest at the eye go in the frame's constants (`GIEmitter`), each with the reach of its own light past which a
   surface does not consider it. Their diffuse light is sampled directly at the pixel
   (`TraceLight`), at the rays' hits (`HitOwnLight`) and in the cache's cells (`HitDirectLight`): one chosen by its
@@ -2289,13 +2326,17 @@ the game's lights) is left alone until it runs.
   unbiased estimate. A diffuse ray that meets an emitter takes none of its light, as that would count it twice; a
   specular ray always does, which is how it shows in a reflection. A self-lit mesh left out of the 64, or on a
   character, gives its light to the diffuse rays that meet it. The intensities are set for how a bulb looks, and
-  rooms are lit by the lamps placed beside them: a mesh lights others with 0.3% of its intensity (`SelfLitShare`),
-  at most the sun's radiance (`MostEmission`), and the menu's **Self-lit surfaces** (`path_traced_emission`, 1 by default,
-  0 to 4) scales it. Taken whole, a quarantine platform ceiling tube gave 52,462 at a metre against a median of about 620
+  rooms are lit by the lamps placed beside them: a mesh lights others with half its intensity (`SelfLitShare`,
+  0.3% until 2026-12-23, which showed no difference in play),
+  at most 1,000 game units (`SelfLitCeiling` in `gi_hit_light.hlsli`; `MostEmission` in `ray_tracing.cpp` is the 20,000-unit
+  upper bound), which also caps the light a bulb shows in a reflection. Traced light's **Self-lit surfaces** switch (`self_lit_surfaces`, on by
+  default; an old `path_traced_emission` of 0 turns it off) says whether they light others: off, no emitter goes in the
+  constants and the diffuse rays take none of their light (`g_Frame.emission.z`), while the specular rays still see them
+  glow. Taken whole, a quarantine platform ceiling tube gave 52,462 at a metre against a median of about 620
   (163 to 7,953) from the game's lamp at the same fixture, 8 pairs, and its corridors came out 9 to 37 times vanilla's
   light. At a hundredth a tube lights about as its lamp does, but the lamps already carry it: a corridor with 21 tubes to
   8 lamps was still 3.3 times vanilla's (1.5 without them). At 0.3% both corridors measured were about twice vanilla's
-  (on the side Snake's back does not cover in vanilla's frame), 2026-11-04. Most of that is light bouncing off the white
+  (on the side Snake's back does not cover in vanilla's frame), 2026-11-04. Half has not been measured in a corridor. Most of that is light bouncing off the white
   walls (albedo about 0.58), which the game's exposure does not see: it measures its own light (`light_combine.hpp`).
   A frame at Mother Base at night spends 2.5 to 3 ms on them at 1920 x 1080: about 1.5 ms the shadow rays, about 1 ms choosing
   one, and 0.3 ms the triangle and its texture. Dropping them outright is not free: 15% of the deck
@@ -2356,7 +2397,7 @@ the game's lights) is left alone until it runs.
   pixel picks `g_Frame.rayCounts.z` lights (**Lamp rays**, 1, 2 or 4, two by default) in proportion to their light there without shadows (weighted
   reservoir sampling over the lights that can reach it, see "Light bins", white noise) and traces a shadow ray to a point on each
   one's disc, as the ray-traced lights' rays leave (hair's share, the faces that cast); every light is
-  shadowed in full, as the ray-traced lights shadow them. At the draw point (`path_tracing::addLampLight`,
+  shadowed in full, as the ray-traced lights shadow them. At the draw point (`direct_lighting::addLampLight`,
   from `local_lights.cpp`) one full-screen draw adds their diffuse and specular light to the light
   targets, so the skin filter, the resolve and the exposure see it, in place of each light the kick traced
   drawn again. Path tracing takes the lights' records whether or not the ray-traced lights are on; on its
@@ -2370,7 +2411,7 @@ the game's lights) is left alone until it runs.
   128 the rays take) is drawn again as before, unshadowed: in the sessions of 2026-10-30, 195 ten-second
   counts had none but one (17 left for another frame's camera at a cut).
 - **Masks.** A masked spot's mask (the game's `t4`) goes into a tile of an atlas of
-  `GI_LAMP_MASK_TILES` x 256 x 256 (`path_tracing::packMasks`, `MaskCopy`, sampled as the game samples it,
+  `GI_LAMP_MASK_TILES` x 256 x 256 (`direct_lighting::packMasks`, `MaskCopy`, sampled as the game samples it,
   bilinear and wrapped), each mask once a frame; past the atlas's tiles a spot is lit unmasked, which the
   log says. The projection is the shader's (`cPSScene` `c16`, `c17`, `c19` on the light pass's view
   position, `uv = xy / w x 0.5 + 0.5`, v flipped), taken into the world through that view
@@ -2393,6 +2434,9 @@ the game's lights) is left alone until it runs.
 The plan of 2026-11-25 for the cost of path tracing itself, each without changing what the rays find, in the order
 to try. Measure each with `perf.py ab` on a frozen frame (or the MCP's `capture` with `kind: perf`), and check the look
 with `fx.py scenarios`.
+
+The light cache of options 4 to 7 is GI-1.2's hash grid, which NVIDIA's SHaRC replaced on 2026-12-27 (see "Global
+illumination", "The cache"): their numbers and the functions they name (`HashGridCache_*`) are the old cache's.
 
 1. **Overlapping traces** (done; see "Overlapping traces"). The traces no longer wait for each other's last waves.
    A small gain, under the drift between sessions at DLAA and Balanced (0.2 to 0.3 ms of 42 to 58 ms at DLAA). The
@@ -2448,26 +2492,39 @@ with `fx.py scenarios`.
    were left to skip; no change without it), and, for NRD only, half the
    light pixels a frame (NRD's checkerboard, 1.95 to 1.1 ms) and foliage's doubled rays only under 8 frames of history
    (1.95 to 1.6 ms on a frozen frame).
+7. **The light's hits in full waves** (2026-12-10, the `TraceLight` half of option 2). About two thirds of the light
+   pixels find nothing within the rays' reach, so a wave of `TraceLight` lit its few hits (`ShadeLightHit`: the sun's and
+   a lamp's shadow rays, a self-lit mesh's, and the bounce) with most of its lanes idle. Each light pixel now hands its
+   first hit to light afresh to `ShadeLightHits` (`g_Light_Hits`, `g_Light_HitPixels`, `GI_COUNTER_SHADED_HITS`, one a
+   light pixel at most), an indirect dispatch that lights them in full waves and adds each into its pixel's
+   `g_Light_Partial` and `g_Light_Path`; a pixel's later hits (foliage's second ray) are lit in place. Afghanistan's
+   spawn at noon, 2560x1440 DLAA with Ray Reconstruction, two replays of one case on each build (the same view, the
+   same hits and bounces, the light ratio 1.16 to 1.17): the rays' phase 11.32 to 8.13 ms, the GPU frame 51.6 to
+   48.4 ms. At 1280x720 (DLSS Performance) on an older baseline it was 2.60 to 2.04 ms. Splitting the phase first
+   on the same frame: the bounces were 0.70 ms of it and the hits' shadow rays 0.60 ms, and taking more hits from the
+   cache (its reach from 4 cells to 1) saved 0.05 ms, as each wave still waited for its slowest hit.
 
 ## HDR
 
-With `hdr=1` in `PhantomFX.ini` (a restart applies it) the game outputs HDR10 (`src/features/hdr/`).
-With `hdr_hot=1` too the float scene starts whether HDR is on or not, so HDR turns on and off from
-the next frame; the display is asked again at each switch, so HDR turned on in Windows since the game
-started is followed. Without `hdr_hot` the float scene starts only with HDR on, and SDR is the game's
-own 8-bit scene: it costs nothing, but HDR takes a restart and the float scene's SDR fog-banding fix
-is off too (#242).
+With `hdr=1` in `PhantomFX.ini` the game outputs HDR10 (`src/features/hdr/`). With `hdr_hot=1`
+(**Switch without a restart**) the float scene starts whatever HDR says, and 16-bit color precision
+is kept on, so HDR output turns on and off from the next frame; the display is asked again at each
+switch, so HDR turned on in Windows since the game started is followed. Without `hdr_hot`, HDR output
+takes a restart. SDR runs the float scene while 16-bit color precision is on (`color_precision=1`, on
+by default); off, SDR is the game's own 8-bit scene.
 The game tonemaps early, in the deferred resolve (`TppTonemap`, `cPSMaterial` c0 = a, b, c, usually
 4.87, 0.6, 0.453: x up to b, then b + c - 1 / (a (x - b + c)), which an 8-bit target clamps at 1,
 reached at x = 4) and inline in 23 forward shaders (sky, clouds, oceans, wormholes, sand wind), and
 everything after worked on that image in 8 bits. With HDR the scene keeps its light up to the
 grading, as RenoDX's mods do, and the grading and output follow RenoDX's and Luma's defaults.
 
-**The float scene in SDR.** With `hdr_hot=1` the scene keeps its light in SDR too (since
-2026-10-30, issue #54; behind the setting since 2026-11-27, as it costs the 0.3 ms below always):
-all of the below but the light the grading gives back and the HDR output. In 8 bits, smooth fog showed steps of one and two levels, a few of three (measured
-in a screenshot at 3840x2160, DLSS Quality); the game hid them with an 8x8 dither before the
-upscaler, which the upscaler made a grid (issue #28, see "Dither"). The grading is the game's own
+**The float scene in SDR.** On a supported build the scene keeps its light in SDR too (since
+2026-10-30, issue #54) while 16-bit color precision is on (Image, `color_precision=1` by default, a
+restart applies it; HDR output and `hdr_hot=1` keep it on): all of the below but the light the
+grading gives back and the HDR output. With the switch off, SDR keeps the game's own 8-bit scene and
+dither. In 8 bits, smooth fog showed steps of one and two levels, a few of three (measured in a
+screenshot at 3840x2160, DLSS Quality); the game hid them with an 8x8 dither before the upscaler,
+which the upscaler made a grid (issue #28, see "Dither"). The grading is the game's own
 and the sky keeps its light (see "TppTonemap out"), so below the tonemap's knee the image is the
 game's but for the steps; above it, glass, particles and the reflections blend over the light before
 the tonemap rather than after it, as with HDR. The image is rounded once, by GammaControl's write
@@ -2476,8 +2533,8 @@ to the back buffer: the game's `R8G8B8A8_UNORM_SRGB` until 2026-11-27, `R10G10B1
 for the three channels), which turns the steps left into grain too fine to see. The switch to 10
 bits looked the same in SDR (checked by eye in game, 2026-11-27). It costs what HDR's scene costs: about 0.3 ms at 4K on an RTX 5080
 (0.03 ms encoding the scene, 0.27 ms decoding its copies). DLSS and FSR run in their HDR modes on
-it. If the GPU cannot read `R16G16B16A16_FLOAT` through unordered access views, the scene stays the
-game's 8-bit one.
+it. If the GPU cannot read `R16G16B16A16_FLOAT` through unordered access views, or precision is off,
+the scene stays the game's 8-bit one.
 
 - **Swap chain** (whenever the scene is float, HDR output or not, since 2026-11-27). The format and
   the swap effect are fixed when the swap chain is made, and a resize needs the game's views of the
@@ -2759,7 +2816,7 @@ Not handled yet: the same lights without specular, and the masked spots, which h
 
 ## Ground relief
 
-Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. Off by
+Parallax occlusion mapping on the terrain (`src/features/terrain_parallax`), with the sun's shadow through the same heights. On by
 default (`pom`, which switches the buildings' relief too; **Depth** is `pom_depth`, default 1, shared with the buildings, and **Distance** is `pom_distance`, shared with the buildings; the Diagnostics page's
 **Ground relief** view shows Ground, Heights, Offset or Repeat, not saved). Up close the stones and cracks of the ground's materials
 stand out of it and hide what lies behind them as the eye moves. The relief stands out of the mesh, the mesh its bottom: the march
@@ -2881,8 +2938,7 @@ Now, each frame:
   times the young history in grass (2026-10-29, NRD's validation layer). The choice goes to `g_Light_Pick`
   for the frame's later passes (`RenderPixelOf`). Checked against the 2 x 2 light pixels around where it
   was, as NRD's own test takes them, it looked worse in game. The
-  first ray's bounce feeds the cache and reads it after its update; the others read their cell as it
-  stands, a frame old (the cache's buffers hold a hit a light pixel). Their light is averaged; their
+  rays' light is averaged; their
   directions, weighed by it, go to the denoiser's spherical harmonics, shorter than 1 where they spread.
   At 1 ray a light pixel, shaded surfaces lit by a few bright openings crawled with leftover noise after
   a full history ("underwater"); 4 rays cleared most of it (2026-10-25), at about four times the rays' cost.
@@ -2899,23 +2955,27 @@ Now, each frame:
   them), times the hit's albedo (`HitAlbedo`).
   Nothing of the hit's own light comes from a history.
 - **Its bounce.** A cosine-weighted ray from the hit (a leaf's to its far side a third of the time,
-  counting 1.5): the sky's light where it gets away, else the hash grid cell's where it lands, direct and
-  indirect (`ResolveLight`, after the cache's update). The cache only ends the path, as NVIDIA's SHaRC
-  does in a path tracer: its lag and coarseness come after a bounce and an albedo.
-- **The cache** (AMD's two-level hash grid of GI-1.2): the bounce hits' cells take up to four of their
-  hits' light a frame (`PopulateCells`: sun, sky and the lights, each through a shadow ray), blended
-  1/16; tiles nothing touched for 50 frames go. 30% of the hits trace on to a third hit
-  (`PopulateMultibounceCells`), whose cell's light, direct and indirect, becomes their cell's indirect
-  light a frame later (`UpdateMultibounceCells`): the cache feeds its own light back, a bounce more each
-  frame, as SHaRC's and DDGI's caches do, and a bounce keeps only its albedo's share, so the sum
-  settles. A ray that gets away counts as bringing no light: the sky is in the direct light already.
-  Until 2026-10-30 it was GI-1.2's as AMD wrote it: the third hit's direct light alone, three bounces in
-  all, averaged over the rays that hit, which made it too bright by the share that got away (1.4 times
-  in the median of the logs, twice in open ground). Compared in game the same day, the two changed the
-  light little: the G-buffer's albedo averages about 0.26 (linear, a 4K frame), about 80% of the
-  multibounce rays hit, so a bounce keeps about a fifth of the one before; the bounces after the third
-  added about what the third had been too bright by (+0.2% in the sun, none seen in a dim room).
-  Bright, closed rooms, where few rays get away, gain the most.
+  counting 1.5): the sky's light where it gets away, else the light cache's where it lands (`BounceHitLight`), or
+  that hit's own light, worked out there, where the cache has none.
+- **The cache** (`light_cache.hlsli`): NVIDIA's SHaRC 1.8.3, its headers unchanged, in place of GI-1.2's two-level hash
+  grid since 2026-12-27. Before the light's rays, `UpdateLightCache` traces a path from one light pixel of each block (4 x 4
+  render pixels), lights each hit as the light's rays light theirs, and gives it to its cell with what the path finds
+  after it; `ResolveLightCache` then takes the frame's light into each cell's average. Only these paths write the
+  cache; the light's rays and the reflections read it (`CachedLight`). What differs from NVIDIA's samples, and why:
+  - **Compact keys** (`HASH_GRID_COMPACT`): the 64-bit ones need 64-bit atomics (shader model 6.6), which Windows 10's own
+    Direct3D 12 lacks, or a lock a cell. A compact key has 8 bits of a cell's position an axis, which tell all the
+    cells of a level apart up to a scene scale of 64 (`CacheMaxSceneScale`). After the eye jumps over 5 m in a recorded
+    frame (`CacheMaxEyeJump`) a cell kept from before could pass for one here, so the cache starts over: that frame fills
+    no paths and its resolve clears every cell. They rule out SHaRC's responsive lighting, and its blend with the level
+    above on camera movement, which finds that level's cell from the key's position: off (`SHARC_BLEND_ADJACENT_LEVELS`).
+  - **Radiance scale** 1e5, not 1e3: SHaRC rounds each sample down to a whole step, and the light, in the game's units
+    over 1024, can be about a step of 1e-3. A hit's light is capped at 200 (`LIGHT_CACHE_BRIGHTEST`) to keep the
+    32-bit sums from wrapping.
+  - **The cell size** keeps the old cache's: up to 32 render pixels across, 10 cm at the least (the level bias).
+  - **The normal** in the key is the triangle's, towards where the ray came from, so a wall's two sides are apart.
+  - A cell averages 16 frames (Developer page, "Light cache"; NVIDIA's sample: 64), and goes after 50 without a path.
+  - It needs 16-bit shader types (`-enable-16bit-types`); the shared ray-traced renderer checks for them as it starts,
+    so every ray-traced effect needs them.
 - **Foliage's light by world position** (`RememberFoliageLight`, `UpdateFoliageMemory`). Grass and
   leaves sway and the denoiser starts their light over every few frames, so a cell in the world keeps it
   instead: cells about 16 render pixels across where they lie (power-of-two sizes, 6.25 cm at the least)
@@ -2977,6 +3037,41 @@ again with the last frame's random numbers (NRD's `IN_DIFF_CONFIDENCE`).
 With DLSS Ray Reconstruction denoising, the light takes a sample a render pixel and goes out without
 NRD (see "Ray Reconstruction").
 
+### SHaRC performance (WIP)
+
+**WIP measurement, limited to commit `42ba427` only.** Dev build on an Intel Arc B390 under Proton Experimental, frozen
+frames, 120 frames a capture, laptop kept awake with `systemd-inhibit`. Not retested on later commits.
+
+**Mother Base, global illumination only:** 1440x900 without upscaling, GI 2 rays, clock 52781 (day) or 83000 (night),
+weather 0. GPU frame, master with #268 vs SHaRC:
+
+| View | Master | SHaRC | Delta |
+| --- | ---: | ---: | ---: |
+| Helipad, day | 31.53 ms | 29.67 ms | −5.90% |
+| Deck, day | 34.48 ms | 31.62 ms | −8.30% |
+| Side, day | 23.22 ms | 22.34 ms | −3.80% |
+| Helipad, night | 35.33 ms | 33.87 ms | −4.12% |
+| Deck, night | 35.87 ms | 33.13 ms | −7.63% |
+| Side, night | 24.91 ms | 23.45 ms | −5.87% |
+| **Mean** | **30.89 ms** | **29.01 ms** | **−6.07%** |
+
+Cameras: helipad `8.816 1.5 -47.53 0 0`, deck `5.67 1.756 -24.261 0.105 -0.05`, side
+`22.486 0.6 -100.236 -0.785 0`, 21 mm.
+
+**Africa, every ray-traced effect on:** 1440x900 FSR Quality (960x600 render), clock 43200, weather 0, Ray
+Reconstruction off. GI rays are the GI pass' `GiRays` time.
+
+| View | Master | SHaRC | Delta | GI rays, master → SHaRC |
+| --- | ---: | ---: | ---: | ---: |
+| Cliff | 49.06 ms | 42.37 ms | −13.64% | 6.67 → 5.43 ms |
+| Dense vegetation | 61.09 ms | 58.01 ms | −5.05% | 9.86 → 7.52 ms |
+| Grass | 52.07 ms | 50.53 ms | −2.96% | 5.90 → 4.67 ms |
+| **Mean** | **54.07 ms** | **50.30 ms** | **−6.98%** | −21.0% average |
+
+Cameras: cliff `-497.31146 4.9810104 1154.8894 -0.88 0.24`, dense vegetation
+`-506.24237 5.1840987 1212.4742 -2.741607 -0.47824648`, grass
+`-515.745 -5.6275764 1130.2451 -1.8277851 -0.20863122`, 21 mm.
+
 ### What a kick traces
 
 A kick can run six traces on the ray-traced scene: the lamps' shadow rays, the lamps' light, the sun's rays,
@@ -3011,7 +3106,7 @@ the slowest incoherent rays, leave most of the GPU idle until they finish, and w
 nothing else could fill that time.
 
 With Ray Reconstruction (always, under path tracing), the lamps' light (`TraceLampLight`) and the sun's rays
-(`TraceSunShadows`, which then has no denoiser after it) read nothing the light's passes write, and the light reads
+(`TraceSunShadows` for one ray or `TraceSunShadowsMulti` for two or four, which then have no denoiser after them) read nothing the light's passes write, and the light reads
 nothing of theirs. So `gi_renderer` hands them to `gi_light::Light::record` as `alongsideRays`, which dispatches them
 right after `TraceLight` and before the barrier after it: three traces share one wait. Everything else is as it was:
 the albedos the light's hits read are still learned after its rays (`LearnAlbedo`, after the barrier), and each trace
@@ -3283,7 +3378,9 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   Each frame with a new snapshot the palettes go up with the frame's other uploads and `Skin`
   (`gi_scene.hlsl`) poses every character's meshes into their rooms, a thread a vertex, as the game's
   skinning shaders do (each weight's bone's 3x4 matrix, the weights scaled to add up to one); the
-  structures are refitted, and built again every 30 frames. The palettes are not the snapshot's: it reads them at the
+  structures are refitted, and built again every 30 frames. Characters within 25 m of the eye are posed and refitted
+  every frame; farther ones take turns every other frame (`CharacterRefitFrames`), their last pose standing
+  between them, a turn missed without a newer snapshot taken at the next. The palettes are not the snapshot's: it reads them at the
   frame's first visibility test, before the game animates the bones for the frame it draws (2026-10-24:
   in the helicopter a lamp's shadow of Snake trailed his moving arms and face; at the kick 10 to 15% of
   the palettes had moved on, every kick in the next game frame). Each main-camera draw of a skinned mesh
@@ -3301,7 +3398,7 @@ it is the game's own scene throughout (see "Draw capture (removed)" below).
   its meshes with shadow bit 1 (drawn into the shadow maps only: stand-ins) are left out, those with
   shadow bit 0 (main view only) and see-through ones (alpha bit 6) taken, the see-through ones cut out
   by their alpha; its other forward meshes the main view alone shows (alpha bit 4 with shadow bit 0) stay out, and its
-  glass is glass (see "Path tracing", "Glass and mirrors"). The helicopter's
+  glass is glass (see "Ray-traced reflections and direct lighting", "Glass and mirrors"). The helicopter's
   windows (model `84a12883d81ea5e3`, meshes 12, 13, 17, 21, 22 and 25) were taken until 2026-10-25 and
   shaded its cabin: the shadow probe found the cabin's sunward surfaces blocked by mesh 13 0.2 to 1.8 m
   away, and the camera's ray meeting it at the window, 2.7 m before the game's surface. Before, the shadow probe on a woman in the sun found her hair missing (every mesh of
@@ -3450,16 +3547,17 @@ light passes run only with `runsLight`. Lamp contact shadows stay as they are: l
 traced here (see "Ray-traced lights"). With DLSS Ray Reconstruction denoising, the rays go out without the
 denoiser (see "Ray Reconstruction").
 
-- **Rays** (`TraceSunShadows` in `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x`
-  rays a pixel (**Sun shadow rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
+- **Rays** (`TraceSunShadows` for one ray and `TraceSunShadowsMulti` for two or four, in
+  `src/features/ray_traced_shadows/shaders/gi_shadow.hlsl`). `g_Frame.rayCounts.x` rays a pixel (**Sun shadow
+  rays**, 1, 2 or 4 at the render size; one by default), each from the depth's world
   position towards a point on the sun's disc (uniform over the disc of the sun size's angular radius, a new point
   each frame), up to 5 km, their visibility averaged. Ray Reconstruction gets that average light directly; SIGMA's
   penumbra input takes the nearest blocker (or the cloud layer), and a coin toss against the average light past
   hair, glass and clouds. The sun's direction is the sun
   pass's (`cPSLight` `c0`), noted the frame before, as the scene is traced before that frame's sun
-  pass is recorded. While path tracing, no ray where the G-buffer's normal faces away from the sun (its cosine under
+  pass is recorded. With traced reflections, no ray where the G-buffer's normal faces away from the sun (its cosine under
   -0.05) on a pixel without translucency, which the sun pass leaves without sun whatever its shadow: it takes a blocked
-  ray's shadow, for the denoiser too. Not without path tracing: its sun passes with the sky reflection light that
+  ray's shadow, for the denoiser too. Not without them: the sun passes with the sky reflection light that
   by the same shadow. The G-buffer pack marks those pixels in the normals' alpha (1; 2/3 where the specular
   target's translucency is set, on the sea, or without that target; 1/3 on foliage).
 - **Which faces cast** (`StopsShadowRay`, 2026-10-26). The game draws its shadow maps with front faces
@@ -3643,7 +3741,7 @@ denoiser (see "Ray Reconstruction").
   (`shadow_denoiser.cpp`; the camera, format and texture-pool helpers it shares with the global
   illumination's denoiser are in `nrd_common.hpp`): its own root signature, pipelines, shader-visible
   heap, a texture per pool entry, each texture's state tracked between its dispatches. Its guides and
-  input are written by `TraceSunShadows` (`gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
+  input are written by `TraceSunShadows` (one ray) or `TraceSunShadowsMulti` (two or four; `gi_shadow.hlsl`): `IN_PENUMBRA` (R16_FLOAT) is
   `SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x)`, the blocker's distance times
   the sun's angular radius, `NRD_FP16_MAX` where the pixel is lit, and 0 on a surface NRD takes as
   backfaced (the path-traced opaque pixels whose normal faces away); a shadow cast only by the clouds
@@ -4309,7 +4407,7 @@ planet's centre is the origin, in km; the game's world has y up in metres.
 
 ## Clouds
 
-With **Clouds** (`clouds=1`, under World, tagged Experimental) the game's cloud draw is replaced by the
+With **Clouds** (`clouds=1`, under World) the game's cloud draw is replaced by the
 add-on's deck: a raymarch of its own 3D noise that keeps the game's weather, coverage and wind, so the
 shapes hold together and light at the edges instead of the game's own four-step march. Off leaves the
 game's clouds untouched.
@@ -4416,8 +4514,8 @@ game's clouds untouched.
   cloud shadow stands.
 - **The wind and a pause.** The game's cloud offset (`cPSMaterial` `c5.zw`) moves only with game time, so a
   stopped clock froze the clouds. Their drift is now the weather's own wind (the sea's table, 4 to 14 m/s)
-  times 2, over the real time since the last draw; the direction is fixed, as the
-  game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
+  times 2, over the real time since the last draw (the ACC, whose clock does not advance, uses real time directly and
+  doubles the drift); the direction is fixed, as the game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
   to a structured buffer (`t17`); its x and y offset the group lookup (x 0.00005) and the 3D noise
   (x 0.00022). The game's pause (`weather::isGamePaused`, the sea's own check) stops the step, so a pause
   menu, photo mode or a frozen frame holds them, and 0% freezes them.
@@ -4460,7 +4558,9 @@ screen-space reflections, the global illumination and path tracing take it as an
   `536ed28c18bb66d2828795bdcf5fc3d5`, Fill `9291bd0ac69ab6cdeae6244f778c4ddb`, 24h
   `15813be2f09855201bece13ee4ad0ee4`, Base `fa14008376499401986af5774bccce68`; the float scene takes TppTonemap
   out of them (see "HDR"), and the frame log names them after the patched code (`0b289738...`, `10ece44e...`,
-  `51218f2d...`, `bbc39752...`, `28488df6...`). `game_shaders.hpp` has both of HQ, LQ and Fill (`GamePass::Sea`).
+  `51218f2d...`, `bbc39752...`, `28488df6...`). Another release of the game's data (2026-12-23) has HQ `075de7da...`, LQ
+  `bc43dc0a...` and Fill `ae7fd74f...`, patched `8cd79784...`, `572d068f...` and `676c4955...`. `game_shaders.hpp` has all
+  of HQ, LQ and Fill (`GamePass::Sea`).
 - **Its level and wind.** The near patches' material constants (`cVSMaterial`, `b4`): `c0.z` the level, `c1.xy`
   the wind's direction, `c1.w` a tile's size, `c0.xy` a scroll that moves with the wind. Read back at Mother
   Base: `c0.z` -23.4, as the patches' world matrices place them (`cVSObject` `c5.w`), the wind towards
@@ -4594,7 +4694,9 @@ it belongs to `forward_water_pass` (`src/passes/`), which composes them: the riv
 (`water::drawRiver`), its caustics (`water_caustics::draw`), then the surface (`forward_surfaces::record`). What the
 shaders over those draws read of the game's is in `src/shaders/forward_scene_common.hlsli`.
 
-All twelve river shaders are rows of the table (`Prim_TppPrimRiver*`, `Prim_TppRiverModel*`). From their disassembly:
+All twelve river shaders are rows of the table (`Prim_TppPrimRiver*`, `Prim_TppRiverModel*`), each twice: some installs of
+the same game build hold other compiles of the rivers and the oceans (2026-12-23), with the same slots, constants and inputs.
+No "Identified" line for a water shader in `PhantomFX.log` means a third release. From their disassembly:
 the cube map at `t2`, the scene's copy at `t3`, the ripples at `t6` (`t4` in `Prim_TppRiverModelSh*Rpl`), the fog at `t12`, the depth at `t13`, the shadow map
 at `t14` with `s15`; `cPSMaterial` at `b4`, whose `[0]` holds the normal map's two scrolled offsets, and `cPSObject` at
 `b5`, whose `m_localParam[1]` is the sun's colour and `[2].x` the shore's fade. `b6` and up and `t7` to `t11` are free.
@@ -4646,7 +4748,8 @@ at `t14` with `s15`; `cPSMaterial` at `b4`, whose `[0]` holds the normal map's t
   front of the bed takes them too, as it hides the bed. `World > Water caustics` holds the switch and the **Intensity**.
 
 The surfaces take one ray a pixel. Ray Reconstruction sees what the composite added, as the composite runs before the
-exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`).
+exposure, and its guides are told where a surface dominates (`forward_surfaces::guideReconstruction`). Without Ray
+Reconstruction the upscaler gets that depth and a history mask instead (`forward_surfaces::upscalerGuides`).
 
 ## Depth of field
 

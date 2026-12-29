@@ -18,6 +18,7 @@ tools/cross/run.sh image
 tools/cross/run.sh setup
 tools/cross/run.sh configure dev        # or release, tools
 tools/cross/run.sh build dev
+tools/cross/run.sh test dev             # build and run ctest under Wine
 ```
 
 `dev` and `tools` turn on the developer tools and diagnostic log without `PHANTOM_DEV_SHADERS` (the precompiled
@@ -32,6 +33,13 @@ podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v 
 ```
 
 `run.sh` takes the repo root from its own location.
+
+### Hot reload
+
+A `dev` build recompiles the Direct3D 12 kernels as their `.hlsl` files are saved, with the game running
+(`src/dev/hot_kernels.hpp`). The game starts a Windows `dxc.exe` of the same release as the build's and reads this
+checkout and the volumes through Wine's `Z:` drive, so keep both where they were at `configure`. `PhantomFX.log` says
+what was compiled, or why it was not. The Direct3D 11 shaders still need a build.
 
 ### Requirements and notes
 
@@ -50,6 +58,8 @@ podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v 
 - The cross-build branch of `CMakeLists.txt` prebuilds NRD's `ShaderMake` and `kernel_bindings` on the host and
   skips the PowerShell `phantom_forbid_runtime_compile` check (cross builds have no PowerShell). `setup` creates
   the `version.h` symlink NRD's resource script includes from `Version.h` (case-sensitive filesystem).
-- `tools/cross/run.sh configure` also passes `-DBUILD_TESTING=OFF`.
+- `test` runs the CTest suite under Wine with `CMAKE_CROSSCOMPILING_EMULATOR` (`tools/cross/wine`), using Xvfb and
+  Mesa's software driver so Wine can create its Direct3D 11 WARP device. `d3d12_host` is left out: Wine does not
+  implement `ID3D11Device::CreateFence`, which it opens its shared fence with.
 - The cross-build works because `src/core` is copied from the checked-out submodule at the pin (git archive leaves
   submodules out).

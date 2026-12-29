@@ -31,7 +31,7 @@ struct Inputs
     ID3D11Texture2D* specularAlbedo{};
     // How much the game's depth of field changed each pixel (R16_FLOAT); none on a frame without it.
     ID3D11Texture2D* dofGuide{};
-    // Path tracing's reflections' hit distance (ray_tracing::reflectionDistance), which moves the reflections with
+    // Traced reflections' hit distance (ray_tracing::reflectionDistance), which moves the reflections with
     // what they reflect; null without.
     ID3D11Texture2D* specularHitDistance{};
     std::array<float, 16> worldToView{}, viewToClip{}; // For row vectors (camera::StreamlineCamera)
