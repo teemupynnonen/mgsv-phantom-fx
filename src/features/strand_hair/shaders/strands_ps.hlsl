@@ -18,11 +18,11 @@ SamplerState g_SpecularSampler : register(s1);
 SamplerState g_TranslucencySampler : register(s2);
 SamplerState g_ShiftSampler : register(s3);
 
-// A hair shines twice (Marschner et al., 2003): white off its surface, leaning to the root by its scales' tilt, and in its
-// own colour, wider and leaning to the tip, from the light that went through it. Leans in the tangent's slope.
-static const float SurfaceLean = -0.10, SurfaceSharpness = 70, SurfaceGain = 0.65;
-static const float InnerLean = 0.16, InnerSharpness = 18, InnerGain = 0.6;
-static const float LeanSpread = 0.10; // No two hairs lie alike; alike, they shine as one spot that slides over the head
+// A hair shines off its surface, leaning to the root by its scales' tilt (Marschner et al., 2003), in the tangent's slope. The
+// game takes the shine as how much the pixel reflects, of the sky too: more of it looks like metal. The light that goes through
+// a hair is left out: only the albedo could hold it, which would then stay bright in the shade.
+static const float SurfaceLean = -0.10, SurfaceSharpness = 40, SurfaceGain = 0.25;
+static const float LeanSpread = 0.08; // No two hairs lie alike; alike, they shine as one spot that slides over the head
 
 // How strongly a hair shines whose highlight leans by `lean`; `halfway` in the hair's own axes (across, along, out).
 float Shine(float3 halfway, float lean, float sharpness)
@@ -63,11 +63,10 @@ Targets main(Interpolants input)
     // Under other hair there is less light to shine with.
     const float light = pow(saturate(length_ * 10), 4) * g_Work[3].w * input.open;
     const float highlight = Shine(halfway, SurfaceLean + lean, SurfaceSharpness) * light * specular.x * SurfaceGain;
-    const float inner = Shine(halfway, InnerLean + lean, InnerSharpness) * saturate(light) * InnerGain * (1 + 0.4 * input.lean);
     const float edge = pow(max(saturate(1 - dot(normal, toEye)), 1e-4), g_Material[3].x) * highlight * g_Material[4].w;
 
     Targets output;
-    output.albedo = float4(lerp(input.color * lerp(0.42, 1.0, pow(input.open, 1.2)) * (1 + inner), g_Material[4].xyz, saturate(edge)), 1);
+    output.albedo = float4(lerp(input.color * lerp(0.55, 1.0, pow(input.open, 1.2)), g_Material[4].xyz, saturate(edge)), 1);
     output.normal = float4(normal.xy * 0.5 + 0.5, sqrt(saturate(normal.z * 0.5 + 0.5)), specular.z);
     output.material = float4(specular.y, saturate(highlight), g_Material[0].x, translucency);
     return output;
