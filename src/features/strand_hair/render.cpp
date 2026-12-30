@@ -4,6 +4,7 @@
 #include "features/strand_hair/strand_hair_shaders.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
+#include "phantom_fx_settings.hpp"
 #include "ui_redirect.hpp"
 
 #include <Windows.h>
@@ -287,6 +288,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 void setDistance(float metres) noexcept
 {
     nearness = metres < 1.5f ? 2 : metres < 4 ? 1 : 0;
+}
+
+void configure(const Configuration& configuration) noexcept
+{
+    show(configuration.settings.strandHair.on && configuration.areEnhancementsOn);
 }
 
 void show(bool strands) noexcept

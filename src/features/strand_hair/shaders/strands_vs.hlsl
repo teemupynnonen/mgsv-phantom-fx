@@ -101,7 +101,8 @@ Interpolants main(uint vertex : SV_VertexID)
 
     // A strand is drawn no thinner than that, and fewer of them as that widens them, so the hair stays as dense.
     // Somewhat under a pixel: the frame's jitter and the antialiasing over frames make a finer line of it.
-    const float radiusPerDepth = 0.85 / (abs(g_Scene[5].y) * g_Scene[22].y);
+    // The beard's few hairs finer: they do not lie over each other.
+    const float radiusPerDepth = (isHeadHair ? 0.85 : 0.6) / (abs(g_Scene[5].y) * g_Scene[22].y);
     const float leastRadius = view.z * radiusPerDepth;
     const float rootRadius = ((found.shape >> 18) & 0xFF) / 255.0 * g_WidestRadius;
     const float radius = rootRadius * lerp(1, g_TipShare, fraction * fraction);

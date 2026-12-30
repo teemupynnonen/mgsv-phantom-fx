@@ -11,6 +11,10 @@
 struct ID3D11Device;
 struct ID3D11DeviceContext;
 
+namespace phantom_fx
+{
+struct Configuration;
+}
 namespace phantom_fx::ui_redirect
 {
 struct DrawCall;
@@ -43,6 +47,7 @@ void setDistance(float metres) noexcept;
 // A draw owner, on the game's recording threads.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 
+void configure(const Configuration& configuration) noexcept;
 // Development: the game's cards instead, to compare; and what was drawn since the last call.
 void show(bool strands) noexcept;
 std::string takeReport();

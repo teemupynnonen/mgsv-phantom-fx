@@ -91,7 +91,7 @@ constexpr Module Modules[]{
 #if PHANTOM_FX_DEV_TOOLS
     {.detach = strand_hair::capture::detach},
 #endif
-    {.detach = strand_hair::render::detach},
+    {.configure = strand_hair::render::configure, .detach = strand_hair::render::detach},
     {.attach = withDevice<model_parallax::attach>, .configure = model_parallax::configure, .present = model_parallax::present, .detach = model_parallax::detach},
     {.present = relief_target::present, .detach = relief_target::detach},
 
