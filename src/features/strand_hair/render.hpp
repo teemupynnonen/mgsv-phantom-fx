@@ -1,5 +1,6 @@
 #pragma once
 
+#include "effects.hpp"
 #include "features/strand_hair/groom.hpp"
 #include "features/strand_hair/shading.hpp"
 
@@ -66,6 +67,7 @@ struct Drawn
 Drawn drawn(std::uint32_t width, std::uint32_t height) noexcept;
 
 void configure(const Configuration& configuration) noexcept;
+Health health();
 void present() noexcept;
 // Development: the game's cards instead, to compare; and what was drawn since the last call.
 void show(bool strands) noexcept;

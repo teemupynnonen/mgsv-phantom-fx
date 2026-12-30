@@ -545,6 +545,16 @@ void configure(const Configuration& configuration) noexcept
     show(configuration.settings.strandHair.on && configuration.areEnhancementsOn);
 }
 
+Health health()
+{
+    {
+        std::lock_guard lock(mutex);
+        if (!current) return Health::waiting("Waiting for Snake's hair. It needs a ray-traced effect on.");
+    }
+    if (presents.load(std::memory_order_relaxed) - recordedAt.load(std::memory_order_relaxed) > 2) return Health::waiting("Snake's hair is not in view.");
+    return {};
+}
+
 void show(bool strands) noexcept
 {
     showsStrands = strands;
