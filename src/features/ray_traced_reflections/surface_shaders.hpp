@@ -6,6 +6,7 @@
 #include "phantom_shaders/surfaces_glass_color.hpp"
 #include "phantom_shaders/surfaces_guides.hpp"
 #include "phantom_shaders/surfaces_mirror.hpp"
+#include "phantom_shaders/surfaces_upscaler.hpp"
 #include "phantom_shaders/water_surface_0_0_0.hpp"
 #include "phantom_shaders/water_surface_0_0_1.hpp"
 #include "phantom_shaders/water_surface_0_1_0.hpp"
@@ -19,6 +20,8 @@
 namespace phantom_fx::surface_shaders
 {
 inline constexpr Shader ReconstructionGuides{g_surfaces_guides, sizeof(g_surfaces_guides), "features/ray_traced_reflections/shaders/reconstruction_guides.cs.hlsl",
+    "cs_5_0"};
+inline constexpr Shader UpscalerGuides{g_surfaces_upscaler, sizeof(g_surfaces_upscaler), "features/ray_traced_reflections/shaders/surface_guides.cs.hlsl",
     "cs_5_0"};
 inline constexpr Shader Glass{g_surfaces_glass, sizeof(g_surfaces_glass), "features/ray_traced_reflections/shaders/glass_surface.ps.hlsl", "ps_5_0"};
 inline constexpr Shader GlassColor{g_surfaces_glass_color, sizeof(g_surfaces_glass_color), "features/ray_traced_reflections/shaders/glass_surface_color.ps.hlsl", "ps_5_0"};

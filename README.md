@@ -47,6 +47,8 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 - **Frame generation:** DLSS Frame Generation from 2x to 6x on RTX 40 and 50, with NVIDIA Reflex, or FSR frame
   generation at 2x on any GPU.
 - **Unlocked frame rate:** lifts the game's 60 fps cap.
+- **16-bit color precision:** the scene stays in 16-bit float until the game's grading, so smooth fog and sky
+  don't band; on by default, off saves about 0.3 ms at 4K.
 
 ### Lighting
 
@@ -122,7 +124,7 @@ Each ray-traced effect stays a switch of its own under **Ray traced**.
 
 ## Notes
 
-- Enabling frame generation, switching it between DLSS and FSR, or enabling HDR requires a game restart.
+- Enabling frame generation, switching it between DLSS and FSR, or changing **16-bit color precision** requires a game restart. HDR output takes a restart unless **Switch without a restart** is on.
 
 ## Uninstall
 

@@ -128,7 +128,7 @@ struct Frame
     kick_traces::KickTraces traces; // The one answer to what runs; a texture a trace needs is there when it runs
     bool showScene{}; // The output shows the traced scene instead of the light
     float lightCacheReach{4}; // Cells from which a light ray's first hit takes its light from the cache (TraceLight); 0 never
-    float hashMaxSamples{16};  // The light cache's samples a cell averages over (UpdateTiles)
+    float hashMaxSamples{16};  // The frames a cell of the light cache averages over (ResolveLightCache)
     unsigned lightAblation{};  // What the light's rays leave out, to time the rest (Diagnostics): 1 the bounce rays, 2 the hits' own light
     bool logOften{};  // Diagnostics: the light's statistics logged every few frames (as each readback returns), not every ten seconds
     // Self-lit meshes' light: its scale from the game's units, and the most radiance one lights others with, so scaled;
@@ -148,7 +148,6 @@ struct Frame
     bool debugShadows{};
     bool shadowStarts{};     // The debug view: where the shadow rays leave each pixel (ShadowStartColor)
     bool twoSidedShadows{};  // Diagnostics: rays towards lights blocked by every surface from both sides, as until 2026-10-26
-    bool ffxShadowDenoiser{}; // Diagnostics: the old AMD FidelityFX shadow denoiser in place of NRD SIGMA
     bool mainViewCastsSun{}; // Diagnostics: main-view-only meshes with a sun stand-in block the sun (GI_GEOMETRY_STOOD_IN)
     std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     LightDebugView lightDebugView{}; // Diagnostics, with textures.lightDebug

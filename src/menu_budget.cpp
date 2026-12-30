@@ -172,6 +172,7 @@ std::string upscalerMessage(const upscaler::Status& state, const Upscaling& want
             state.outputWidth, state.outputHeight);
 
     if (wanted.upscaler != upscaler::Upscaler::Dlss || !wanted.rayReconstruction || !state.running || state.rayReconstruction) return message;
+    if (!hdr::isSceneFloat()) return message + " Ray Reconstruction needs 16-bit color precision on; turn it on and restart the game. DLSS runs meanwhile.";
 
     return message + (state.reconstructionAvailable ? " Ray Reconstruction waits for a ray-traced effect; DLSS runs meanwhile."
                                                      : " Ray Reconstruction could not run here (see PhantomFX.log); DLSS runs instead.");
@@ -204,21 +205,97 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
 
     State output = State::Working;
     std::string outputMessage;
-    if (wanted.hdr.on != hdr::active())
+    if (!status.supportedBuild && wanted.hdr.on)
     {
-        output = State::Restart;
-        outputMessage = wanted.hdr.on ? "Restart the game to turn HDR on." : "Restart the game to turn HDR off.";
+        output = State::Unavailable;
+        outputMessage = "This game version is not supported, so HDR output stays off.";
     }
-    else if (!wanted.hdr.on) output = State::Off;
-    else if (hdr::output() == hdr::Output::Unavailable)
+    else if (wanted.hdr.on && hdr::output() == hdr::Output::Unavailable)
     {
         output = State::Unavailable;
         outputMessage = "HDR output is unavailable (see PhantomFX.log).";
     }
+    else if (wanted.hdr.on != hdr::active())
+    {
+        output = State::Restart;
+        outputMessage = wanted.hdr.on ? "Restart the game to turn HDR on: 'Switch without a restart' was off when it started."
+                                     : "Restart the game to turn HDR off: 'Switch without a restart' was off when it started.";
+    }
+    else if (!wanted.hdr.on) output = State::Off;
     else if (hdr::output() == hdr::Output::Sdr)
     {
         output = State::NotRunning;
         outputMessage = "HDR is off for this display in Windows, so the game shows SDR.";
+    }
+
+    const bool floatScene = hdr::isSceneFloat();
+    const bool forcedPrecision = wanted.hdr.on || wanted.hdr.hot;
+    State precision = State::Working;
+    std::string precisionMessage;
+    if (wanted.hdr.on)
+    {
+        if (!status.supportedBuild)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "This game version is not supported, so HDR output stays off.";
+        }
+        else if (floatScene) precisionMessage = "HDR output keeps it on.";
+        else if (hdr::output() == hdr::Output::Unavailable)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "HDR output is unavailable (see PhantomFX.log).";
+        }
+        else
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn HDR on.";
+        }
+    }
+    else if (wanted.hdr.hot)
+    {
+        if (!status.supportedBuild)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "This game version is not supported, so it stays off.";
+        }
+        else if (floatScene) precisionMessage = "'Switch without a restart' keeps it on.";
+        else if (hdr::output() == hdr::Output::Unavailable)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";
+        }
+        else
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn 'Switch without a restart' on.";
+        }
+    }
+    else if (!wanted.colorPrecision.on)
+    {
+        if (floatScene)
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn 16-bit color precision off.";
+        }
+        else precision = State::Off;
+    }
+    else if (!floatScene)
+    {
+        if (!status.supportedBuild)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "This game version is not supported, so it stays off.";
+        }
+        else if (hdr::output() == hdr::Output::Unavailable)
+        {
+            precision = State::Unavailable;
+            precisionMessage = "16-bit color precision is unavailable (see PhantomFX.log).";
+        }
+        else
+        {
+            precision = State::Restart;
+            precisionMessage = "Restart the game to turn 16-bit color precision on.";
+        }
     }
 
     const auto timed = [&](Pass pass) { return costs.passes[static_cast<std::size_t>(pass)]; };
@@ -326,6 +403,12 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
     const auto hdrFeature = infoOf<Hdr>();
     add({.id = hdrFeature.menuId, .name = hdrFeature.name, .tech = hdrFeature.tech, .section = at(hdrFeature.section), .state = output,
             .toggle = &wanted.hdr.on, .message = outputMessage},
+        {});
+
+    const auto precisionFeature = infoOf<ColorPrecision>();
+    add({.id = precisionFeature.menuId, .name = precisionFeature.name, .tech = precisionFeature.tech ? precisionFeature.tech : "",
+            .section = at(precisionFeature.section), .state = precision, .toggle = &wanted.colorPrecision.on, .toggleEnabled = !forcedPrecision,
+            .message = precisionMessage},
         {{Pass::HdrEncode, "Encoding the scene"}, {Pass::HdrDecode, "Decoding copies"}, {Pass::HdrGrade, "Grading"}});
 
     return result;

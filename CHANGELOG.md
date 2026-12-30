@@ -5,6 +5,23 @@
 - **Falling rain stays visible with DLSS or FSR on.** The upscalers took the game's thin, fast drops for noise and blended most of them away; the rain is now kept out of the upscaled image and added back over it, so every drop stays.
 - **Extra falling rain, if you want it.** **Extra falling rain** under **Rain** (World), off by default, adds streaks and droplets around the camera while the weather is rainy, hidden behind walls, terrain and characters, with sliders for density, streak length, fall speed and brightness; it stays sharp with or without the upscaler and leaves the HUD alone.
 - **Puddles gather on the ground in the rain.** Level ground darkens and its low spots fill with pools while it rains and dries up over about a minute and a half after, where the whole scene only turned a little shinier before. They mirror their surroundings, with or without ray-traced reflections; without them only what is on screen shows in the water, over the sky. Raindrops leave widening rings on them. With POM on, the water fills the gaps between the stones and leaves their tops out. With any ray-traced effect on, the ground under roofs stays dry. **Puddles** and **Puddle amount** are under **Rain**.
+- **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
+  in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
+  frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in
+  Windows first and then in the game works without restarting. With it off, HDR output takes a restart; SDR keeps 16-bit color
+  precision's own switch. With the scene in float, SDR writes the 10-bit back buffer, which looked as before.
+- **16-bit color precision is now its own switch.** The float scene that removes banding in smooth fog and sky was always on in SDR; it now has
+  its own switch under Image, on by default, so it can be turned off independently of HDR output. Turning it off returns SDR to the game's 8-bit
+  scene and saves about 0.3 ms at 4K; HDR output keeps it on. Changing it takes a restart.
+- **Water and glass reflections no longer smear without DLSS Ray Reconstruction.** FSR and DLSS now get the water and glass surface depth for their motion and a history mask on river water, the sea and glass, so ripples and reflections stay sharp instead of melting into the previous frames.
+- **Reflections cost less to denoise without DLSS Ray Reconstruction.** The reflections and the copy of them the game blends into its shiny surfaces now go through one denoiser together, where each had its own. On an Intel Arc B390 that denoising took as long as tracing them, or longer.
+- **Distant sun shadows agree between direct light and bounce light.** The sun's shadow pass and the visibility rays of bounced light now use one 5 km reach instead of 5 km and 10 km; a blocker between the two ranges no longer shades one and not the other.
+- **Bounce light's cache is now NVIDIA's SHaRC.** Global illumination and reflections reuse light from a cache in the
+  world, until now a custom one; SHaRC takes its place, and less video memory. It looks the same. In a WIP measurement
+  limited to commit `42ba427` (Intel Arc B390): 6.1% less GPU frame over six Mother Base GI-only views and 7.0% less
+  over three Africa all-ray-traced views. Ray tracing now needs a graphics card with 16-bit shader types.
+- **Far trees cost less in the ray-traced scene.** Skinned characters and trees farther than 25 m from the eye are now posed and refitted every other frame, their previous pose standing in between, halving that per-frame work without changing near characters or wind-swayed trees up close.
+- **Ray-traced sun shadows are fast with one sun shadow ray.** The default one-ray trace avoids the multi-ray loop, which made it several milliseconds slower in the shader on Intel Arc.
 - **The add-on's per-draw hooks cost less CPU.** The bound pixel shader is remembered when the game binds it, so draws no longer query it through Direct3D or take a shader-cache lock, the parallax passes skip draws when off, and upscaling batches its sampler lookups. In a frozen Mother Base test under Proton, CPU time per frame fell 18% at FSR DLAA and 22% at FSR Ultra Performance with the same frame and GPU times.
 - **Clouds sit lower in the helicopter's cabin.** The cloud deck seen from the ACC now hangs lower and fills its windows from top to bottom, including on fair days, without washing out to white.
 - **Clouds drift in the helicopter's cabin.** The ACC's clock is frozen, so its clouds stood still; there they now move with the wind in real time, pausing with the game.
@@ -12,6 +29,7 @@
   desk lamp's bulb could light its room like the sun and make polished surfaces flare white; emitted light is now capped
   at 1,000 game units, keeping the lamp's normal pool while glowing panels still light their surroundings.
 - **Warning beacons cast red light in daylight (dev builds).** The red warning lights around Mother Base keep their red pool of light during the day as well as at night.
+- **Every warning beacon casts its red light, near or far (dev builds).** Beacons on Mother Base's moving cranes and on distant platforms gave none, and others lost theirs as the view changed.
 - **The radio's red indicator stays visible in daylight.** Its small lamp now compensates for the frame's exposure, so
   its red glow and the light it casts stay visible up close during the day as well as at night.
 - **Bare metal reflects what is around it.** The game paints one fixed picture of hills and sky on its shiny materials, and

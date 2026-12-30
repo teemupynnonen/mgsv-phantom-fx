@@ -270,6 +270,7 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             terrain_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             model_parallax::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
             view_reflection::pixelShaderCreated(code, size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            hdr::pixelShaderCreated(shader->code, reinterpret_cast<ID3D11PixelShader*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
             game_shaders::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
@@ -407,7 +408,17 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
 void onBindPipeline(command_list* list, pipeline_stage stages, pipeline pipeline)
 {
     if ((stages & pipeline_stage::pixel_shader) == pipeline_stage::pixel_shader)
-        game_shaders::pixelShaderBound(native(list), reinterpret_cast<IUnknown*>(pipeline.handle));
+    {
+        // A sky shader's clamp follows HDR output as it is now: its other variant binds in its place.
+        auto* shader = reinterpret_cast<ID3D11PixelShader*>(pipeline.handle);
+        if (auto* other = hdr::shaderFor(shader))
+        {
+            native(list)->PSSetShader(other, nullptr, 0);
+            shader = other;
+        }
+
+        game_shaders::pixelShaderBound(native(list), reinterpret_cast<IUnknown*>(shader));
+    }
 
     if ((stages & pipeline_stage::vertex_shader) != pipeline_stage::vertex_shader) return;
 
@@ -441,8 +452,9 @@ void onPushDescriptors(command_list* list, shader_stage stages, pipeline_layout,
 
 void showColorSpace()
 {
-    if (effects && hdr::active())
-        effects->set_color_space(hdr::output() == hdr::Output::Hdr10 ? color_space::hdr10_st2084 : color_space::srgb);
+    // Told in SDR too: ReShade takes an R10G10B10A2 back buffer of unknown colour space for HDR10.
+    if (effects && hdr::tenBitBackBuffer())
+        effects->set_color_space(hdr::active() && hdr::output() == hdr::Output::Hdr10 ? color_space::hdr10_st2084 : color_space::srgb);
 }
 
 void onInitSwapchain(swapchain* chain, bool)
@@ -562,20 +574,24 @@ bool onCreatePipeline(device* device, pipeline_layout, uint32_t count, const pip
         if (subobjects[i].type != pipeline_subobject_type::pixel_shader || !subobjects[i].data) continue;
 
         auto* shader = static_cast<shader_desc*>(subobjects[i].data);
-        // The dither first: HDR's copy of the code it patches keeps the undithered code's checksum,
-        // by which game_dither knows it.
-        if (const auto* undithered = game_dither::undithered(reinterpret_cast<ID3D11Device*>(device->get_native()), shader->code, shader->code_size))
+        // Both patches belong to the float scene; without it SDR keeps the game's own 8-bit scene and dither.
+        if (hdr::isSceneFloat())
         {
-            shader->code = undithered->data();
-            shader->code_size = undithered->size();
-            changed = true;
-        }
+            // The dither first: HDR's copy of the code it patches keeps the undithered code's checksum,
+            // by which game_dither knows it.
+            if (const auto* undithered = game_dither::undithered(reinterpret_cast<ID3D11Device*>(device->get_native()), shader->code, shader->code_size))
+            {
+                shader->code = undithered->data();
+                shader->code_size = undithered->size();
+                changed = true;
+            }
 
-        if (const auto* patched = hdr::patchedShader(shader->code, shader->code_size))
-        {
-            shader->code = patched->data();
-            shader->code_size = patched->size();
-            changed = true;
+            if (const auto* patched = hdr::patchedShader(shader->code, shader->code_size))
+            {
+                shader->code = patched->data();
+                shader->code_size = patched->size();
+                changed = true;
+            }
         }
     }
 
@@ -672,11 +688,15 @@ void checkDeviceLost(command_queue* queue)
 }
 
 // With frame generation the game's swap chain is the presenter's stand-in, whose Present follows.
-void onPresent(command_queue* queue, swapchain*, const rect*, const rect*, uint32_t, const rect*)
+void onPresent(command_queue* queue, swapchain* chain, const rect*, const rect*, uint32_t, const rect*)
 {
     if (queue->get_immediate_command_list() != immediateList) return;
 
     checkDeviceLost(queue);
+
+    // HDR output turned on or off since the last frame.
+    if (hdr::present(reinterpret_cast<IDXGISwapChain*>(chain->get_native()))) showColorSpace();
+
     const bool generating = presenter::active();
     upscaler::setFrameGeneration(generating);
     motion_blur::setFrameGeneration(presenter::presentedPerFrame() > 1);
@@ -763,8 +783,14 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     terrain_parallax::initialize(directory);
     model_parallax::initialize(directory);
     core::initialize(directory, isSupportedGameBuild());
-    // The game makes its swap chain and targets next, so the float scene and HDR are decided now.
-    if (isSupportedGameBuild()) hdr::enable(core::currentSettings().hdr.on ? hdr::Mode::HdrOutput : hdr::Mode::FloatScene);
+    // The game makes its swap chain and targets next, so the float scene is decided now: HDR output,
+    // 16-bit color precision, or HDR switching while the game runs needs it. Without it SDR is the
+    // game's own 8-bit scene.
+    if (isSupportedGameBuild())
+    {
+        const auto settings = core::currentSettings();
+        hdr::enable(settings.hdr.on || settings.hdr.hot || settings.colorPrecision.on, settings.hdr.hot, settings.hdr.on);
+    }
 
     // Frame generation takes over the swap chain the game creates next, so it starts with the game.
     if (const auto mode = core::currentSettings().frameGeneration.mode; isSupportedGameBuild() && mode != upscaler::FrameGenerationMode::Off)

@@ -446,7 +446,7 @@ void drawHudless(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call
     ComPtr<ID3D11DepthStencilView> depth;
     context->OMGetRenderTargets(1, backBuffer.GetAddressOf(), depth.GetAddressOf());
     const auto output = textureDesc(backBuffer.Get());
-    const auto format = hdr::active() ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
+    const auto format = hdr::tenBitBackBuffer() ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB;
     if (output.Width != target->targetWidth || output.Height != target->targetHeight || output.Format != format) return;
 
     ComPtr<ID3D11ShaderResourceView> scene;
@@ -527,20 +527,20 @@ void ensureHudless()
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     // The source takes the scene target's format, so DLSS's image copies into it.
-    const bool hdrOn = hdr::active();
+    const bool tenBit = hdr::tenBitBackBuffer();
     desc.Format = hdr::sceneFormat();
     desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
     D3D11_SHADER_RESOURCE_VIEW_DESC sourceView{hdr::isSceneFloat() ? desc.Format : DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, D3D11_SRV_DIMENSION_TEXTURE2D};
     sourceView.Texture2D.MipLevels = 1;
     // The target holds the back buffer's bits; Streamline reads it as R8G8B8A8_UNORM, as the real swap
-    // chain holds them, or R10G10B10A2_UNORM with HDR (frame_generation.cpp).
+    // chain holds them, or R10G10B10A2_UNORM with the float scene's swap chain (frame_generation.cpp).
     D3D11_TEXTURE2D_DESC target = desc;
     target.Width = created->targetWidth;
     target.Height = created->targetHeight;
-    target.Format = hdrOn ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_TYPELESS;
+    target.Format = tenBit ? DXGI_FORMAT_R10G10B10A2_UNORM : DXGI_FORMAT_R8G8B8A8_TYPELESS;
     target.BindFlags = D3D11_BIND_RENDER_TARGET;
     target.MiscFlags = D3D11_RESOURCE_MISC_SHARED | D3D11_RESOURCE_MISC_SHARED_NTHANDLE;
-    const D3D11_RENDER_TARGET_VIEW_DESC targetView{hdrOn ? target.Format : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D11_RTV_DIMENSION_TEXTURE2D};
+    const D3D11_RENDER_TARGET_VIEW_DESC targetView{tenBit ? target.Format : DXGI_FORMAT_R8G8B8A8_UNORM_SRGB, D3D11_RTV_DIMENSION_TEXTURE2D};
     if (FAILED(device->CreateTexture2D(&desc, nullptr, created->source.GetAddressOf()))
         || FAILED(device->CreateShaderResourceView(created->source.Get(), &sourceView, created->sourceView.GetAddressOf()))
         || FAILED(device->CreateTexture2D(&target, nullptr, created->target.GetAddressOf()))
@@ -795,7 +795,7 @@ NVSDK_NGX_Result evaluateDlss(const NVSDK_NGX_D3D11_DLSS_Eval_Params& evaluation
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_MotionVectors, evaluation.pInMotionVectors);
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_TransparencyMask, nullptr);
     NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_ExposureTexture, evaluation.pInExposureTexture);
-    NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, nullptr);
+    NVSDK_NGX_Parameter_SetD3d11Resource(parameters, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_Mask, evaluation.pInBiasCurrentColorMask);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Jitter_Offset_X, evaluation.InJitterOffsetX);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Jitter_Offset_Y, evaluation.InJitterOffsetY);
     NVSDK_NGX_Parameter_SetF(parameters, NVSDK_NGX_Parameter_Sharpness, 0.0f);
@@ -806,6 +806,7 @@ NVSDK_NGX_Result evaluateDlss(const NVSDK_NGX_D3D11_DLSS_Eval_Params& evaluation
     for (const char* base : {NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Input_Color_Subrect_Base_Y,
              NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Input_Depth_Subrect_Base_Y,
              NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_X, NVSDK_NGX_Parameter_DLSS_Input_MV_SubrectBase_Y,
+             NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_SubrectBase_X, NVSDK_NGX_Parameter_DLSS_Input_Bias_Current_Color_SubrectBase_Y,
              NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_X, NVSDK_NGX_Parameter_DLSS_Output_Subrect_Base_Y})
         NVSDK_NGX_Parameter_SetUI(parameters, base, 0);
     NVSDK_NGX_Parameter_SetUI(parameters, NVSDK_NGX_Parameter_DLSS_Render_Subrect_Dimensions_Width, evaluation.InRenderSubrectDimensions.Width);
@@ -1394,10 +1395,10 @@ bool upscale(const FxaaPass& pass, const Frame& current)
     inOwnState([&]
     {
         performance::Timed timed(immediate.Get(), performance::Pass::UpscalerInputs);
-        ComPtr<ID3D11ShaderResourceView> glassDepth;
-        if (guides) glassDepth = forward_surfaces::guideReconstruction(immediate.Get(), guides->normalAccess.Get(), ray_tracing::reflectionDistanceAccess(width, height));
+        auto surface = forward_surfaces::upscalerGuides(immediate.Get(), width, height, guides ? guides->normalAccess.Get() : nullptr,
+            guides ? ray_tracing::reflectionDistanceAccess(width, height) : nullptr);
 
-        runInputs(current, reprojection, objectVelocity, linear, sceneBeforeDof.Get(), glassDepth.Get());
+        runInputs(current, reprojection, objectVelocity, linear, sceneBeforeDof.Get(), surface.depth.Get());
         timed.next(performance::Pass::Upscaler);
         if (guides)
         {
@@ -1446,6 +1447,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
             inputs.jitter[0] = current.jitter[0];
             inputs.jitter[1] = current.jitter[1];
             inputs.frameTime = frameTime;
+            inputs.history = surface.history.Get();
             inputs.cameraNear = current.view->nearPlane;
             inputs.cameraFar = current.view->farPlane;
             inputs.verticalFov = static_cast<float>(2 * std::atan(1 / current.view->projection[5]));
@@ -1464,6 +1466,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
             evaluation.pInDepth = depthTarget.texture.Get();
             evaluation.pInMotionVectors = motionTarget.texture.Get();
             evaluation.pInExposureTexture = exposureTexture.Get();
+            evaluation.pInBiasCurrentColorMask = surface.history.Get();
             evaluation.InJitterOffsetX = current.jitter[0];
             evaluation.InJitterOffsetY = current.jitter[1];
             evaluation.InRenderSubrectDimensions = {width, height};

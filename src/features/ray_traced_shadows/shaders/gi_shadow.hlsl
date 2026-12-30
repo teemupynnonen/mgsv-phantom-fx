@@ -30,25 +30,12 @@ float BeyondShadowMap(float3 position, float depth)
 // the occluder's distance times the sun's angular radius, >= NRD_FP16_MAX where the rays reached the
 // sun, 0 on a backfaced surface) and its guides (view depth, normal and 2.5D motion). For DLSS Ray
 // Reconstruction the rays' shadow goes straight to the output.
-[numthreads(8, 4, 1)]
-void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
+//
+// One ray and several rays are separate entry points: a runtime loop around the traversal makes the
+// single-ray default several milliseconds slower on Intel Arc, so the one-ray kernel has none.
+void PrepareShadows(uint2 did, float depth, float4 packedNormal, out float3 normal, out float3 position)
 {
-    uint2 did = gid * uint2(8, 4) + gtid;
-    if (any(did >= g_Frame.dimensions.xy)) return;
-
-    float depth = g_Depth.Load(int3(did, 0));
-    float4 packedNormal = g_Normal.Load(int3(did, 0));
-    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f)
-    {
-        g_Shadow_Penumbra[did] = NRD_FP16_MAX;
-        g_Shadow_ViewZ[did] = GI_SHADOW_SKY_VIEW_Z;
-        g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(float3(0.0f, 0.0f, 1.0f), 1.0f, 0.0f);
-        g_Shadow_Motion[did] = 0.0f;
-        if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = 1.0f;
-        return;
-    }
-
-    float3 normal = DecodeNormal(packedNormal);
+    normal = DecodeNormal(packedNormal);
     float viewZ = toLinearDepth(depth, g_Frame.nearFar.xy);
     float2 motion;
     float previousViewZ;
@@ -69,15 +56,63 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
     g_Shadow_ViewZ[did] = viewZ;
     g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(normal, 1.0f, 0.0f);
     g_Shadow_Motion[did] = float4(motion, depthChange, 0.0f);
+    position = DepthPosition(did, depth);
+}
 
+bool FacesAway(float4 packedNormal, float3 normal)
+{
+    return g_Frame.reconstruction.y != 0u && packedNormal.w > 5.0f / 6.0f && dot(normal, g_Frame.sunDirection.xyz) < -0.05f;
+}
+
+void WritePenumbra(uint2 did, float3 position, float nearestBlocker, bool anyBlocked, float light, Random random)
+{
+    bool lit = random.rand() < light;
+    // A hit's distance to its first occluder gives the penumbra; a miss is lit, the sentinel
+    // NRD takes for no occluder. Clouds with no geometric blocker use their layer's height.
+    float occluderDistance = NRD_FP16_MAX;
+    if (!lit)
+    {
+        occluderDistance = nearestBlocker;
+        if (!anyBlocked && !(occluderDistance < NRD_FP16_MAX))
+        {
+            const float toLayer = g_Frame.sunDirection.y > 0.05f && g_Frame.cloudShadow.z > 0.0f
+                ? max(g_Frame.cloudShadow.w - position.y, 0.0f) / g_Frame.sunDirection.y
+                : 0.0f;
+            occluderDistance = min(toLayer, NRD_FP16_MAX * 0.5f);
+        }
+        // Keep a shadowed pixel out of NRD's backfaced sentinel (0) when the blocker touches it.
+        occluderDistance = max(occluderDistance, 1e-3f);
+    }
+    g_Shadow_Penumbra[did] = SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x);
+}
+
+[numthreads(8, 4, 1)]
+void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
+{
+    uint2 did = gid * uint2(8, 4) + gtid;
+    if (any(did >= g_Frame.dimensions.xy)) return;
+
+    float depth = g_Depth.Load(int3(did, 0));
+    float4 packedNormal = g_Normal.Load(int3(did, 0));
+    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f)
+    {
+        g_Shadow_Penumbra[did] = NRD_FP16_MAX;
+        g_Shadow_ViewZ[did] = GI_SHADOW_SKY_VIEW_Z;
+        g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(float3(0.0f, 0.0f, 1.0f), 1.0f, 0.0f);
+        g_Shadow_Motion[did] = 0.0f;
+        if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = 1.0f;
+        return;
+    }
+
+    float3 normal, position;
+    PrepareShadows(did, depth, packedNormal, normal, position);
     // The sun pass gives no sun at all to a pixel whose G-buffer normal faces away from the sun unless it is
     // translucent: its ray would change nothing there, so it takes the shadow a blocked ray gives, for the denoiser
     // too. Only pixels the pack knows to be opaque (alpha 1), and with a margin for the normals' 10 bits and the sun
     // pass's direction, which is the last frame's. Only with traced reflections: the sun passes without it that have the
     // sky reflection (SKY_REFLECTION 1) light it by this same shadow, so a skipped pixel would lose its reflection.
-    bool facesAway = g_Frame.reconstruction.y != 0u && packedNormal.w > 5.0f / 6.0f && dot(normal, g_Frame.sunDirection.xyz) < -0.05f;
     float light = 1.0f;
-    if (facesAway)
+    if (FacesAway(packedNormal, normal))
     {
         // Backfaced, which NRD takes as 0 (IsBackfaced): no penumbra.
         light = 0.0f;
@@ -85,7 +120,56 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
     }
     else
     {
-        float3 position = DepthPosition(did, depth);
+        Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
+        PixelSurface surface = PixelSurfaceAt(did, position, normal);
+        float2 cone = PixelCone(position, 0.0f);
+        float blocking = BeyondShadowMap(position, depth) * g_Frame.shadowParams.y;
+        float cloud = CloudShadowAt(position);
+        float3 toSun = SunSample(random.rand2());
+        float3 origin, facing;
+        float tolerance;
+        ShadowRayStart(surface, toSun, origin, facing, tolerance);
+        float blocker, transmittance;
+        bool blocked = SurfaceRayBlocked(origin, facing, tolerance, toSun, g_Frame.shadowParams.z, cone, true, blocking,
+            ShadowRayTowards(RayTowardsSun), random, blocker, transmittance);
+        transmittance *= cloud;
+        light = blocked ? 0.0f : transmittance;
+        WritePenumbra(did, position, blocker, blocked, light, random);
+    }
+
+    // DLSS Ray Reconstruction denoises the image: the sun pass reads the ray as it is, with what hair and glass let
+    // through as it is too. Drawn as a coin toss, a pane's dirt boiled under it, half its pixels flipping each frame.
+    if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = light;
+}
+
+[numthreads(8, 4, 1)]
+void TraceSunShadowsMulti(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
+{
+    uint2 did = gid * uint2(8, 4) + gtid;
+    if (any(did >= g_Frame.dimensions.xy)) return;
+
+    float depth = g_Depth.Load(int3(did, 0));
+    float4 packedNormal = g_Normal.Load(int3(did, 0));
+    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f)
+    {
+        g_Shadow_Penumbra[did] = NRD_FP16_MAX;
+        g_Shadow_ViewZ[did] = GI_SHADOW_SKY_VIEW_Z;
+        g_Shadow_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(float3(0.0f, 0.0f, 1.0f), 1.0f, 0.0f);
+        g_Shadow_Motion[did] = 0.0f;
+        if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = 1.0f;
+        return;
+    }
+
+    float3 normal, position;
+    PrepareShadows(did, depth, packedNormal, normal, position);
+    float light = 1.0f;
+    if (FacesAway(packedNormal, normal))
+    {
+        light = 0.0f;
+        g_Shadow_Penumbra[did] = 0.0f;
+    }
+    else
+    {
         Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
         uint rays = clamp(g_Frame.rayCounts.x, 1u, 4u);
         PixelSurface surface = PixelSurfaceAt(did, position, normal);
@@ -113,30 +197,10 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
             nearestBlocker = min(nearestBlocker, blocker);
             anyBlocked = anyBlocked || blocked;
         }
-        // The denoiser takes a pixel as lit or not: past hair and glass, lit with the chance its light gets through.
         light = visible / float(rays);
-        bool lit = random.rand() < light;
-        // A hit's distance to its first occluder gives the penumbra; a miss is lit, the sentinel
-        // NRD takes for no occluder. Clouds with no geometric blocker use their layer's height.
-        float occluderDistance = NRD_FP16_MAX;
-        if (!lit)
-        {
-            occluderDistance = nearestBlocker;
-            if (!anyBlocked && !(occluderDistance < NRD_FP16_MAX))
-            {
-                const float toLayer = g_Frame.sunDirection.y > 0.05f && g_Frame.cloudShadow.z > 0.0f
-                    ? max(g_Frame.cloudShadow.w - position.y, 0.0f) / g_Frame.sunDirection.y
-                    : 0.0f;
-                occluderDistance = min(toLayer, NRD_FP16_MAX * 0.5f);
-            }
-            // Keep a shadowed pixel out of NRD's backfaced sentinel (0) when the blocker touches it.
-            occluderDistance = max(occluderDistance, 1e-3f);
-        }
-        g_Shadow_Penumbra[did] = SIGMA_FrontEnd_PackPenumbra(occluderDistance, g_Frame.shadowParams.x);
+        WritePenumbra(did, position, nearestBlocker, anyBlocked, light, random);
     }
 
-    // DLSS Ray Reconstruction denoises the image: the sun pass reads the ray as it is, with what hair and glass let
-    // through as it is too. Drawn as a coin toss, a pane's dirt boiled under it, half its pixels flipping each frame.
     if (g_Frame.reconstruction.x != 0u) g_Shadow_Output[did] = light;
 }
 
@@ -308,7 +372,7 @@ void ProbeShadows(uint index : SV_GroupIndex)
                 float footprint = LightCone(r.origin).x;
                 for (uint step = 0; step < 4; ++step)
                 {
-                    SceneHit pane = TraceClosest(r.origin, r.direction, step == 0 ? 0.0f : 0.0001f, 1e4f, GI_MASK_SCENE, true, false,
+                    SceneHit pane = TraceClosest(r.origin, r.direction, step == 0 ? 0.0f : 0.0001f, g_Frame.shadowParams.z, GI_MASK_SCENE, true, false,
                         PixelCone(position, 0.0f), true);
                     if (!pane.hit) break;
                     uint row = FirstGeometry(g_Instances[pane.instance]) + pane.geometry;

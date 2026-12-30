@@ -67,11 +67,11 @@ constexpr float DefaultAlbedo = 0.2f;
 // The sun's ray-traced shadows: how much of the sun cut-out geometry without its texture (not copied
 // yet, or a mesh without texture coordinates) blocks beyond the game's shadow map, and how far the rays
 // look for what blocks the sun.
-constexpr float AlphaTestedBlocking = 0.5f, ShadowRayLength = 5000;
+constexpr float AlphaTestedBlocking = 0.5f;
 // How far global illumination's diffuse rays look for a hit with Short rays, metres (LightRayReach in gi_hit_light.hlsli):
 // what lies further out lights little, and the long rays cost the most to trace.
 constexpr std::uint32_t LightRayReach = 100;
-// The light cache's distance and samples last sent to the rays, for the log.
+// The light cache's distance and frames last sent to the rays, for the log.
 std::uint32_t sentCacheReach{};
 float sentCacheSamples{};
 // Diagnostics: the most phases a frame's list times.
@@ -461,7 +461,7 @@ GIFrameConstants constantsOf(const Frame& frame, std::uint32_t newGeometries, st
     constants.nearFar = {frame.nearPlane, frame.farPlane, DefaultAlbedo, frame.outputScale};
     constants.counts = {newGeometries, 0, 0, 0};
     constants.shadowRange = {frame.shadowRange[0], frame.shadowRange[1], frame.shadowRange[2], frame.shadowRange[3]};
-    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, ShadowRayLength, 0};
+    constants.shadowParams = {frame.sunTangent, AlphaTestedBlocking, GI_SUN_SHADOW_DISTANCE, 0};
     constants.rayCounts = {frame.sunRays, frame.reflectionRays, frame.lampRays, frame.pathTracedReflections ? 1u : 0u};
     constants.rayCone = {2 * std::tan(frame.verticalFov / 2) / static_cast<float>(std::max(frame.height, 1u)), 0, 0, 0};
     constants.jitter = {frame.jitter[0], frame.jitter[1], frame.jitter[2], frame.jitter[3]};
@@ -559,6 +559,11 @@ void start(ID3D11Device* device11, HANDLE sharedFence, bool usesMicromaps)
     D3D12_FEATURE_DATA_D3D12_OPTIONS5 options{};
     s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS5, &options, sizeof(options));
     if (options.RaytracingTier < D3D12_RAYTRACING_TIER_1_1) throw std::runtime_error("The GPU or its driver cannot trace rays from compute shaders (DXR 1.1).");
+
+    // The light cache's shaders (SHaRC) use 16-bit types.
+    D3D12_FEATURE_DATA_D3D12_OPTIONS4 types{};
+    s->device->CheckFeatureSupport(D3D12_FEATURE_D3D12_OPTIONS4, &types, sizeof(types));
+    if (!types.Native16BitShaderOpsSupported) throw std::runtime_error("The GPU or its driver has no 16-bit shader types.");
 
     const D3D12_COMMAND_QUEUE_DESC queue{D3D12_COMMAND_LIST_TYPE_COMPUTE};
     check(s->device->CreateCommandQueue(&queue, IID_PPV_ARGS(&s->queue)), "Creating the Direct3D 12 queue");
@@ -714,16 +719,13 @@ void logStats(State& s)
 
     const auto value = [&](std::uint32_t counter) { return std::to_string((*counters)[counter]); };
     log("Global illumination's rays: " + value(GI_COUNTER_HITS) + " hits (" + value(GI_COUNTER_NEAR_HITS) + " within 25 cm), "
-        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_VISIBILITY0) + " into the cache, " + value(GI_COUNTER_FULL_BUCKETS)
-        + " without room in it), " + value(GI_COUNTER_VISIBILITY1) + " multibounce rays kept (" + value(GI_COUNTER_MULTIBOUNCE_AWAY)
-        + " of those traced reached the sky), " + value(GI_COUNTER_LIGHTS) + " cache hits lit, " + value(GI_COUNTER_COPIES)
-        + " copies of a surface skipped, " + value(GI_COUNTER_UPDATE_TILES) + " cache tiles updated, " + value(GI_COUNTER_FOLIAGE)
-        + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL) + " without room in the foliage memory), "
-        + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from " + std::to_string(sentCacheReach) + " cells, "
-        + std::to_string(sentCacheSamples) + " samples a cell, as last sent to the rays).");
+        + value(GI_COUNTER_BOUNCE_HITS) + " bounces that hit (" + value(GI_COUNTER_BOUNCES_CACHED) + " bounces, the reflections' too, lit by the light cache), "
+        + value(GI_COUNTER_CACHE_HITS_LIT) + " hits lit for the light cache (" + value(GI_COUNTER_CACHE_CELLS) + " cells in use), " + value(GI_COUNTER_COPIES)
+        + " copies of a surface skipped, " + value(GI_COUNTER_FOLIAGE) + " light pixels on foliage (" + value(GI_COUNTER_FOLIAGE_MEMORY_FULL)
+        + " without room in the foliage memory), " + value(GI_COUNTER_CACHED_HITS) + " first hits read from the light cache (from "
+        + std::to_string(sentCacheReach) + " cells, " + std::to_string(sentCacheSamples) + " frames a cell, as last sent to the rays).");
 
-    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a cell's direct light", "a cell's indirect light",
-        "a multibounce", "a ray's light", "a denoised light pixel", "a render pixel"};
+    constexpr const char* MaximumNames[GI_COUNTER_MAXIMA]{"a hit's albedo", "a hit's direct light", "a light cache cell", "a ray's light", "a denoised light pixel", "a render pixel"};
     std::string maxima;
     for (std::uint32_t i = 0; i < GI_COUNTER_MAXIMA; ++i)
         maxima += std::string(i ? ", " : "") + MaximumNames[i] + " " + std::to_string(std::bit_cast<float>((*counters)[GI_COUNTER_MAXIMA_FIRST + i]));
@@ -869,7 +871,7 @@ std::pair<std::string, std::string> describeProbe(const State& s, std::span<cons
     // When the terrain rings were last made, and the game's models whose world bounds the ray crosses
     // past the receiver.
     const auto [alongRay, nearest] = s.contents->describeRay({probe.receiver.x, probe.receiver.y, probe.receiver.z}, {probe.ray.x, probe.ray.y, probe.ray.z},
-        ShadowRayLength);
+        GI_SUN_SHADOW_DISTANCE);
     text += std::format("frame {}; ", static_cast<std::uint32_t>(probe.terrain.w)) + alongRay;
     key += std::format("|{}", nearest);
     return {text + "\n" + scene, key};
@@ -1233,10 +1235,9 @@ Result render(Frame& frame)
 
             constants.terrainPatchMesh = {static_cast<std::uint32_t>(update.patchMeshIndexOffset), static_cast<std::uint32_t>(update.patchMeshVertexOffset), 0, 0};
         }
-        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, parity, frame.hashMaxSamples);
+        if (traces.tracesLight) s.light->fill(constants, frame.verticalFov, frame.hashMaxSamples);
         sentCacheReach = static_cast<std::uint32_t>(std::max(frame.lightCacheReach, 0.0f));
         sentCacheSamples = frame.hashMaxSamples;
-        if (traces.tracesSun) s.shadows->fill(constants, frame.ffxShadowDenoiser);
         constants.objectMotion = {velocity ? 1u : 0u, 0, 0, 0};
         const auto probePixel = frame.probePixel.value_or(std::array{frame.width / 2, frame.height / 2});
         constants.shadowDiagnostics = {frame.twoSidedShadows ? 1u : 0u, frame.shadowStarts ? 1u : 0u, std::min(probePixel[0], frame.width - 1),
@@ -1300,7 +1301,7 @@ Result render(Frame& frame)
         for (const auto* denoiser : {s.reflectionDenoiser.get(), s.lampDenoiser.get(), s.surfaceDenoiser.get()})
             if (denoiser) denoiser->describe(descriptors);
         if (traces.tracesLight) s.light->describe(descriptors, parity);
-        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow, frame.ffxShadowDenoiser);
+        if (traces.tracesSun) s.shadows->describe(descriptors, parity, shadow);
         trace::TraceBindings bindings{constants, descriptors, tracesTextures};
         for (auto* each : trace::inOrder())
             if (each->runsIn(traces)) each->bind(traceFrame, bindings);
@@ -1380,26 +1381,18 @@ Result render(Frame& frame)
         const bool isAlongsideLight = traces.tracesLight && traces.isForReconstruction && !frame.showScene && !frame.debugShadows;
         const auto alongsideLight = [&] {
             if (traces.tracesLampLight) lamp_rays::dispatchLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.ffxShadowDenoiser);
+            if (traces.tracesSun) s.shadows->dispatchRaysForReconstruction(recorder, frame.sunRays > 1u);
         };
         if (!isAlongsideLight)
         {
             if (traces.tracesLampLight) lamp_rays::recordLamps(recorder, frame.width, frame.height);
-            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.ffxShadowDenoiser);
+            if (traces.tracesSun) s.shadows->record(recorder, parity, denoiserCamera(frame, false), slot, frame.sunDirection, traces.isForReconstruction, frame.sunRays > 1u);
         }
         if (frame.debugShadows)
         {
             recorder.mark("debug view and probe");
-            if (frame.ffxShadowDenoiser)
-            {
-                recorder.dispatch(Kernel::DebugShadowsFFX, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadowsFFX, 1, 1);
-            }
-            else
-            {
-                recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
-                recorder.dispatch(Kernel::ProbeShadows, 1, 1);
-            }
+            recorder.dispatch(Kernel::DebugShadows, groups(frame.width, 8), groups(frame.height, 8));
+            recorder.dispatch(Kernel::ProbeShadows, 1, 1);
             recorder.barrier();
             recorder.transition(s.probe.Get(), D3D12_RESOURCE_STATE_UNORDERED_ACCESS, D3D12_RESOURCE_STATE_COPY_SOURCE);
             list.CopyBufferRegion(s.probeReadback[slot].Get(), 0, s.probe.Get(), 0, sizeof(GIShadowProbe));

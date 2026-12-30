@@ -20,7 +20,7 @@ using gi_d3d12::ComPtr;
 using nrd_common::checkNrd;
 using nrd_common::createPool;
 
-constexpr nrd::Identifier Reflection = 0, Map = 1, Lamps = 2, Surface = 3;
+constexpr nrd::Identifier Reflection = 0, Lamps = 1, Surface = 2;
 // The most dispatches a frame records on one denoiser; its first also clears every texture it keeps.
 constexpr UINT MaxDispatches = 128;
 // Half a second of history, a fast history of a tenth of it, as the global illumination's denoiser.
@@ -62,7 +62,7 @@ Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
 {
     const UINT width = sizeX, height = sizeY;
     std::vector<nrd::DenoiserDesc> denoisers;
-    if (signal == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR}, {Map, nrd::Denoiser::RELAX_SPECULAR_SH}};
+    if (signal == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR_SH}};
     else if (signal == Signal::Lamps) denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
     else denoisers = {{Surface, nrd::Denoiser::RELAX_SPECULAR}};
 
@@ -153,11 +153,9 @@ Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
     if (signal == Signal::Reflections)
     {
         pointers.reflectionInput = texture("Creating the reflections' denoiser input");
-        pointers.reflectionOutput = texture("Creating the reflections' denoiser output");
         pointers.mapInput = texture("Creating the reflection map's denoiser input");
-        pointers.mapBlend = texture("Creating the reflection map's denoiser blend");
+        pointers.reflectionOutput = texture("Creating the reflections' denoiser output");
         pointers.mapOutput = texture("Creating the reflection map's denoiser output");
-        pointers.mapBlendOutput = texture("Creating the reflection map's denoiser output blend");
     }
     else if (signal == Signal::Lamps)
     {
@@ -181,11 +179,9 @@ void Denoiser::describe(gi_d3d12::Descriptors& d) const
         if (texture) d.outputTexture(slot, texture, DXGI_FORMAT_R16G16B16A16_FLOAT);
     };
     output(binding::ReflectionDenoiseInput, pointers.reflectionInput);
-    output(binding::ReflectionDenoiseOutput, pointers.reflectionOutput);
     output(binding::ReflectionMapDenoiseInput, pointers.mapInput);
-    output(binding::ReflectionMapDenoiseBlend, pointers.mapBlend);
+    output(binding::ReflectionDenoiseOutput, pointers.reflectionOutput);
     output(binding::ReflectionMapDenoiseOutput, pointers.mapOutput);
-    output(binding::ReflectionMapDenoiseBlendOutput, pointers.mapBlendOutput);
     output(binding::LampDenoiseInput, pointers.lampInput);
     output(binding::LampDenoiseDirection, pointers.lampDirection);
     output(binding::LampDenoiseOutput, pointers.lampOutput);
@@ -349,11 +345,7 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
     relax.historyFixFrameNum = HistoryFixFrames;
     // A lamp a pixel picks and a reflection's sunlit hit make rare bright samples.
     relax.enableAntiFirefly = true;
-    if (signal == Signal::Reflections)
-    {
-        checkNrd(nrd::SetDenoiserSettings(*instance, Reflection, &relax), "Setting the reflections' denoiser settings");
-        checkNrd(nrd::SetDenoiserSettings(*instance, Map, &relax), "Setting the reflection map's denoiser settings");
-    }
+    if (signal == Signal::Reflections) checkNrd(nrd::SetDenoiserSettings(*instance, Reflection, &relax), "Setting the reflections' denoiser settings");
     else if (signal == Signal::Lamps) checkNrd(nrd::SetDenoiserSettings(*instance, Lamps, &relax), "Setting the lamps' denoiser settings");
     else checkNrd(nrd::SetDenoiserSettings(*instance, Surface, &relax), "Setting the forward surfaces' denoiser settings");
 
@@ -365,13 +357,10 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
     std::uint64_t constantOffset = std::uint64_t{frameSlot} * MaxDispatches * constantStride;
     using enum nrd::ResourceType;
     if (signal == Signal::Reflections)
-    {
-        recordSignal(list, Reflection, {{IN_SPEC_RADIANCE_HITDIST, pointers.reflectionInput}, {OUT_SPEC_RADIANCE_HITDIST, pointers.reflectionOutput}},
+        recordSignal(list, Reflection,
+            {{IN_SPEC_SH0, pointers.reflectionInput}, {IN_SPEC_SH1, pointers.mapInput}, {OUT_SPEC_SH0, pointers.reflectionOutput},
+                {OUT_SPEC_SH1, pointers.mapOutput}},
             frameSlot, dispatchIndex, constantOffset);
-        recordSignal(list, Map,
-            {{IN_SPEC_SH0, pointers.mapInput}, {IN_SPEC_SH1, pointers.mapBlend}, {OUT_SPEC_SH0, pointers.mapOutput}, {OUT_SPEC_SH1, pointers.mapBlendOutput}},
-            frameSlot, dispatchIndex, constantOffset);
-    }
     else if (signal == Signal::Lamps)
         recordSignal(list, Lamps,
             {{IN_DIFF_SH0, pointers.lampInput}, {IN_DIFF_SH1, pointers.lampDirection}, {OUT_DIFF_SH0, pointers.lampOutput},

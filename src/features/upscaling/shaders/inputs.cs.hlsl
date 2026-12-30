@@ -13,8 +13,9 @@
 // Colour: without the game's falling rain, which has no motion and draws no depth: the upscaler took each drop for noise and
 // blended it away. The composite adds the rain back.
 //
-// With DLSS Ray Reconstruction, the depth of glass that dominates a pixel takes the place of the scene's, and its motion
-// with it: most glass draws no depth, so its cracks and dirt would move as what is behind them (forward_surfaces::guideReconstruction).
+// With or without Ray Reconstruction, the depth of the forward surface (glass, water) that dominates a pixel takes
+// the place of the scene's, and its motion with it: most glass draws no depth, so its cracks and dirt would move as
+// what is behind them (forward_surfaces::upscalerGuides).
 //
 // With DLSS Ray Reconstruction on a frame the game's depth of field drew, also its depth of field guide:
 // how much the depth of field changed each pixel's light, luminance(after - before) by NVIDIA's luminance
@@ -36,7 +37,7 @@ Texture2D<float4> SceneColor : register(t0);
 Texture2D<float> SceneDepth : register(t1);
 Texture2D<float4> Velocity : register(t2);
 Texture2D<float4> SceneBeforeDof : register(t3);
-Texture2D<float> GlassDepth : register(t4);
+Texture2D<float> SurfaceDepth : register(t4); // Forward surface depth where one dominates, 0 elsewhere
 Texture2D<float4> Rain : register(t5); // The rain alone, as it was added to the scene
 RWTexture2D<float4> OutColor : register(u0);
 RWTexture2D<float> OutDepth : register(u1);
@@ -52,9 +53,9 @@ void main(uint2 pixel : SV_DispatchThreadID)
 
     float2 toPixels = float2(0.5, -0.5) * RenderSize;
     float2 ndc = (pixel + 0.5) / toPixels + float2(-1, 1) - JitterNdc;
-    const float glassDepth = GlassDepth[pixel];
-    const bool isGlass = glassDepth > 0;
-    float depth = isGlass ? glassDepth : SceneDepth[pixel];
+    const float surfaceDepth = SurfaceDepth[pixel];
+    const bool hasSurface = surfaceDepth > 0;
+    float depth = hasSurface ? surfaceDepth : SceneDepth[pixel];
     float4 position = float4(ndc, depth, 1);
     float4 previous = float4(dot(PreviousFromCurrent[0], position), dot(PreviousFromCurrent[1], position),
         dot(PreviousFromCurrent[2], position), dot(PreviousFromCurrent[3], position));
@@ -64,7 +65,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
     // The engine clamps its velocity to 64 pixels; beyond that only the camera motion is known.
     float4 velocity = Velocity[pixel];
     float2 stored = (velocity.ba * 2 - 1) * 64;
-    if (!isGlass && ObjectMotion && velocity.r > 0.5 && length(stored) < 63)
+    if (!hasSurface && ObjectMotion && velocity.r > 0.5 && length(stored) < 63)
     {
         float2 moved = stored - JitterNdc * toPixels;
         motion = clamp(motion, -moved - HalfCell, -moved + HalfCell);

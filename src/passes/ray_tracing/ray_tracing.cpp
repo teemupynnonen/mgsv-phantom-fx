@@ -81,12 +81,11 @@ struct Options
     int lampRays{2}; // Lights direct lighting's lamps pick a render pixel, each with a shadow ray: 1, 2 or 4
     bool usesShortLightRays{true}; // The light's rays look LightRayReach metres (gi_renderer.cpp), not without end
     float lightCacheReach{4}; // Diagnostics: from how far a light ray's first hit takes its light from the cache, in cells (0: never)
-    float hashMaxSamples{16};  // Diagnostics: the cache's samples a cell averages over
+    float hashMaxSamples{16};  // Diagnostics: the frames a cell of the cache averages over
     unsigned lightAblation{};  // Diagnostics: what the light's rays leave out, to time the rest (gi_light.hlsl)
     bool debugShadows{}; // Diagnostics: the shadow debug view and probe (shadowDebug, shadowProbe), with the shadows
     bool shadowStarts{}; // Diagnostics: the debug view shows where the shadow rays leave each pixel
     bool twoSidedShadows{}; // Diagnostics: every surface blocks rays towards lights from both sides, as until 2026-10-26
-    bool ffxShadowDenoiser{}; // Diagnostics: the old AMD FidelityFX shadow denoiser in place of NRD SIGMA
     bool mainViewCastsSun{}; // Diagnostics: a model's main-view-only meshes block the sun where it has a sun stand-in (GI_GEOMETRY_STOOD_IN)
     std::uint32_t standInLamps{}; // Diagnostics: sun stand-ins against lamp rays, 0 as shipped, 1 passed, 2 blocking (StopsShadowRay)
     gi_renderer::LightDebugView lightDebugView{}; // Diagnostics: over the image (lightDebug)
@@ -899,7 +898,6 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     frame.debugShadows = shadowDebug != nullptr;
     frame.shadowStarts = options.shadowStarts;
     frame.twoSidedShadows = options.twoSidedShadows;
-    frame.ffxShadowDenoiser = options.ffxShadowDenoiser;
     frame.mainViewCastsSun = options.mainViewCastsSun;
     frame.standInLamps = options.standInLamps;
     frame.lightDebugView = options.lightDebugView;
@@ -1047,7 +1045,6 @@ void configure(const Configuration& configuration) noexcept
         .debugShadows = diagnostics.debugView == DebugView::ShadowRays || diagnostics.debugView == DebugView::ShadowStarts,
         .shadowStarts = diagnostics.debugView == DebugView::ShadowStarts,
         .twoSidedShadows = diagnostics.twoSidedShadows,
-        .ffxShadowDenoiser = diagnostics.ffxShadowDenoiser,
         .mainViewCastsSun = diagnostics.mainViewCastsSun,
         .standInLamps = static_cast<std::uint32_t>(std::clamp(diagnostics.standInLamps, 0, 2)),
         .lightDebugView = diagnostics.debugView == DebugView::LightHistory      ? gi_renderer::LightDebugView::History

@@ -99,7 +99,7 @@ struct Seat
 std::vector<Seat> seats;
 std::unordered_map<std::uintptr_t, std::uint64_t> textureNames;
 std::uint32_t takes{};
-constexpr std::uint32_t NamesKept = 1024;
+constexpr std::uint32_t NamesKept = 1024, UnnamedKept = 32;
 
 // How far `point` is out of the model's box, metres; 0 in it.
 float distanceTo(const Placed& each, const std::array<float, 3>& point)
@@ -460,6 +460,8 @@ std::vector<gi_renderer::LocalLight> takeGlowLights(ID3D11DeviceContext* immedia
         {
             // The game swaps a texture for a fuller one as its mips stream in, so names are asked for again now and then.
             if (++takes % NamesKept == 0) textureNames.clear();
+            // One the game had not named yet is asked for again sooner.
+            else if (takes % UnnamedKept == 0) std::erase_if(textureNames, [](const auto& each) { return !each.second; });
             std::vector<std::uintptr_t> unnamed;
             for (const auto& quad : slot.quads)
                 for (const auto texture : quad.textures)

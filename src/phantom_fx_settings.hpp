@@ -60,6 +60,7 @@ struct Settings
     MotionBlur motionBlur;
     PhotoMode photoMode;
     Hdr hdr;
+    ColorPrecision colorPrecision;
     FrameRate frameRate;
 
     bool operator==(const Settings&) const = default;
@@ -92,6 +93,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.motionBlur);
     visit(settings.photoMode);
     visit(settings.hdr);
+    visit(settings.colorPrecision);
 }
 
 void describe(Settings& settings, SettingVisitor& visit);
@@ -146,6 +148,8 @@ LightingStep lightingStepOf(const Settings& settings);
 Settings asLightingStep(const Settings& settings);
 // The lighting effects are switched as their step switches them: no effect of it switched off.
 bool isLightingAsStep(const Settings& settings);
+// The settings as they run: HDR output and switching it without a restart need the float scene, so they keep 16-bit color precision on.
+Settings withDependencies(Settings settings);
 // A first launch, without a settings file: screen-space lighting, upscaled at Quality, the frame rate
 // unlocked, light shafts and the physical sky.
 Settings firstLaunchSettings();
@@ -177,7 +181,6 @@ struct Diagnostics
     bool showGlobalIllumination{}; // The global illumination's light alone in place of the lit scene
     bool showTracedScene{};        // The global illumination's traced scene from the camera
     bool twoSidedShadows{};        // Rays towards lights blocked by every surface from both sides, as until 2026-10-26
-    bool ffxShadowDenoiser{};      // The sun's ray-traced shadows denoised by AMD's FidelityFX denoiser in place of NRD SIGMA
     bool mainViewCastsSun{};       // The sun's rays blocked by a main-view-only mesh where its model has a sun stand-in (GI_GEOMETRY_STOOD_IN)
     int standInLamps{};            // A building's sun stand-in against lamp rays: 0 passed from a lamp within it, 1 passed, 2 blocking
     int lightVolumes{};            // 0 the ray-traced lights within the game's volumes, 1 those with a shadow map beyond, 2 every one beyond
