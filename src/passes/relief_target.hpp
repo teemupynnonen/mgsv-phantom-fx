@@ -16,7 +16,8 @@ class DrawnShader;
 // What the relief drawn into the main view's G-buffer knows and the lighting after it does not: the ground's and the walls'
 // parallax occlusion mapping (features/terrain_parallax, features/model_parallax) draw it as a fourth target beside the G-buffer.
 // x how much of the sun the stones take, y the depth the relief drew the pixel at, so a reader takes a pixel something else drew
-// over later as no relief's, z how much of the sky the stones leave open, w the depth of the mesh the relief was drawn on. The sun
+// over later as no relief's, z how much of the sky the stones leave open and, on the
+// ground, how high the point stands over the mesh (PackRelief in shaders/relief.hlsli), w the depth of the mesh the relief was drawn on. The sun
 // pass takes x; the traced light, blind to the relief, takes z (features/global_illumination/light_combine); the ground's depth is
 // put back at w after it (executing), so the readers find its pixels at y or there (shaders/relief.hlsli). A wall or road writes its
 // mesh's depth negated in w: its depth is not put back, so its bricks keep hiding what is drawn after them, and it is found at y. A ground decal draws no

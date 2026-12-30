@@ -1,5 +1,6 @@
 // Rain puddles, blended into the G-buffer before anything lights it (puddles.hpp): the ground darkens as it soaks, and where
 // water stands it turns smooth, level and reflective, so the lights and the traced reflections take it as any surface.
+#include "../../../shaders/relief.hlsli"
 #include "rain_cover.hlsli"
 
 Texture2D<float> Depth : register(t8);    // The G-buffer's, reversed
@@ -8,6 +9,7 @@ Texture2D<float4> Normal : register(t10); // A copy of the G-buffer's, which thi
 Texture2D<float4> Material : register(t11); // The same of its specular target: z the material
 Texture2D<float4> Moving : register(t12);   // The game's velocity for its moving meshes: x 1 where one drew
 Texture2D<float> Cover : register(t13);     // The height rain falls to, a cell a texel (rain_cover.hlsl); unbound without ray tracing
+Texture2D<float4> Relief : register(t14);   // passes/relief_target.hpp: the ground's stones; unbound without them
 
 // PuddleConstants (puddles.cpp).
 cbuffer cPuddles : register(b8)
@@ -23,6 +25,9 @@ cbuffer cPuddles : register(b8)
 static const float DryLevel = 0.85f, FullLevel = 0.6f;
 static const float Shore = 0.035f;     // The water's edge, in noise
 static const float DampReach = 0.16f;  // The soaked ground around it
+static const float NoiseShare = 0.6f; // Of the noise, where the ground has dips
+static const float DipGain = 1.3f;    // Noise a metre of dip counts for
+static const float StoneGain = 3.5f;  // The same for the height of the ground's stones, finer than any dip
 static const float WaterRoughness = 0.08f;
 
 static const float RingSlope = 0.6f; // The steepest a drop's ring tilts the water
@@ -159,6 +164,31 @@ void CoverSurroundings(float3 world, out float3 normal, out float falls)
     falls /= max(ring, 1e-4f);
 }
 
+// How far a point of the world lies below the ground around it, metres, by the cover's heights: less than 0 on a hump.
+// `normal` the ground's there, whose lean is no dip.
+float DipAt(float3 world, float3 normal)
+{
+    static const float Reach = 5.0f, Stride = 2.0f; // Metres
+    static const uint Across = (uint)(2.0f * Reach / Stride);
+    static const int Step = (int)(Stride / RAIN_COVER_METRES);
+    const int2 first = (int2)floor(world.xz / Stride + 0.5f) - (int)(Across / 2);
+    float weights = 1e-4f, whole = 1e-4f, rise = 0.0f;
+    [loop] for (uint i = 0; i < Across * Across; ++i)
+    {
+        const int2 cell = (first + (int2)uint2(i % Across, i / Across)) * Step + Step / 2;
+        const float2 aside = (cell + 0.5f) * RAIN_COVER_METRES - world.xz;
+        const float inside = saturate(1.0f - dot(aside, aside) / (Reach * Reach));
+        const float up = Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)) - world.y;
+        // A roof, a crate or a cliff beside it makes no hollow of the ground.
+        const float weight = inside * inside * saturate(3.0f - abs(up) * 1.5f);
+        weights += weight;
+        whole += up < 0.0f ? inside * inside : weight; // What rises beside it leaves it a dip
+        rise += (up + dot(normal.xz, aside) / max(normal.y, 0.5f)) * weight;
+    }
+    // On a roof most of what lies around is far below, and the little left tells of no dip.
+    return rise / weights * smoothstep(0.65f, 0.9f, weights / whole);
+}
+
 // The ground around a point, as the view shows it. `normal`: of the plane that lies best through a circle of it. The mean of the normals there alone took
 // the leaning sides of the texture's stones for the ground's and broke gentle slopes into wet specks; the depth's own slope is one
 // value a triangle of the terrain's mesh and cut the pools along its edges. `falls`: the share of the circle where the ground drops away, all
@@ -266,11 +296,23 @@ Output main(float4 position : SV_Position)
     const float2 ground = world.xz;
     const float hollows = Noise(ground * 0.29f) * 0.55f + Noise(ground * 0.83f + 37.0f) * 0.25f + Noise(ground * 2.9f + 91.0f) * 0.08f
         + Noise(ground * 0.047f + 13.0f) * 0.12f;
+    // The ground's own dips gather the water where they are known; the noise is left the rest.
+    float gathered = hollows;
+    [branch] if (covered > 0.0f)
+    {
+        // Even ground, and a tin roof, has no dips to go by and keeps the noise whole.
+        const float dip = DipAt(world, normal);
+        const float share = lerp(1.0f, NoiseShare, saturate(abs(dip) * 10.0f));
+        gathered = lerp(hollows, 0.5f + (hollows - 0.5f) * share + clamp(dip * DipGain, -0.4f, 0.4f), covered);
+    }
     const float waterline = DryLevel - (DryLevel - FullLevel) * Water.x * Water.y;
     // Less water stands as the ground leans, so a pool ends before a slope does.
-    const float held = hollows - (1.0f - level) * 0.25f;
+    const float held = gathered - (1.0f - level) * 0.25f;
+    // The water finds the crevices between the ground's stones first and leaves their tops out.
+    const float4 relief = Relief.Load(int3(pixel, 0));
+    const float stones = IsRelief(relief, depth) ? clamp(ReliefHeight(relief), -0.06f, 0.06f) * StoneGain : 0.0f;
     const float soaking = saturate(Water.x * 5.0f) * nearby * open;
-    const float pool = smoothstep(waterline, waterline + Shore, held) * soaking;
+    const float pool = smoothstep(waterline, waterline + Shore, held - stones) * soaking;
     const float damp = smoothstep(waterline - DampReach, waterline, held) * soaking * level;
     if (damp <= 0.0f && pool <= 0.0f) discard;
 

@@ -11,6 +11,7 @@
 #include "game_shaders.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/gi_inputs.hpp"
+#include "passes/relief_target.hpp"
 #include "performance.hpp"
 #if PHANTOM_FX_DEV_TOOLS
 #include "hot_shader.hpp"
@@ -189,11 +190,12 @@ void draw(ID3D11DeviceContext* context, const Notes& noted)
     context->ClearRenderTargetView(water.target.Get(), dry);
 
     auto* const coverHeights = cover::heights();
+    const auto relief = relief_target::drawn(size.first, size.second);
     const SavedState saved(context);
     const WholeTargetViewport viewport(context, size.first, size.second);
     ID3D11RenderTargetView* const targets[]{gBuffer[0].Get(), gBuffer[1].Get(), gBuffer[2].Get(), water.target.Get()};
     ID3D11ShaderResourceView* const views[ViewCount]{noted.depth.Get(), seaDepth.Get(), normals.view.Get(), materials.view.Get(),
-        sizeOf(movingMeshes.Get()) == size ? movingMeshes.Get() : nullptr, coverHeights};
+        sizeOf(movingMeshes.Get()) == size ? movingMeshes.Get() : nullptr, coverHeights, relief.Get()};
     // The targets first: the depth may still be bound for writing, which would refuse it as an input.
     context->OMSetRenderTargets(static_cast<UINT>(std::size(targets)), targets, nullptr);
     context->OMSetBlendState(blendWater.Get(), nullptr, 0xFFFFFFFF);
@@ -207,8 +209,8 @@ void draw(ID3D11DeviceContext* context, const Notes& noted)
     context->PSSetConstantBuffers(ConstantsSlot, 1, buffer.GetAddressOf());
     context->Draw(3, 0);
     hasMask = true;
-    logOnce(std::format("Rain: puddles drawn into the G-buffer at {}x{}, {} the rain cover, {} the game's moving meshes.", size.first, size.second,
-        coverHeights ? "with" : "without", views[4] ? "with" : "without"));
+    logOnce(std::format("Rain: puddles drawn into the G-buffer at {}x{}, {} the rain cover, {} the game's moving meshes, {} the ground's relief.", size.first, size.second,
+        coverHeights ? "with" : "without", views[4] ? "with" : "without", relief ? "with" : "without"));
 }
 }
 

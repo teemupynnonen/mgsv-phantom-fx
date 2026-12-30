@@ -6,8 +6,8 @@
 namespace phantom_fx::rain
 {
 // The rain's own slots: a constant buffer at b8, and from t8 the scene's depth, the sea's, the normals, the materials, the moving
-// meshes' velocity and the rain cover.
-constexpr UINT ConstantsSlot = 8, DepthSlot = 8, ViewCount = 6;
+// meshes' velocity, the rain cover and the ground's relief.
+constexpr UINT ConstantsSlot = 8, DepthSlot = 8, ViewCount = 7;
 
 // The bindings the rain's draws change, the game's put back when this goes out of scope.
 class SavedState
