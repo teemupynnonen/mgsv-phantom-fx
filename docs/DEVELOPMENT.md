@@ -1251,7 +1251,8 @@ dividing by zero.
     (`shaders/strand_density.hlsli`). The shadow rays halved the light at each ribbon met, one ray a pixel, which left grain in a
     ponytail lit from behind; from a strand's pixel (the pack's normal alpha 0) they now pass hair and stop at the rest.
   - The lamps drawn again with ray-traced lights light the strands so too (`light_strands.ps.hlsl`), before the game's shader, and
-    leave it none of their light there. Traced light's lamps, the lamps with ray-traced lights off, beams and the sky still light
+    leave it none of their light there. Each lamp has its own shadow on them, a bit a pixel (`LampsReaching`
+    in `light_shadows.hlsl`): by the lamps' one share, a lamp behind the head shone through it onto the beard. Traced light's lamps, the lamps with ray-traced lights off, beams and the sky still light
     the strands from the G-buffer, as the cards.
 
 ### Sun movement

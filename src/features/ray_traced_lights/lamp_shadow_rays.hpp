@@ -18,6 +18,8 @@ trace::Trace& trace() noexcept;
 // The share of the chosen lights' light that reaches each pixel, this frame's kick's, at the render size: R16_FLOAT.
 // Null when none were traced.
 ID3D11ShaderResourceView* share(UINT width, UINT height) noexcept;
+// On the strand hair's pixels, a bit for each chosen light that reaches them, in the order chosen: R32G32B32A32_UINT. Null as share.
+ID3D11ShaderResourceView* strandLamps(UINT width, UINT height) noexcept;
 // Diagnostics: the strongest point and spot lights at the screen's centre and what blocks each, a few frames old; empty
 // while the debug view is off. Logged by itself whenever those change.
 std::string probe();

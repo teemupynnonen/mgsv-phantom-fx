@@ -51,7 +51,7 @@ enum class BeyondVolumes : std::uint8_t { None, ShadowMapped, All };
 // tables at t8 and t9, the material table at t10), s8 to s11, and the scene, light and material constants
 // at b2 to b4.
 constexpr UINT ResourceSlots = 11, DepthSlot = 2, MaskSlot = 4, FirstSampler = 8, SamplerCount = 4;
-constexpr UINT StrandSlot = 11; // t11 to t13 of light_strands.ps.hlsl
+constexpr UINT StrandSlot = 11; // t11 to t14 of light_strands.ps.hlsl
 // A light's volume as copied from its draw: its indices, then from VolumeVertexStart its vertices. The
 // game's had at most 138 indices and 46 vertices of 16 bytes (2026-10-24).
 constexpr UINT VolumeBytes = 4096, VolumeVertexStart = 1024;
@@ -111,6 +111,7 @@ struct Light
     std::array<ComPtr<ID3D11RenderTargetView>, 2> targets;
     Volume volume; // None when it could not be copied: drawn over all its reach
     bool traced{}; // Given to the rays at the frame's kick: the share holds its shadow
+    std::uint32_t place{}; // Among the lights the rays were given
     bool isMoved{}; // Or opened, by a remastering rule
 };
 
@@ -516,7 +517,7 @@ void drawAgain(const Light& light)
     const bool isMasked = drawn.game->twin == Twin::MaskedSpotNA || drawn.game->twin == Twin::MaskedSpot2;
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
-        {isMasked, share ? 1u : 0u, drawn.game->shape == Shape::Spot, drawn.game->falloff == Falloff::Sixteenth}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
+        {isMasked, share ? 1u : 0u, drawn.game->shape == Shape::Spot, drawn.game->falloff == Falloff::Sixteenth}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, light.traced ? light.place + 1 : 0},
         {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
@@ -565,7 +566,8 @@ void drawAgain(const Light& light)
     immediate->PSSetConstantBuffers(SceneConstants::Slot, 3, lightConstants);
     if (const auto strands = strand_hair::render::drawn(width, height))
     {
-        ID3D11ShaderResourceView* views[]{strands.record.Get(), strands.density.Get(), strands.fromView.Get()};
+        ID3D11ShaderResourceView* views[]{strands.record.Get(), strands.density.Get(), strands.fromView.Get(),
+            lamp_shadow_rays::strandLamps(width, height)};
         ID3D11ShaderResourceView* none[std::size(views)]{};
         immediate->PSSetShaderResources(StrandSlot, static_cast<UINT>(std::size(views)), views);
         immediate->PSSetShader(strandShader.Get(), nullptr, 0);
@@ -999,6 +1001,7 @@ std::vector<TracedLight> takeForTrace(const SceneConstants& camera) noexcept
             {
                 auto& light = *untraced[index];
                 light.traced = true;
+                light.place = static_cast<std::uint32_t>(lights.size());
                 auto rays = light_choice::forRays(light.drawn, volumeBoundsOf(light.drawn));
                 lights.push_back({rays, rays.isMasked ? light.resources[MaskSlot] : nullptr});
             }

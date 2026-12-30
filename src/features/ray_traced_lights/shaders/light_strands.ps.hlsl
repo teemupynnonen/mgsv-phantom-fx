@@ -1,5 +1,5 @@
 // A point or spot light on the strand hair, as hair takes it (features/strand_hair), before the game's shader lights the rest: the
-// blend scales it by the light's shadow in the targets' alpha as it does the game's, and leaves none there for the game's to
+// blend keeps it within the light's volume by the targets' alpha as it does the game's, and leaves none there for the game's to
 // light the strands with again. The light's own terms are the game's (game_lights.hpp).
 #include "../../strand_hair/shaders/strand_light.hlsli"
 
@@ -7,6 +7,7 @@ cbuffer LightPass : register(b0)
 {
     float4 ViewToUv;
     uint4 Shadow; // x: 1 for a spot with a mask, y: 1 with a traced shadow, z: 1 for a spot, w: 1 for the falloff to the 16th power
+    uint4 Volume; // w: the light's place among the traced ones, from 1; 0 when it is not
 };
 
 cbuffer Scene : register(b2)
@@ -33,6 +34,7 @@ Texture2D<float4> g_Mask : register(t4);
 Texture2D<uint4> g_Strands : register(t11);
 Texture3D<float> g_Density : register(t12);
 StructuredBuffer<float4> g_DensityFromView : register(t13);
+Texture2D<uint4> g_Reaching : register(t14); // A bit for each traced light that reaches the strand (light_shadows.hlsl)
 
 // What of the light reaches `position`, before the hair and the traced shadow.
 float3 Reaching(float3 position, float3 toLight, float lightDistance)
@@ -63,6 +65,13 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, out fl
     const float depth = g_Depth.Load(pixel);
     Strand strand;
     if (!ReadStrand(g_Strands.Load(pixel), depth, strand)) discard;
+
+    const uint place = Volume.w - 1;
+    if (Volume.w && Shadow.y && !(g_Reaching.Load(pixel)[place / 32] >> (place % 32) & 1))
+    {
+        diffuse = specular = 0;
+        return;
+    }
 
     const float viewZ = g_Scene[21].z / (depth - g_Scene[21].w);
     const float3 at = float3((clipPosition.xy / clipPosition.w - g_Scene[28].xy) * g_Scene[21].xy * viewZ, viewZ);
