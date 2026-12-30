@@ -29,10 +29,13 @@ XessQuality xessQuality(render_scale::Size render, render_scale::Size output)
 {
     if (render == output || !render.width) return XessQuality::NativeAa;
 
-    // Rounding to even sizes moves the ratio a little past a preset's.
-    const float ratio = static_cast<float>(output.width) / static_cast<float>(render.width) - 0.01f;
-    return ratio <= 1.7f ? XessQuality::Quality : ratio <= 2.0f ? XessQuality::Balanced
-        : ratio <= 2.3f ? XessQuality::Performance : XessQuality::UltraPerformance;
+    // Each preset takes inputs up to its own ratio: Quality 1.7x, Balanced 2x, Performance 2.3x.
+    const float ratio = static_cast<float>(output.width) / static_cast<float>(render.width);
+    if (ratio <= 1.7f) return XessQuality::Quality;
+    if (ratio <= 2.0f) return XessQuality::Balanced;
+    if (ratio <= 2.3f) return XessQuality::Performance;
+
+    return XessQuality::UltraPerformance;
 }
 
 RenderSizePlan planRenderSize(const Upscaling& wanted, render_scale::Size output, std::optional<render_scale::Size> dlssOptimal)

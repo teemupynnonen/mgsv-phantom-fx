@@ -95,7 +95,8 @@ Each ray-traced effect stays a switch of its own under **Ray traced**.
 ## Requirements
 
 - MGSV: TPP, Steam version 1.0.15.4 (title screen "Ver. 1.15")
-- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12. XeSS: any GPU with Shader Model 6.4
+- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12. XeSS: any GPU with Shader Model 6.4 and the
+  [Visual C++ Redistributable](https://aka.ms/vs/17/release/vc_redist.x64.exe)
 - DLSS Frame Generation: RTX 40 (2x) or RTX 50 (up to 6x), and hardware-accelerated GPU scheduling on
 - HDR: HDR on in Windows display settings
 - [ReShade 6.8+ with full add-on support](https://reshade.me/#download)

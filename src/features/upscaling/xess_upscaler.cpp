@@ -108,7 +108,9 @@ struct State
     std::string version;
     // All zero, for the frames without a history mask: XeSS takes one always or never.
     ComPtr<ID3D11Texture2D> noMask;
-    OpenedTexture color, depth, motion, mask, output;
+    // The history mask and the empty one have their own slots, so a frame with or without a history mask opens nothing anew.
+    OpenedTexture color, depth, motion, historyMask, emptyMask, output;
+    UINT inputWidth{}, inputHeight{}; // The last render size, so a change starts a new history
 };
 std::unique_ptr<State> state;
 
@@ -202,25 +204,33 @@ bool evaluate(const Inputs& inputs)
     inputs.output->GetDesc(&output);
     const bool created = ensureContext(s, {output.Width, output.Height, inputs.quality, inputs.hdr});
     auto* mask = inputs.history ? inputs.history : emptyMask(s, color.Width, color.Height);
+    auto& maskSlot = inputs.history ? s.historyMask : s.emptyMask;
+    // The previous work may still read a slot's texture when a new render or output size replaces it.
+    if (s.color.texture.Get() != inputs.color || s.depth.texture.Get() != inputs.depth || s.motion.texture.Get() != inputs.motion
+        || maskSlot.texture.Get() != mask || s.output.texture.Get() != inputs.output)
+        s.host.waitForLast();
+    const bool resized = s.inputWidth != color.Width || s.inputHeight != color.Height;
+    s.inputWidth = color.Width;
+    s.inputHeight = color.Height;
 
     s.host.evaluate([&](d3d12_host::Evaluation& evaluation) {
         xess_d3d12_execute_params_t execute{};
         execute.pColorTexture = evaluation.read(s.color, inputs.color, "Opening the XeSS colour");
         execute.pDepthTexture = evaluation.read(s.depth, inputs.depth, "Opening the XeSS depth");
         execute.pVelocityTexture = evaluation.read(s.motion, inputs.motion, "Opening the XeSS motion");
-        execute.pResponsivePixelMaskTexture = evaluation.read(s.mask, mask, "Opening the XeSS history mask");
+        execute.pResponsivePixelMaskTexture = evaluation.read(maskSlot, mask, "Opening the XeSS history mask");
         execute.pOutputTexture = evaluation.write(s.output, inputs.output, "Opening the XeSS output");
         // Motion is already in render pixels toward the previous frame, XeSS's default.
         execute.jitterOffsetX = inputs.jitter[0];
         execute.jitterOffsetY = inputs.jitter[1];
         execute.exposureScale = 1;
-        execute.resetHistory = inputs.reset || created;
+        execute.resetHistory = inputs.reset || created || resized;
         execute.inputWidth = color.Width;
         execute.inputHeight = color.Height;
         checkXess(s.api->execute(s.context, evaluation.list(), &execute), "Upscaling with XeSS");
     });
 
-    return created;
+    return created || resized;
 }
 
 void stop() noexcept

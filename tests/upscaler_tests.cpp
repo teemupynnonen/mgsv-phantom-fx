@@ -708,6 +708,10 @@ void modeMaths()
             const auto render = planRenderSize({.upscaler = Xess, .mode = mode}, output, std::nullopt).render;
             expect(xessQuality(mode == Mode::Dlaa ? output : render, output) == quality, "Each XeSS mode's size takes its own setting.");
         }
+    // Quality takes inputs up to 1.7x: 3840 / 2246 is 1.71x.
+    expect(planRenderSize({.upscaler = Xess, .mode = Mode::Custom, .customRenderScale = 0.585f}, {3840, 2160}, std::nullopt).render
+                == render_scale::Size{2246, 1264} && xessQuality({2246, 1264}, {3840, 2160}) == XessQuality::Balanced,
+        "A Custom XeSS scale past a preset's ratio takes the next setting.");
     expect(nominalScale(Dlss, Mode::Custom, 0.8f) == 0.8f && nominalScale(Fsr, Mode::Custom, 0.1f) == Upscaling::MinRenderScale
             && nominalScale(Dlss, Mode::Custom, std::numeric_limits<float>::quiet_NaN()) == Upscaling{}.customRenderScale,
         "Custom uses its scale within the supported range.");

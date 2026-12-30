@@ -30,7 +30,7 @@ struct Inputs
 // Direct3D 12 device on `device`'s GPU. Throws when XeSS cannot run here.
 void start(ID3D11Device* device, const std::filesystem::path& directory);
 // Upscales at this point of the device's immediate context, as fsr_upscaler::evaluate. Returns true when XeSS started
-// a new history. Throws on failure.
+// a new history (a new context or render size). Throws on failure.
 bool evaluate(const Inputs& inputs);
 // Frees XeSS and Direct3D 12, for another upscaler or the device's end.
 void stop() noexcept;
