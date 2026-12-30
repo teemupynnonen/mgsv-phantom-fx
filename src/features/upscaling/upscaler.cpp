@@ -1915,6 +1915,10 @@ void afterPostDraw(ID3D11DeviceContext* context) noexcept
     try
     {
         drawGradedScene(context, graded.Get());
+        // The game's 2D filters (water drops, chromatic aberration, radial blur) redraw the screen
+        // from a copy of the graded scene. Keep that copy at the output size too, in place of what
+        // the game copies at the render size, so they show the upscaled image under them.
+        ui_redirect::copySurface(context, ui_redirect::Surface::Copy, ui_redirect::Surface::Scene);
     }
     catch (...)
     {

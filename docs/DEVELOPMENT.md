@@ -1785,17 +1785,21 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
     are made apart from the other output-size targets, so this route makes only them: 41 MB at 4K
     (8 MB of it the bake's, unused here), where the full set would add 166 MB unused.
   - `Tonemap` (the grading): the output target is copied into the second target on the context, and
-    the grading reads it (slot 0) and writes the output target. The graded image is then stretched
-    back into the render-size scene target, which the game copies next for its 2D filters
-    (chromatic aberration, radial blur, water drops).
+    the grading reads it (slot 0) and writes the output target. The graded image is stretched back
+    into the render-size scene target, which the game copies next for its 2D filters (chromatic
+    aberration, radial blur, water drops), and also copied into the output-size second target:
+    redirected 2D filters sampling the game's render-size scene copy read that output-size copy
+    instead, so the image under them keeps the upscaled detail.
   - A draw with a `Draw2D` vertex shader bound (tracked per context from `bind_pipeline`) into the
     render-size scene target is made by the add-on on the output target instead, with viewports and
     scissors scaled by output / render and its own `cPSSystem` (`c1` and `c2` at the output size)
     in slot b0, then the game's bindings are restored and the game's draw is skipped. Slot b2 gets
     a copy of the game's `cPSScene`, made on the context before each such draw, with
     `m_viewportSize.xy` copied over from a buffer holding the output size (a partial copy into a
-    constant buffer, which Direct3D 11.1 drivers allow). A clear of the scene target from such a
-    context goes to the output target.
+    constant buffer, which Direct3D 11.1 drivers allow). A shader resource in slots 0 to 7 that
+    holds the render-size scene format and size, other than the bound target, is replaced by the
+    output-size copy while the draw runs; the game's bindings come back after it. A clear of the
+    scene target from such a context goes to the output target.
   - Only draws whose viewport covers the scene target are made there. As a save loads, the game
     builds the Mother Base emblem with `Draw2D` shaders in corners of the scene target (1024x1024,
     512x512 and 256x256 from 0,0, then 128x128 down to 8x8 in a row from 256,0) and reads it back
@@ -1904,8 +1908,6 @@ Not handled:
   wind have no motion vectors. None was seen to ghost in the tested scenes; a DLSS
   bias-current-colour mask drawn with the same vertex shaders would be the fix if one does.
 - The title screen's resets (see "Camera cuts"): only in its first 15 seconds, so left alone.
-- 2D filters that redraw the whole screen from the scene copy (chromatic aberration, radial blur)
-  read the render-size copy, so while one is on, the image under it has the render size.
 - Bloom and the lens flares start from the scene before DLSS, jitter included; at a quarter of its
   size it averages out.
 - The motion blur's velocity and depth exist only at the render size, and its bake point-samples

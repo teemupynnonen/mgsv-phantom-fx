@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Lens effects keep the upscaled image's sharpness at low render resolutions.** With upscaling, the game's camera effects that redraw the screen (rain drops on the lens, blood, chromatic aberration, radial blur) used a copy of the scene at the internal render size and stretched it over the output, making the whole image look low-resolution while one was active. They now keep the output image's detail.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in
