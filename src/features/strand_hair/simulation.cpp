@@ -24,8 +24,10 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cmath>
 #include <cstring>
+#include <execution>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -86,6 +88,9 @@ J::Quat rotationOf(const J::Mat44& matrix)
 }
 }
 
+constexpr float ColliderBounds = 1000.0f; // Metres
+constexpr float EasedPoints = 3.0f;
+
 struct Simulation::Impl
 {
     Groom groom;
@@ -104,7 +109,14 @@ struct Simulation::Impl
     J::Mat44 headWorld = J::Mat44::sIdentity(), hairWorld = J::Mat44::sIdentity();
     std::vector<Vec3> local;
     bool teleport{true};
-    std::vector<J::BodyID> colliders;
+    struct Placed
+    {
+        J::BodyID body;
+        J::RefConst<J::ConvexHullShape> shape;
+        J::Mat44 transform;
+        bool isNew{true}; // Not in its place yet
+    };
+    std::vector<Placed> colliders;
 
     Impl(const Groom& inputGroom, const ScalpMesh& scalp, const SimulationSettings& inputSettings) : groom(inputGroom), settings(inputSettings)
     {
@@ -135,6 +147,8 @@ struct Simulation::Impl
 
         float maxDistSq = 0;
         hairSettings->Init(maxDistSq);
+        // Jolt looks for colliders in these bounds, in the hair's space, which the head leaves.
+        hairSettings->mSimulationBounds = J::AABox(J::Vec3::sReplicate(-ColliderBounds), J::Vec3::sReplicate(ColliderBounds));
         hairSettings->InitCompute(computeSystem);
         hair = new J::Hair(hairSettings, J::RVec3(0, 0, 0), J::Quat::sIdentity(), 0);
         hair->Init(computeSystem);
@@ -246,13 +260,25 @@ struct Simulation::Impl
 
         hair->SetPosition(J::RVec3(hairWorld.GetTranslation()));
         hair->SetRotation(rotationOf(hairWorld));
+        auto& bodies = physicsSystem.GetBodyInterface();
+        for (Placed& collider : colliders)
+        {
+            const J::RVec3 position(collider.transform.GetTranslation());
+            // Jolt takes a collider where it was and moves it by its speed.
+            if (teleport || collider.isNew || dt <= 0) bodies.SetPositionAndRotation(collider.body, position, rotationOf(collider.transform), J::EActivation::DontActivate);
+            else bodies.MoveKinematic(collider.body, position, rotationOf(collider.transform), dt);
+            collider.isNew = false;
+        }
         if (teleport)
         {
+            for (const Placed& collider : colliders) bodies.SetLinearAndAngularVelocity(collider.body, J::Vec3::sZero(), J::Vec3::sZero());
             hair->OnTeleported();
             teleport = false;
         }
         hair->Update(dt, jointToHair, jointMatrices.data(), physicsSystem, hairShaders, computeSystem, computeQueue);
         computeQueue->ExecuteAndWait();
+        for (const Placed& collider : colliders)
+            bodies.SetPositionAndRotation(collider.body, J::RVec3(collider.transform.GetTranslation()), rotationOf(collider.transform), J::EActivation::DontActivate);
         hair->ReadBackGPUState(computeQueue);
         hair->LockReadBackBuffers();
         const J::Float3* positions = hair->GetRenderPositions();
@@ -275,19 +301,90 @@ struct Simulation::Impl
         lastJointMatrices.assign(matrices.begin(), matrices.end());
     }
 
-    void addCollider(const Collider& collider)
+    bool addCollider(const Collider& collider)
     {
-        if (collider.points.size() < 4) return;
+        if (collider.points.size() < 4) return false;
         J::Array<J::Vec3> points;
         points.reserve(static_cast<J::uint>(collider.points.size()));
         for (const Vec3& p : collider.points) points.push_back(J::Vec3(p[0], p[1], p[2]));
         J::ConvexHullShapeSettings shape(points, 0.0f);
         const J::ShapeSettings::ShapeResult shapeResult = shape.Create();
-        if (shapeResult.HasError()) throw std::runtime_error("Jolt convex collider failed: " + std::string(shapeResult.GetError().c_str()));
+        if (shapeResult.HasError()) return false;
         const J::Mat44 transform = toJolt(collider.transform);
         J::BodyCreationSettings body(shapeResult.Get().GetPtr(), J::RVec3(transform.GetTranslation()), rotationOf(transform), J::EMotionType::Kinematic, 1);
         body.mCollisionGroup.SetGroupID(0);
-        colliders.push_back(physicsSystem.GetBodyInterface().CreateAndAddBody(body, J::EActivation::DontActivate));
+        const J::BodyID id = physicsSystem.GetBodyInterface().CreateAndAddBody(body, J::EActivation::DontActivate);
+        if (id.IsInvalid()) return false;
+        colliders.push_back({id, static_cast<const J::ConvexHullShape*>(shapeResult.Get().GetPtr()), transform});
+        return true;
+    }
+
+    void clearColliders()
+    {
+        auto& bodies = physicsSystem.GetBodyInterface();
+        for (const Placed& collider : colliders)
+        {
+            bodies.RemoveBody(collider.body);
+            bodies.DestroyBody(collider.body);
+        }
+        colliders.clear();
+    }
+
+    std::size_t pushOut(std::span<Vec3> points, std::span<const Strand> strands) const
+    {
+        struct Solid
+        {
+            J::Vec3 middle;
+            float reach{};
+            std::vector<J::Plane> planes;
+        };
+        std::vector<Solid> solids;
+        const J::Mat44 worldToHead = headWorld.InversedRotationTranslation();
+        for (const Placed& collider : colliders)
+        {
+            const J::Mat44 toHead = worldToHead * J::Mat44::sRotationTranslation(rotationOf(collider.transform), collider.transform.GetTranslation())
+                * J::Mat44::sTranslation(collider.shape->GetCenterOfMass());
+            const J::AABox bounds = collider.shape->GetLocalBounds();
+            Solid solid{toHead * bounds.GetCenter(), bounds.GetExtent().Length(), {}};
+            for (const J::Plane& plane : collider.shape->GetPlanes()) solid.planes.push_back(plane.GetTransformed(toHead));
+            solids.push_back(std::move(solid));
+        }
+        if (solids.empty()) return 0;
+
+        std::atomic<std::size_t> moved{};
+        const float sinks = -settings.hairRadius;
+        std::for_each(std::execution::par, strands.begin(), strands.end(), [&](const Strand& strand) {
+            for (std::uint32_t i = 1; i < strand.pointCount; ++i)
+            {
+                Vec3& point = points[strand.firstPoint + i];
+                J::Vec3 p(point[0], point[1], point[2]);
+                float deepest = sinks;
+                J::Vec3 out = J::Vec3::sZero();
+                for (const Solid& solid : solids)
+                {
+                    if ((p - solid.middle).LengthSq() > solid.reach * solid.reach) continue;
+                    float depth = 1e6f;
+                    J::Vec3 normal = J::Vec3::sZero();
+                    for (const J::Plane& plane : solid.planes)
+                    {
+                        const float behind = -plane.SignedDistance(p);
+                        if (behind >= depth) continue;
+                        depth = behind;
+                        normal = plane.GetNormal();
+                        if (depth <= deepest) break;
+                    }
+                    if (depth <= deepest) continue;
+                    deepest = depth;
+                    out = normal;
+                }
+                if (deepest <= sinks) continue;
+                moved.fetch_add(1, std::memory_order_relaxed);
+                // Eased in from the root, which stays.
+                p += out * ((deepest - sinks) * std::min(1.0f, static_cast<float>(i) / EasedPoints));
+                point = {p.GetX(), p.GetY(), p.GetZ()};
+            }
+        });
+        return moved;
     }
 };
 
@@ -322,9 +419,24 @@ void Simulation::setMaterial(const SimulationSettings& settings)
     impl->hairSettings->mMaterials[0] = impl->makeMaterial();
 }
 
-void Simulation::addCollider(const Collider& collider)
+bool Simulation::addCollider(const Collider& collider)
 {
-    impl->addCollider(collider);
+    return impl->addCollider(collider);
+}
+
+void Simulation::clearColliders()
+{
+    impl->clearColliders();
+}
+
+void Simulation::moveColliders(std::span<const Matrix> transforms)
+{
+    for (std::size_t i = 0; i < std::min(transforms.size(), impl->colliders.size()); ++i) impl->colliders[i].transform = toJolt(transforms[i]);
+}
+
+std::size_t Simulation::pushOut(std::span<Vec3> points, std::span<const Strand> strands) const
+{
+    return impl->pushOut(points, strands);
 }
 
 void Simulation::update(float deltaTime, std::span<const Matrix> jointMatrices)

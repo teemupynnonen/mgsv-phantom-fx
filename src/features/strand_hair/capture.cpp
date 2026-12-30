@@ -2,6 +2,7 @@
 #include "features/strand_hair/capture.hpp"
 
 #include "d3d11_helpers.hpp"
+#include "features/strand_hair/body.hpp"
 #include "features/strand_hair/comb.hpp"
 #include "features/strand_hair/debug_mesh.hpp"
 #include "features/strand_hair/groom.hpp"
@@ -35,6 +36,7 @@
 #include <optional>
 #include <span>
 #include <string>
+#include <unordered_map>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
@@ -83,6 +85,7 @@ constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePainted
 constexpr Vec3 SnakeMoustache{0.0f, 0.396f, 0.10f};
 constexpr float SnakeMouth = 0.3915f;
 constexpr std::uint32_t RetryFrames = 15;
+constexpr std::uint32_t FewestBodyBones = 60; // Fewer is a head, an arm or a weapon
 
 // Where his ears stand out: their upper half, which hair must go round.
 Ears earsOf(std::span<const PaintedMesh> meshes)
@@ -111,6 +114,7 @@ struct Pending
 };
 
 std::optional<Pending> pending;
+std::unordered_map<std::uint64_t, std::vector<BodyPiece>> bodies; // By their model
 bool finished{};
 std::unordered_set<std::uint64_t> loggedHairModels;
 std::shared_ptr<const Model> tracedModel; // Snake's with strands in place of its cards, for the ray-traced scene
@@ -137,6 +141,11 @@ struct Live
     std::vector<Vec3> swayed; // The guides' points, eased
     std::array<float, 2> swing{}; // Stepped's, of the last step
     std::vector<Vec3> rest;
+    std::vector<Strand> hairs; // The simulated ones, without the beard
+    // The body the colliders are made from, and the bone each hangs from.
+    std::uint64_t body{};
+    std::vector<bool> bodyGroups;
+    std::vector<std::uint32_t> bodyBones;
     // The strands past the simulated ones, a beard's: carried by the face's bones, each by its root's.
     struct Carried
     {
@@ -167,6 +176,7 @@ constexpr float OriginMetres = 200.0f;
 struct Report
 {
     std::uint32_t steps{}, teleports{}, late{}, still{};
+    std::size_t mostPushed{}; // Points the body moved, in a step
     double milliseconds{}, mostMilliseconds{}, simulating{};
     float mostSway{}, meanSway{}, mostMeanSway{}, wideSway{}, headPath{};
     std::array<float, LooseGroups> tipSway{}, tipJump{}; // The most, averaged over the group; the jump is from step to step
@@ -710,6 +720,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     next->middle = middle;
     next->headBone = headBone;
     next->rest = next->points = groom.points;
+    next->hairs = simulated.strands;
     for (std::size_t i = simulated.strands.size(); i < groom.strands.size(); ++i)
     {
         const Strand& strand = groom.strands[i];
@@ -839,6 +850,33 @@ Stepped reviewed(const Live& hair, std::array<std::vector<Vec3>, LooseGroups>& l
     return stepped;
 }
 
+// The body that wears the head: at the same place. Its colliders are made anew when it changes clothes.
+const scene_description::CharacterInstance* bodyOf(const scene_description::CharacterInstance& head, std::span<const scene_description::CharacterInstance> characters)
+{
+    const auto body = std::ranges::find_if(characters, [&](const auto& character) {
+        const auto pieces = bodies.find(character.hash);
+        return pieces != bodies.end() && !pieces->second.empty()
+            && std::ranges::equal(character.transform, head.transform, [](float a, float b) { return std::abs(a - b) < 0.001f; });
+    });
+    if (body == characters.end())
+    {
+        if (live->body) live->simulation->clearColliders();
+        live->body = 0;
+        live->bodyBones.clear();
+        return nullptr;
+    }
+    if (live->body == body->hash && live->bodyGroups == body->shownGroups) return &*body;
+
+    live->body = body->hash;
+    live->bodyGroups = body->shownGroups;
+    live->simulation->clearColliders();
+    live->bodyBones.clear();
+    for (const BodyShape& shape : bodyShapesOf(bodies[body->hash], body->shownGroups))
+        if (std::size_t{shape.bone + 1} * 12 <= body->palette.size() && live->simulation->addCollider({.points = shape.points})) live->bodyBones.push_back(shape.bone);
+    log(std::format("Strand hair: the hair touches {} parts of the body {:x}.", live->bodyBones.size(), body->hash));
+    return &*body;
+}
+
 // The points the last step came to, handed to the renderer.
 void finishStep(ID3D11DeviceContext* immediate)
 {
@@ -858,6 +896,9 @@ void finishStep(ID3D11DeviceContext* immediate)
 void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newModels, ID3D11Device* device, ID3D11DeviceContext* context) noexcept
 {
     logHairModels(newModels);
+    for (const auto& model : newModels)
+        if (model && model->bones >= FewestBodyBones && !bodies.contains(model->hash) && std::ranges::find(SnakeHairModels, model->hash) == std::ranges::end(SnakeHairModels))
+            bodies.emplace(model->hash, bodyPiecesOf(*model));
     // Read again after the scene let it go: with its cards.
     for (auto& model : newModels)
         if (tracedModel && model && model->hash == tracedModel->hash) model = tracedModel;
@@ -970,6 +1011,10 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
         }
         live->headAt = at;
 
+        std::vector<Matrix> bodyParts;
+        if (const auto* body = bodyOf(*chosen, characters))
+            for (const std::uint32_t bone : live->bodyBones) bodyParts.push_back(worldOf(chosen->transform, body->palette.data() + std::size_t{bone} * 12, *live->origin));
+
         std::vector<Matrix> joints(chosen->palette.size() / 12);
         for (std::size_t i = 0; i < joints.size(); ++i) joints[i] = worldOf(chosen->transform, chosen->palette.data() + i * 12, *live->origin);
         std::array<float, 3> shaking{};
@@ -1001,10 +1046,13 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
             felt[axis] = body * BodyShare + (at[axis] - body) * HeadShare;
             head[axis * 4 + 3] += felt[axis] - at[axis];
             for (Matrix& joint : joints) joint[axis * 4 + 3] += felt[axis] - at[axis];
+            for (Matrix& part : bodyParts) part[axis * 4 + 3] += felt[axis] - at[axis];
         }
         // About the head's place: about the origin, a turn would carry it off.
         turnAbout(head, felt, -live->unfelt);
         for (Matrix& joint : joints) turnAbout(joint, felt, -live->unfelt);
+        for (Matrix& part : bodyParts) turnAbout(part, felt, -live->unfelt);
+        live->simulation->moveColliders(bodyParts);
         live->simulation->setWorldTransform(head);
         {
             std::lock_guard lock(reportMutex);
@@ -1022,12 +1070,14 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
             for (std::size_t i = 0; i < simulated.size(); ++i)
                 for (int axis = 0; axis < 3; ++axis) step->swayed[i][axis] += (simulated[i][axis] - step->swayed[i][axis]) * taken;
             step->guides->follow(step->swayed, step->points);
+            const std::size_t pushed = step->simulation->pushOut(step->points, step->hairs);
             carry(*step, head, joints);
             const Stepped stepped = reviewed(*step, step->lastTips);
             const auto milliseconds = [&](auto until) { return std::chrono::duration<double, std::milli>(until - start).count(); };
             const double whole = milliseconds(std::chrono::steady_clock::now());
             std::lock_guard lock(reportMutex);
             report.milliseconds += whole;
+            report.mostPushed = std::max(report.mostPushed, pushed);
             report.mostMilliseconds = std::max(report.mostMilliseconds, whole);
             report.simulating += milliseconds(afterSimulating);
             return stepped;
@@ -1044,10 +1094,10 @@ std::string takeReport()
 {
     std::lock_guard lock(reportMutex);
     const Report taken = std::exchange(report, {});
-    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most, {:.2f} of them simulating), {} frames without a new one, {} while the game's time stood still, {} teleports; the head moved {:.3f} m; "
+    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most, {:.2f} of them simulating), {} frames without a new one, {} while the game's time stood still, {} teleports; the body pushed {} points at the most; the head moved {:.3f} m; "
                        "off the groom now {:.1f} mm on average (95% within {:.1f}), {:.1f} at the most moved, one point {:.1f}; "
                        "tips at the most, and from one step to the next: the ponytail's {:.2f} {:.2f}, the nape's {:.2f} {:.2f}, the forehead's {:.2f} {:.2f}",
-        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.steps ? taken.simulating / taken.steps : 0, taken.late, taken.still, taken.teleports, taken.headPath,
+        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.steps ? taken.simulating / taken.steps : 0, taken.late, taken.still, taken.teleports, taken.mostPushed, taken.headPath,
         taken.meanSway * 1000, taken.wideSway * 1000, taken.mostMeanSway * 1000, taken.mostSway * 1000,
         taken.tipSway[0] * 1000, taken.tipJump[0] * 1000, taken.tipSway[1] * 1000, taken.tipJump[1] * 1000, taken.tipSway[2] * 1000,
         taken.tipJump[2] * 1000);

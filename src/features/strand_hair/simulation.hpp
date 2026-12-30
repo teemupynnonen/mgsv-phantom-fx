@@ -31,7 +31,7 @@ struct ScalpMesh
 struct SimulationSettings
 {
     float simulationStrandsFraction{0.1f};
-    float hairRadius{0.001f};
+    float hairRadius{-0.005f}; // Less than none: hair may sink this far into the colliders, which stand off the clothes they are made from
     float gravity{9.81f};
     float bendCompliance{1e-2f}; // Stiffer, the hair's own spring outweighs the pose's
     float stretchCompliance{1e-8f};
@@ -74,7 +74,14 @@ public:
     void teleport() noexcept;
     // Everything but the share of simulated strands.
     void setMaterial(const SimulationSettings& settings);
-    void addCollider(const Collider& collider);
+    // False when its points span no solid.
+    bool addCollider(const Collider& collider);
+    void clearColliders();
+    // Where the colliders are after the next update, in the order they were added; through it they move there.
+    void moveColliders(std::span<const Matrix> transforms);
+    // Moves the strands' points, in the head's space, out of the colliders as the last update left them; roots stay.
+    // Returns how many it moved.
+    std::size_t pushOut(std::span<Vec3> points, std::span<const Strand> strands) const;
     // Joint matrices are row-major bind-pose-to-world skinning transforms, one per ScalpMesh::joints; empty means identity.
     void update(float deltaTime, std::span<const Matrix> jointMatrices = {});
     // The strands in the world, and their points in the head's space.

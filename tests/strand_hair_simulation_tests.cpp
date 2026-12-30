@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstdint>
 #include <iostream>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <vector>
@@ -165,6 +166,7 @@ void turnsWithTheHead()
     }
 }
 
+// Limp hair over a box, which then rises, far from where the hair started.
 void collidesWithConvexHull()
 {
     const auto groom = makeGroom();
@@ -173,16 +175,61 @@ void collidesWithConvexHull()
     settings.simulationStrandsFraction = 1.0f;
     settings.rootPose = settings.tipPose = 0.0f;
     settings.bendCompliance = 1e-4f;
-    settings.damping = 3.0f;
+    settings.gravityFactor = 1.0f;
+    settings.hairRadius = 0.001f;
+    const std::array<Vec3, 8> box{{{0.52f, -0.3f, 0.3f}, {0.8f, -0.3f, 0.3f}, {0.8f, -0.3f, 0.7f}, {0.52f, -0.3f, 0.7f}, {0.52f, 0, 0.3f}, {0.8f, 0, 0.3f}, {0.8f, 0, 0.7f}, {0.52f, 0, 0.7f}}};
+    const auto lowestPast = [](std::span<const Vec3> points, float x) {
+        float lowest = 1;
+        for (const Vec3& p : points)
+            if (p[0] > x) lowest = std::min(lowest, p[1]);
+        return lowest;
+    };
+    for (const bool hasBox : {false, true})
+    {
+        Simulation simulation(groom, scalp.mesh(), settings);
+        if (hasBox) expect(simulation.addCollider({.points = box}), "A box is a solid.");
+        float along = 0, height = -0.003f;
+        const auto step = [&] {
+            const Matrix head{1, 0, 0, along, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1}, under{1, 0, 0, along, 0, 1, 0, height, 0, 0, 1, 0, 0, 0, 0, 1};
+            simulation.setWorldTransform(head);
+            simulation.moveColliders(std::span<const Matrix>{&under, 1});
+            simulation.update(1.0f / 60.0f, std::span<const Matrix>{&head, 1});
+        };
+        for (int i = 0; i < 90; ++i) step();
+        const float lay = lowestPast(simulation.localPoints(), 0.53f);
+        for (int i = 0; i < 300; ++i)
+        {
+            along += 0.1f;
+            step();
+        }
+        for (int i = 0; i < 60; ++i) step();
+        const float layFar = lowestPast(simulation.localPoints(), 0.53f);
+        for (int i = 0; i < 20; ++i)
+        {
+            height += 0.001f;
+            step();
+        }
+        const float lifted = lowestPast(simulation.localPoints(), 0.53f);
+        std::cout << (hasBox ? "over a box" : "free") << ": lowest " << lay * 1000 << ", far off " << layFar * 1000 << ", box risen " << lifted * 1000 << " mm\n";
+        if (!hasBox) expect(lay < -0.007f && layFar < -0.007f, "Without the box the hair hangs lower.");
+        else expect(lay > -0.005f && layFar > -0.005f && lifted > height - 0.004f, "Hair lies on the box, wherever it is, and rises with it.");
+    }
+
     Simulation simulation(groom, scalp.mesh(), settings);
-    const std::array<Vec3, 8> box{{{-1, -0.25f, -1}, {1, -0.25f, -1}, {1, -0.25f, 1}, {-1, -0.25f, 1}, {-1, 0.05f, -1}, {1, 0.05f, -1}, {1, 0.05f, 1}, {-1, 0.05f, 1}}};
-    Matrix transform{1, 0, 0, 0, 0, 1, 0, -0.25f, 0, 0, 1, 0, 0, 0, 0, 1};
-    simulation.addCollider({.points = box, .transform = transform});
-    for (int i = 0; i < 60; ++i) simulation.update(1.0f / 60.0f);
-    const auto& result = simulation.snapshot();
-    expect(result.points.size() == groom.points.size(), "A collider does not change the strand topology.");
-    for (const auto& point : result.points)
-        expect(std::isfinite(point[0]) && std::isfinite(point[1]) && std::isfinite(point[2]), "Collision keeps the simulated points finite.");
+    simulation.addCollider({.points = box});
+    const Matrix still{1, 0, 0, 0.015f, 0, 1, 0, 0.01f, 0, 0, 1, 0, 0, 0, 0, 1};
+    simulation.moveColliders(std::span<const Matrix>{&still, 1});
+    std::vector<Vec3> points = groom.points;
+    expect(simulation.pushOut(points, groom.strands) == 4, "It says how many points it moved.");
+    expect(points[0] == groom.points[0] && points[1] == groom.points[1], "What is outside stays, and so does the root.");
+    expect(std::abs(points[4][1] - 0.011f) < 1e-3f, "Drawn hair inside the box comes out at its nearest side.");
+    simulation.clearColliders();
+    points = groom.points;
+    simulation.pushOut(points, groom.strands);
+    expect(points == groom.points, "Without the box nothing moves it.");
+    const std::array<Vec3, 5> flat{{{0, 0, 0}, {1, 0, 0}, {1, 0, 1}, {0, 0, 1}, {0.5f, 0, 0.5f}}};
+    simulation.addCollider({.points = flat});
+    simulation.update(1.0f / 60.0f);
 }
 }
 

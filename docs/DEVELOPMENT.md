@@ -1265,6 +1265,10 @@ dividing by zero.
     a station; the hairs never kept far away are not in the index buffer.
   - The simulation steps by the game's own time (`game_loop::seconds`), so the hair stands still through a pause and slows down in slow
     motion; it takes whole steps of 1/360 s and keeps the rest for the next frame (`takeTime`).
+  - Colliders (`body.cpp`): the body that stands where the head does, whatever Snake wears, gives one convex shape per bone from its
+    points near the neck; they are made anew when the clothes change. The guides collide with them in Jolt, and every drawn hair is
+    pushed out of them after (`Simulation::pushOut`), as hair over the nape follows its guides only in part. The shapes stand about 5 mm
+    off the clothes, so hair may sink that far (`hairRadius`). `strand_hair` reports how many points they pushed.
   - Cost on an Intel Core Ultra X7 358H's graphics at 1440x810, with the head 0.4, 2.5 and 6 m away (2026-12-30): 6.2, 1.9 and
     1.4 ms, from 37.9, 15.6 and 7.1. perf files name the passes `StrandDensity`, `StrandHair` and `StrandVelocity`.
 

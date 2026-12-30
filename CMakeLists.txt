@@ -379,7 +379,7 @@ include("${PHANTOM_FX_CORE_CMAKE_DIR}/phantom_shaders.cmake")
 # The add-on uses ReShade's ImGui through the overlay function table, so none is linked.
 add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/features/upscaling/upscaler.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/features/upscaling/ui_fill_watch.cpp src/menu.cpp src/menu_budget.cpp src/fxui/fxui.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
     src/features/motion_blur/motion_blur.cpp src/features/upscaling/fxaa.cpp src/features/upscaling/bloom_area.cpp src/features/frame_rate/frame_rate.cpp src/render_scale.cpp src/ui_redirect.cpp src/resource_dump.cpp
-    src/features/strand_hair/groom.cpp src/features/strand_hair/comb.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/stations.cpp src/features/strand_hair/shading.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp src/features/strand_hair/simulation.cpp src/features/strand_hair/render.cpp
+    src/features/strand_hair/groom.cpp src/features/strand_hair/body.cpp src/features/strand_hair/comb.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/stations.cpp src/features/strand_hair/shading.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp src/features/strand_hair/simulation.cpp src/features/strand_hair/render.cpp
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
@@ -621,7 +621,7 @@ if(BUILD_TESTING)
     target_compile_options(scene_description_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME scene_description COMMAND scene_description_tests)
 
-    add_executable(strand_hair_tests tests/strand_hair_tests.cpp src/features/strand_hair/groom.cpp src/features/strand_hair/comb.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/stations.cpp src/features/strand_hair/shading.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp)
+    add_executable(strand_hair_tests tests/strand_hair_tests.cpp src/features/strand_hair/groom.cpp src/features/strand_hair/body.cpp src/features/strand_hair/comb.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/stations.cpp src/features/strand_hair/shading.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp)
     target_include_directories(strand_hair_tests PRIVATE src)
     target_compile_features(strand_hair_tests PRIVATE cxx_std_20)
     target_compile_options(strand_hair_tests PRIVATE /W4 /WX /permissive- /utf-8)
