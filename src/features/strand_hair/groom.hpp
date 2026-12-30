@@ -137,7 +137,7 @@ void trim(Groom& groom, const Ponytail& ponytail);
 struct WispSettings
 {
     std::uint32_t count{9}, strands{50};     // Wisps, and the strands in each, of which many are drawn shorter
-    float shortest{0.03f}, longest{0.065f};  // Metres past the ponytail's end
+    float shortest{0.015f}, longest{0.032f}; // Metres past the ponytail's end
     float apart{0.007f};                     // The least between two wisps' tips before they grow
     std::uint64_t seed{0xC97C50DD3F84D5B5ull};
 };
