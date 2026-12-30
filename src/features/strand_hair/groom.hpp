@@ -123,6 +123,9 @@ struct RegrowSettings
 // The groom grown anew along the way its strands run together, each to a length of its own: so the cards it was traced from
 // no longer show, as flat sheets that all end on one edge. `middle` is the head's.
 Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& settings = {});
+
+// Whether a strand is of the ponytail itself, not of the hair that runs to the tie.
+bool isInPonytail(const Groom& hair, const Strand& strand, const Vec3& tie);
 // Hair tied together behind the head.
 struct Ponytail
 {

@@ -2,6 +2,7 @@
 #include "features/strand_hair/capture.hpp"
 
 #include "d3d11_helpers.hpp"
+#include "features/strand_hair/comb.hpp"
 #include "features/strand_hair/debug_mesh.hpp"
 #include "features/strand_hair/groom.hpp"
 #include "features/strand_hair/guides.hpp"
@@ -58,6 +59,7 @@ constexpr UvBox SnakeHorn[]{{{0.37f, 0.145f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}
 // Above and in front of this is his forehead.
 constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
+constexpr Vec3 SnakeSkull{0.0f, 0.49f, -0.01f}; // Its middle
 // His loose hair: the ponytail, what hangs over the nape, and the wisps over the forehead.
 enum LooseGroup : std::uint32_t
 {
@@ -472,6 +474,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         plant(groom, painted, SnakeTie[2]);
         plant(fringe, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
+        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight};
+        combBack(groom, painted, comb);
         // Where the scalp still shows, more, until it does not.
         for (int pass = 0; pass < 4; ++pass)
         {
@@ -480,6 +484,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             if (bare.strands.empty()) break;
             auto filled = combInto(bare, groom, headPoints, 0.08f);
             liftOff(filled, paintedMeshes, SnakeEars, SnakeFreeHeight);
+            combBack(filled, painted, comb);
             append(groom, std::move(filled));
         }
 
@@ -507,6 +512,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         return Result::Failed;
     }
 
+    std::vector<bool> isTail;
+    for (const Strand& strand : groom.strands) isTail.push_back(isInPonytail(groom, strand, SnakeTie));
     trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
     addWisps(groom, SnakeTie);
     std::vector<Loose> loose(groom.strands.size());
@@ -522,9 +529,13 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             return Loose::Never;
         };
         if (s >= fringeFirst) loose[s] = {.group = Fringe, .from = 0};
-        else if (const float tied = passes(2, SnakeTie[2]); tied != Loose::Never)
+        else if (isTail[s])
+        {
+            const float tied = std::min(passes(2, SnakeTie[2]), static_cast<float>(strand.pointCount - 2));
             loose[s] = {.group = Tail, .from = tied, .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
-        else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never) loose[s] = {.group = Nape, .from = freed};
+        }
+        // What runs from the nape up to the tie is held at both ends.
+        else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never && points[strand.pointCount - 1][1] < SnakeFreeHeight) loose[s] = {.group = Nape, .from = freed};
     }
     gather(groom, loose, 0.008f, 0.65f);
     const Groom simulated = groom;

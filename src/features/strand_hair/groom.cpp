@@ -665,12 +665,20 @@ Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& setti
     return grown;
 }
 
+bool isInPonytail(const Groom& hair, const Strand& strand, const Vec3& tie)
+{
+    const Vec3& tip = hair.points[strand.firstPoint + strand.pointCount - 1];
+    return tip[2] < tie[2] - 0.012f && tip[1] < tie[1] + 0.011f && std::abs(tip[0] - tie[0]) < 0.06f;
+}
+
 void trim(Groom& groom, const Ponytail& ponytail)
 {
     constexpr float Blend = 0.015f; // Metres behind the tie over which it takes hold
     std::uint64_t random = 0xBE5466CF34E90C6Cull;
     for (const Strand& strand : groom.strands)
     {
+        if (!isInPonytail(groom, strand, ponytail.tie)) continue;
+
         // Squared, so that most are nearly full length and a few much shorter.
         const float chance = unitRandom(random), length = ponytail.length * (1 - ponytail.ragged * chance * chance);
         for (std::uint32_t i = strand.firstPoint; i < strand.firstPoint + strand.pointCount; ++i)
@@ -695,7 +703,7 @@ void addWisps(Groom& groom, const Vec3& tie, const WispSettings& settings)
     const auto reach = [&](std::uint32_t s) { return length(sub(groom.points[tipOf(s)], tie)); };
     std::vector<std::uint32_t> ends;
     for (std::uint32_t s = 0; s < groom.strands.size(); ++s)
-        if (groom.strands[s].pointCount > 2 && groom.points[tipOf(s)][2] < tie[2]) ends.push_back(s);
+        if (groom.strands[s].pointCount > 2 && isInPonytail(groom, groom.strands[s], tie)) ends.push_back(s);
     // The further half: a wisp leaves the end, not the side.
     std::ranges::sort(ends, std::ranges::greater{}, reach);
     ends.resize(ends.size() / 2);

@@ -1,3 +1,4 @@
+#include "features/strand_hair/comb.hpp"
 #include "features/strand_hair/debug_mesh.hpp"
 #include "features/strand_hair/groom.hpp"
 #include "features/strand_hair/guides.hpp"
@@ -279,6 +280,48 @@ void letsWispsOutOfThePonytail()
         expect(fell > 0.005f && fell < 0.04f, "A wisp hangs down, no longer than asked.");
     }
     expect(grown == 15, "As many wisps as asked, of as many strands.");
+}
+
+void combsTheBack()
+{
+    // A round head, and over its back hair that stands 3 cm off it.
+    constexpr float Head = 0.09f;
+    constexpr Vec3 Tie{0, -0.02f, -0.09f};
+    Groom sites, hair;
+    for (int a = 0; a < 60; ++a)
+        for (int b = 1; b < 30; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.10472f, down = static_cast<float>(b) * 0.10472f;
+            const Vec3 out{std::sin(down) * std::sin(turn), std::cos(down), std::sin(down) * std::cos(turn)};
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back({out[0] * Head, out[1] * Head, out[2] * Head});
+            if (out[1] < 0.3f || out[1] > 0.9f) continue;
+            hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+            for (int i = 0; i < 12; ++i)
+            {
+                const float off = i ? Head + 0.03f : Head;
+                hair.points.push_back({out[0] * off, out[1] * off - 0.004f * static_cast<float>(i), out[2] * off});
+            }
+        }
+    const auto before = hair.points;
+    combBack(hair, sites, {.tie = Tie, .free = -0.05f, .loose = 0});
+    const auto far = [](const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
+    int back = 0, tied = 0;
+    for (const Strand& strand : hair.strands)
+    {
+        const Vec3& root = before[strand.firstPoint];
+        if (root[2] > 0.02f && before[strand.firstPoint + 11][2] > 0.06f)
+            expect(far(hair.points[strand.firstPoint + 11], before[strand.firstPoint + 11]) < 1e-5f, "The front keeps its own paths.");
+        if (root[2] > -0.05f) continue;
+        ++back;
+        for (std::uint32_t i = 0; i < 12; ++i)
+        {
+            const float height = far(hair.points[strand.firstPoint + i], {}) - Head;
+            expect(height > -0.002f && height < 0.011f, "The back lies flat over the head.");
+        }
+        tied += far(hair.points[strand.firstPoint + 11], Tie) < 0.02f;
+    }
+    expect(back > 20 && tied * 2 > back, "Most of it runs to the tie.");
 }
 
 void plantsRootsAndTakesTheFringe()
@@ -579,6 +622,7 @@ int main()
         makesRibbonsForRays();
         trimsThePonytail();
         letsWispsOutOfThePonytail();
+        combsTheBack();
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();
