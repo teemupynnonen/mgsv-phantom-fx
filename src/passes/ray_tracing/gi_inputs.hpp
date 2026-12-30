@@ -41,6 +41,8 @@ std::size_t present() noexcept;
 // At the kick: the main camera's scene constants (jittered) of the draws executed since the last call;
 // none when no such draw ran.
 std::optional<game_constants::SceneConstants> takeCamera() noexcept;
+// The same before the kick, left for it; none while nothing is ray traced.
+std::optional<game_constants::SceneConstants> drawnCamera() noexcept;
 
 // A skinned mesh as the main camera's draw posed it: where its model is in the world, which of its
 // meshes it is (the draw's index range), and the bones it drew with (game_constants::BonesConstants'

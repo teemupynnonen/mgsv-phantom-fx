@@ -17,4 +17,25 @@ bool IsRelief(float4 relief, float depth)
     return relief.w > 0.0f && (abs(relief.y - depth) <= tolerance || abs(min(relief.y, relief.w) - depth) <= tolerance);
 }
 
+// z holds two values: the sky the relief leaves the point, 0 to 1, and, from the ground alone, how high the point stands over the
+// mesh, a stone's top above it and a crevice below, in whole millimetres. PackRelief(sky, 0) is not the plain sky: that tells of no height.
+static const float ReliefMostHeight = 1024.0f; // Millimetres, either way
+
+float PackRelief(float sky, float metres)
+{
+    return saturate(sky) + 2.0f * round(clamp(metres * 1000.0f, 1.0f - ReliefMostHeight, ReliefMostHeight) + ReliefMostHeight);
+}
+
+float ReliefSky(float4 relief)
+{
+    return relief.z - 2.0f * floor(relief.z * 0.5f);
+}
+
+// Metres over the mesh, 0 where the relief told none.
+float ReliefHeight(float4 relief)
+{
+    const float packed = floor(relief.z * 0.5f);
+    return packed > 0.0f ? (packed - ReliefMostHeight) * 0.001f : 0.0f;
+}
+
 #endif

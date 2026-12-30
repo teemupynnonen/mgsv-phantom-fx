@@ -34,7 +34,7 @@ void main(uint2 pixel : SV_DispatchThreadID)
     if (reliefWidth > 0)
     {
         const float4 relief = Relief[pixel];
-        if (IsRelief(relief, Depth[pixel])) sky = relief.z;
+        if (IsRelief(relief, Depth[pixel])) sky = ReliefSky(relief);
     }
     float3 lit = direct * DiffuseScale + Light[pixel].rgb * LightStrength * sky;
     OutDiffuse[pixel] = float4(lit, diffuse.a);

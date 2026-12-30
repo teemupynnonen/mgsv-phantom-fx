@@ -20,6 +20,7 @@ enum class Effect : std::uint8_t
     TerrainParallax,
     ModelParallax,
     Clouds,
+    Rain,
     VolumetricFog, // Light shafts
     PhysicalSky,
     RayTracedReflections,

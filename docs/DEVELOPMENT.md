@@ -300,6 +300,7 @@ what draws it, when that is the feature's own.
 | `terrain_parallax/` | `terrain_parallax.*`: the game's two terrain G-buffer shaders replaced by ones that march the eye's ray through the terrain's heights, and the sun's shadow through them (see "Ground relief"). `height_atlas.*`: the height atlas files and which map a terrain draw belongs to. `surface`: what the relief drew, the stones' shadow on the sun for the sun pass (`passes/sun_light_pass.*`) and the relief's lift for GTVBAO (`passes/visibility_bitmask.*`). `shaders/terrain_material.hlsli` (the body of `terrain.ps.hlsl` and `terrain_near.ps.hlsl`): the game's shader rebuilt step for step, with the march. `tools/terrain_height`: makes the atlases |
 | `water_caustics/` | `water_caustics.*`: the light a river's waves focus on its bed, drawn over the river's own draw. `caustics_map.*`: the tiling web, made at start-up. `shaders/caustics.ps.hlsl`: that draw |
 | `clouds/` | `clouds.*`: the cloud deck in place of the game's cloud draw, at half size with its history and composite, its wind and ground shadow (see "Clouds"). `cloud_noise.hpp`: the 3D noise and its mips, shared with `tools/noise-preview`. `cloud_density.hlsli`: the one density. `clouds.hlsl`, `clouds_resolve.hlsl`, `clouds_composite.hlsl`, `clouds_vs.hlsl`, `cloud_shadow.hlsl`: the march, the history, the composite, the full-screen triangle, the ground's shadow |
+| `rain/` | `rain.*`: falling rain's streaks and droplets, drawn in world space around the camera and hidden behind the scene's depth, after the grading and before the HUD while the weather is rainy (see `docs/RAIN.md`). `shaders/streaks.vs.hlsl`, `shaders/streaks.ps.hlsl`: a streak an instance, and its shading. `puddles.*`, `shaders/puddles.ps.hlsl`: puddles blended into the G-buffer before the ray tracing's kick. `puddle_reflections.*`, `shaders/puddle_reflections.ps.hlsl`: what they mirror without traced reflections, drawn in place of the game's reflection blend. `rain_cover.*`, `shaders/rain_cover.hlsl`: the roofs over the ground, a trace (see "What a kick traces"). `saved_state.hpp`: the bindings both put back |
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
 | `photo_mode/` | `photo_mode.*`: photo mode (F2), the game's pause, a free camera through the camera selector, the game's input held back; hiding the UI (F3); the dev build's Enter teleport. `focus.*`: its autofocus |
 | `hdr/` | `hdr.*`: the float scene, in SDR too while 16-bit color precision is on, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
@@ -2011,7 +2012,8 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
   infinite); near and far from `m_viewportSize.zw`, the vertical field of view from P11, metres.
   Motion vectors and jitter are DLSS's: render pixels, motion toward the previous frame without the
   jitter, jitter with y down. FSR's transparency-and-composition mask, and DLSS's bias-current-colour mask, take the
-  forward surfaces' history mask (`forward_surfaces::upscalerGuides`): 1 on water and the sea, the cover on glass.
+  forward surfaces' history mask (`forward_surfaces::upscalerGuides`): 1 on water and the sea, the cover on glass. The game's falling rain, without motion or depth, is taken out of
+  the colour and added back after (`drawRain` in `upscaler.cpp`).
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
@@ -3096,7 +3098,7 @@ in Direct3D 12, puts it in the frame's tables, moves it out of the common state 
 and marks a `SharedOutput` written once the frame is submitted. A `SharedOutput` keeps its own lock, since the kick
 and the threads recording the next frame use it at the same time.
 
-So far the lamps' shadow rays are a trace (`lamp_shadow_rays.*`), and so is a dev build's record of a debug case (`src/dev/inspect_trace.*`); the others are recorded by `gi_renderer` itself.
+So far the lamps' shadow rays (`lamp_shadow_rays.*`) and the rain cover (`rain_cover.*`, only while puddles show) are traces, and so is a dev build's record of a debug case (`src/dev/inspect_trace.*`); the others are recorded by `gi_renderer` itself.
 
 ### Overlapping traces
 

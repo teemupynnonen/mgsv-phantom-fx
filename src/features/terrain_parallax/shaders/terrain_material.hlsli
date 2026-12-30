@@ -5,6 +5,8 @@
 //
 // The game's atlas holds 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter; past
 // material LOD 5 it reads a mini-atlas in tile 15. The height atlas (terrain_parallax.hpp) has the same layout.
+#include "../../../shaders/relief.hlsli"
+
 cbuffer cPSScene : register(b2)
 {
     float4 m_sceneRows[21]; // c8-c10: world to view (game_constants.hpp SceneConstants)
@@ -164,7 +166,7 @@ struct Output
     float4 color0 : SV_Target0;
     float4 color1 : SV_Target1;
     float4 color2 : SV_Target2;
-    // passes/relief_target.hpp: x how much of the sun the stones take, y this depth, z the sky they leave, w the mesh's own depth.
+    // passes/relief_target.hpp: x how much of the sun the stones take, y this depth, z the sky they leave and the point's height (PackRelief), w the mesh's own depth.
     // Only the main view binds it; elsewhere it goes nowhere.
     float4 sunShadow : SV_Target3;
     // Where the eye meets the relief, so a foot among the stones is hidden by the ones in front of it. The depth buffer is
@@ -215,6 +217,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     float shadow = 1.0f; // What the sun's light reaches of the relief here
     float hitDepth = position.z;
     float occlusion = 1.0f; // The sky the relief leaves the point (ReliefOcclusion)
+    float standing = 0.0f;  // How high the point stands over the mesh, metres
     {
         // The surface in view space (metres), from this pixel, and the repeat's gradients along it, in repeats a metre. The
         // gradients come from the game's tangent frame (its tangent along +u, its bitangent along -v, measured in free roam)
@@ -299,6 +302,7 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
             const float3 hit = surface + toEye * ((deepest * Proud - reliefDepth) / max(facing, 0.35f));
             if (WritesDepth > 0.5f) hitDepth = max(position.z, m_projectionParam.z / hit.z + m_projectionParam.w);
             occlusion = ReliefOcclusion(marched, tile0, tile1, relief, dx, dy, atlas.scale, reliefDepth, deepest, repeatsPerMetre);
+            standing = deepest * Proud - reliefDepth;
             reliefDepth /= deepest;
         }
 
@@ -371,8 +375,8 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     output.color1 = float4(viewNormal.xy * 0.5f + 0.5f, sqrt(viewNormal.z * 0.5f + 0.5f), 0.0f);
     output.color2 = float4(srm, topMaterialIndex, 0.0f);
     // y the depth drawn, the relief's: the sun pass finds the terrain's own pixels by it; z the sky the stones leave, for the traced
-    // light.
-    output.sunShadow = float4(1.0f - shadow, hitDepth, occlusion, position.z);
+    // light, and how high the point stands, for the puddles.
+    output.sunShadow = float4(1.0f - shadow, hitDepth, PackRelief(occlusion, standing), position.z);
     output.depth = hitDepth;
     return output;
 }

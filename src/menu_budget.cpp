@@ -12,6 +12,7 @@
 #include "features/lamp_contact_shadows/lamp_contact_shadows.hpp"
 #include "features/lamp_soft_shadows/lamp_soft_shadows.hpp"
 #include "features/direct_lighting/direct_lighting.hpp"
+#include "features/rain/rain.hpp"
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
@@ -100,6 +101,7 @@ const EffectLine EffectLines[]{
     {.effect = Effect::TerrainParallax, .passes = {{Pass::TerrainParallax, "Ground drawn with its relief"}}, .health = terrain_parallax::health},
     {.effect = Effect::ModelParallax, .passes = {{Pass::ModelParallax, "Walls drawn with their relief"}}, .health = model_parallax::health},
     {.effect = Effect::Clouds, .passes = {{Pass::CloudShadow, "Ground shadow map"}, {Pass::Clouds, "Ray march over the sky"}}, .health = clouds::health},
+    {.effect = Effect::Rain, .passes = {{Pass::Rain, "Streaks and droplets"}, {Pass::RainPuddles, "Puddles and what they mirror"}}, .health = rain::health},
 };
 static_assert(std::size(EffectLines) == static_cast<std::size_t>(Effect::Count));
 

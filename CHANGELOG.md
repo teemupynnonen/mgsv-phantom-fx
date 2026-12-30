@@ -2,6 +2,9 @@
 
 ## Unreleased
 
+- **Falling rain stays visible with DLSS or FSR on.** The upscalers took the game's thin, fast drops for noise and blended most of them away; the rain is now kept out of the upscaled image and added back over it, so every drop stays.
+- **Extra falling rain, if you want it.** **Extra falling rain** under **Rain** (World), off by default, adds streaks and droplets around the camera while the weather is rainy, hidden behind walls, terrain and characters, with sliders for density, streak length, fall speed and brightness; it stays sharp with or without the upscaler and leaves the HUD alone.
+- **Puddles gather on the ground in the rain.** Level ground darkens and its low spots fill with pools while it rains and dries up over about a minute and a half after, where the whole scene only turned a little shinier before. They mirror their surroundings, with or without ray-traced reflections; without them only what is on screen shows in the water, over the sky. Raindrops leave widening rings on them. With POM on, the water fills the gaps between the stones and leaves their tops out. With any ray-traced effect on, the ground under roofs stays dry. **Puddles** and **Puddle amount** are under **Rain**.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

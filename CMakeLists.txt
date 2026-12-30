@@ -239,7 +239,7 @@ set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
 set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
     "${GI_SHADER_SHARED}/gi_shadow_sigma.hlsli" "${GI_SHADER_SHARED}/gi_micromap.hlsli" "${GI_SHADER_SHARED}/gi_hit_light.hlsli" "${GI_SHADER_SHARED}/light_cache.hlsli"
-    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${GI_SHADER_SHARED}/painted_reflections.hlsli" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli" "${sharc_SOURCE_DIR}/include/SharcCommon.h")
+    "${GI_SHADER_SHARED}/ggx_specular.hlsli" "${GI_SHADER_SHARED}/painted_reflections.hlsli" "${nrd_SOURCE_DIR}/Shaders/NRD.hlsli" "${CMAKE_SOURCE_DIR}/src/features/rain/shaders/rain_cover.hlsli" "${sharc_SOURCE_DIR}/include/SharcCommon.h")
 set(GI_SHADER_HEADERS)
 set(GI_KERNELS)
 # Each kernel's one home: the Kernel enum and the table of their DXIL come from this list, in this order, and C++ takes their
@@ -271,6 +271,7 @@ add_gi_kernels(features/ray_traced_reflections/shaders/reflections.hlsl TraceRef
 add_gi_kernels(passes/ray_tracing/shaders/denoise_guides.hlsl PrepareDenoiseGuides)
 add_gi_kernels(features/ray_traced_reflections/shaders/reflection_denoise.hlsl PrepareReflectionDenoise ApplyReflectionDenoise PrepareSurfaceReflectionDenoise ApplySurfaceReflectionDenoise)
 add_gi_kernels(features/direct_lighting/shaders/direct_light.hlsl TraceLampLight ApplyLampDenoise)
+add_gi_kernels(features/rain/shaders/rain_cover.hlsl TraceRainCover)
 if(PHANTOM_FX_DEV_TOOLS)
     include(src/dev/dev.cmake)
     include(src/devkit/devkit.cmake)
@@ -334,7 +335,7 @@ add_custom_target(gi_kernels DEPENDS ${GI_SHADER_HEADERS} ${GI_GENERATED_HEADERS
 set(PHANTOM_FX_FEATURES src/features/upscaling/settings.cpp src/features/frame_generation/settings.cpp src/features/sun/settings.cpp src/features/ray_traced_shadows/settings.cpp src/features/soft_shadows/settings.cpp
     src/features/ray_traced_lights/settings.cpp
     src/features/contact_shadows/settings.cpp src/features/global_illumination/settings.cpp src/features/ambient_occlusion/settings.cpp
-    src/features/indirect_light/settings.cpp src/features/ray_traced_reflections/settings.cpp src/features/direct_lighting/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
+    src/features/indirect_light/settings.cpp src/features/ray_traced_reflections/settings.cpp src/features/direct_lighting/settings.cpp src/features/volumetric_fog/settings.cpp src/features/clouds/settings.cpp src/features/rain/settings.cpp src/features/sea/settings.cpp src/features/water_caustics/settings.cpp src/features/model_parallax/settings.cpp src/features/relief/settings.cpp src/features/photo_mode/settings.cpp src/features/hdr/settings.cpp src/features/frame_rate/settings.cpp
     src/features/motion_blur/settings.cpp src/features/depth_of_field/settings.cpp)
 
 # The parts every add-on links: its own CMake project, so a second add-on builds it too.
@@ -348,7 +349,7 @@ add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/fea
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
-    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
+    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/rain/rain.cpp src/features/rain/puddles.cpp src/features/rain/puddle_reflections.cpp src/features/rain/rain_cover.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
     src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
     src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/radiance_denoiser.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
@@ -505,6 +506,10 @@ set(PHANTOM_FX_SHADERS
     sky_draw_1_1_1|src/features/volumetric_fog/shaders/sky_draw_1_1_1.ps.hlsl|ps_5_0
     cloud_wind|src/features/clouds/shaders/cloud_wind.cs.hlsl|cs_5_0
     cloud_view_copy|src/features/clouds/shaders/cloud_view_copy.cs.hlsl|cs_5_0
+    rain_streaks_vs|src/features/rain/shaders/streaks.vs.hlsl|vs_5_0
+    rain_puddles|src/features/rain/shaders/puddles.ps.hlsl|ps_5_0
+    rain_puddle_reflections|src/features/rain/shaders/puddle_reflections.ps.hlsl|ps_5_0
+    rain_streaks_ps|src/features/rain/shaders/streaks.ps.hlsl|ps_5_0
 )
 foreach(shader IN LISTS PHANTOM_FX_SHADERS)
     string(REPLACE "|" ";" fields "${shader}")
@@ -639,6 +644,14 @@ if(BUILD_TESTING)
     target_compile_definitions(water_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
     target_compile_options(water_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME water COMMAND water_tests)
+
+    add_executable(rain_tests tests/rain_tests.cpp)
+    target_include_directories(rain_tests PRIVATE src)
+    target_link_libraries(rain_tests PRIVATE phantom_fx_core)
+    target_compile_features(rain_tests PRIVATE cxx_std_20)
+    target_compile_definitions(rain_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(rain_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    add_test(NAME rain COMMAND rain_tests)
 
     add_executable(terrain_parallax_tests tests/terrain_parallax_tests.cpp src/features/terrain_parallax/height_atlas.cpp)
     target_include_directories(terrain_parallax_tests PRIVATE src "${CMAKE_BINARY_DIR}")

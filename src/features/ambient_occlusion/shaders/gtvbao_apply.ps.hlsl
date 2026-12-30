@@ -18,7 +18,7 @@ float4 main(float4 texcoord0 : TEXCOORD0, float4 texcoord1 : TEXCOORD1, float4 p
     if (reliefWidth > 0)
     {
         const float4 relief = Relief[pixel];
-        if (IsRelief(relief, Depth[pixel])) sky = relief.z;
+        if (IsRelief(relief, Depth[pixel])) sky = ReliefSky(relief);
     }
 
     return Visibility[pixel] * sky;

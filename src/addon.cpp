@@ -29,6 +29,8 @@
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
+#include "features/rain/puddle_reflections.hpp"
+#include "features/rain/rain.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
@@ -100,6 +102,7 @@ void registerDrawOwners()
     drawOwners.add(20, "indirect light pass", indirect_light_pass::draw);
     drawOwners.add(30, "sun light pass", sun_light_pass::draw);
     drawOwners.add(40, "reflections", reflections::draw);
+    drawOwners.add(45, "puddle reflections", rain::puddle_reflections::draw);
     drawOwners.add(50, "sea", sea::draw);
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);
@@ -297,6 +300,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     const bool encode = hdr::beforeDraw(context, call, shader);
     ray_tracing::note(context, call, shader);
     atmosphere::note(context, call, shader);
+    rain::note(context, call, shader);
     indirect_light_pass::note(context, call, shader);
     reflections::note(context, call, shader);
     forward_surfaces::note(context, shader);
@@ -307,6 +311,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     {
         if (!hdr::draw(context, call, shader)) context->DrawInstanced(vertices, instances, first, firstInstance);
         upscaler::afterPostDraw(context);
+        rain::afterDraw(context, shader);
 
         return true;
     }
@@ -324,10 +329,28 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
             return true;
         }
 
-    if (!encode) return drawn;
+    if (!encode)
+    {
+        if (drawn)
+        {
+            rain::afterDraw(context, shader);
+
+            return true;
+        }
+        if (rain::afterDrawWanted(shader))
+        {
+            context->DrawInstanced(vertices, instances, first, firstInstance);
+            rain::afterDraw(context, shader);
+
+            return true;
+        }
+
+        return false;
+    }
 
     if (!drawn) context->DrawInstanced(vertices, instances, first, firstInstance);
     hdr::encode(context);
+    rain::afterDraw(context, shader);
 
     return true;
 }
@@ -378,6 +401,7 @@ void onBindRenderTargets(command_list* list, uint32_t count, const resource_view
     auto* const views = reinterpret_cast<ID3D11RenderTargetView* const*>(targets);
     auto* const depthView = reinterpret_cast<ID3D11DepthStencilView*>(depth.handle);
     sea::targetsBound(native(list), count, views, depthView);
+    rain::targetsBound(count, views, depthView);
     indirect_light_pass::targetsBound(count, views, depthView);
 }
 
@@ -583,6 +607,7 @@ void onMapBuffer(device*, resource buffer, uint64_t, uint64_t, map_access access
 {
     if (access == map_access::read_only || !data) return;
 
+    rain::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
     upscaler::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
     constant_capture::bufferMapped(reinterpret_cast<ID3D11Resource*>(buffer.handle), *data);
 }
@@ -591,6 +616,7 @@ void onMapBuffer(device*, resource buffer, uint64_t, uint64_t, map_access access
 // so the contact shadows and the ray tracing read them as jittered.
 void onUnmapBuffer(device*, resource buffer)
 {
+    rain::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle)); // First: the upscaler adds its jitter
     upscaler::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle));
     constant_capture::bufferUnmapped(reinterpret_cast<ID3D11Resource*>(buffer.handle));
 }
@@ -609,6 +635,8 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
         upscaler::executing(native(list), secondary->get_native());
         // Before the kick: the ray-traced scene's plane and the guides take the sea when its list ran.
         sea::executing(native(list), secondary->get_native());
+        // After the sea, which has no puddles, and before the kick, whose rays read the G-buffer.
+        rain::executing(native(list), secondary->get_native());
         ray_tracing::executing(native(list), secondary->get_native());
         // After the global illumination's wait: the point and spot lights read their shadows.
         local_lights::executing(native(list), secondary->get_native());
@@ -624,6 +652,7 @@ void onExecuteSecondary(command_list* list, command_list* secondary)
     ray_tracing::recorded(list->get_native(), secondary->get_native());
     local_lights::recorded(list->get_native(), secondary->get_native());
     sea::recorded(list->get_native(), secondary->get_native());
+    rain::recorded(list->get_native(), secondary->get_native());
     forward_surfaces::recorded(list->get_native(), secondary->get_native());
     relief_target::recorded(list->get_native(), secondary->get_native());
     ui_redirect::contextFinished(native(secondary));
@@ -640,6 +669,7 @@ void onDestroyCommandList(command_list* list)
     ray_tracing::forget(list->get_native());
     local_lights::forget(list->get_native());
     sea::forget(list->get_native());
+    rain::forget(list->get_native());
     forward_surfaces::forget(list->get_native());
     relief_target::forget(list->get_native());
 }

@@ -14,6 +14,7 @@
 #include "features/direct_lighting/settings.hpp"
 #include "features/photo_mode/settings.hpp"
 #include "features/ray_traced_lights/settings.hpp"
+#include "features/rain/settings.hpp"
 #include "features/ray_traced_reflections/settings.hpp"
 #include "features/ray_traced_shadows/settings.hpp"
 #include "features/sea/settings.hpp"
@@ -51,6 +52,7 @@ struct Settings
     VolumetricFog volumetricFog;
     PhysicalSky physicalSky;
     Clouds clouds;
+    Rain rain;
     Sea sea;
     WaterCaustics waterCaustics;
     Relief relief;
@@ -83,6 +85,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.volumetricFog);
     visit(settings.physicalSky);
     visit(settings.clouds);
+    visit(settings.rain);
     visit(settings.sea);
     visit(settings.waterCaustics);
     visit(settings.relief);

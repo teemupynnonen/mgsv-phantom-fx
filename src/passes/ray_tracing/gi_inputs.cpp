@@ -349,6 +349,12 @@ std::optional<SceneConstants> takeCamera() noexcept
     return std::exchange(executed, std::nullopt);
 }
 
+std::optional<SceneConstants> drawnCamera() noexcept
+{
+    std::lock_guard lock(executedMutex);
+    return executed;
+}
+
 Work takeWork() noexcept
 {
     return {clock::millisecondsOf(hookTicks.exchange(0)), workDraws.exchange(0)};
