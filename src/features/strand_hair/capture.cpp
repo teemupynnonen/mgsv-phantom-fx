@@ -416,7 +416,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const Decoded& texture = textures.at(path);
             const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
             append(groom, extract(cards, image, grown, {.leftOut = SnakeBeard, .hangsBelow = SnakeFreeHeight + 0.03f}));
-            append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1600, .radius = 0.0001f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
+            append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1800, .pointsPerStrand = 7, .radius = 0.00014f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
         }
     };
 
@@ -492,10 +492,12 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         std::vector<CardMesh> skin;
         for (std::size_t i = 0; i < sources.size(); ++i)
             skin.push_back({.mesh = static_cast<std::uint16_t>(paintedParts[i]->mesh), .positions = sources[i].positions, .uvs = sources[i].uvs, .indices = sources[i].indices});
-        BeardSettings stubble{.strands = 7000, .pointsPerStrand = 4, .radius = 0.00008f, .skinLuma = 0.42f, .shortest = 0.004f, .longest = 0.017f, .tilt = 0.35f, .lift = 0.003f};
-        append(beard, extractBeard(skin, headImage, SnakePaintedBeard, headPoints, stubble));
-        stubble.strands = 800;
-        for (const UvBox& whiskers : SnakePaintedWhiskers) append(beard, extractBeard(skin, headImage, whiskers, headPoints, stubble));
+        BeardSettings stubble{.strands = 5000, .pointsPerStrand = 7, .radius = 0.00011f, .skinLuma = 0.42f, .shortest = 0.004f, .longest = 0.017f, .tilt = 0.35f, .lift = 0.003f};
+        Groom grownOut = extractBeard(skin, headImage, SnakePaintedBeard, headPoints, stubble);
+        stubble.strands = 600;
+        for (const UvBox& whiskers : SnakePaintedWhiskers) append(grownOut, extractBeard(skin, headImage, whiskers, headPoints, stubble));
+        colourLike(grownOut, beard);
+        append(beard, std::move(grownOut));
     }
     else readCards(headPoints);
 

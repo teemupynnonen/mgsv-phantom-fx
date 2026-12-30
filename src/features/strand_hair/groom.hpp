@@ -67,6 +67,7 @@ struct BeardSettings
     float stepTexels{1.5f};
     float shortest{0.004f}, longest{0.009f}; // Metres; most are short, and the longest grow in patches
     float tilt{0.35f};                       // Radians either way from the painted direction
+    float curl{0.5f};                        // The most a hair turns from its middle to an end, radians
     float lift{0.0025f};                     // The most a tip stands off its card
     std::uint64_t seed{0x13198A2E03707344ull};
 };
@@ -90,6 +91,7 @@ struct Look
 {
     Vec3 color{};      // As Strand::color
     Vec2 uv{-1, -1};   // Its place on them; negative: on none of the hair cards'
+    Vec3 normal{};     // Out of what it grows on; zero: not known
 };
 
 struct Groom
@@ -106,6 +108,9 @@ struct Groom
 Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::span<const Vec3> scalp, const Settings& settings = {});
 // The strands of the cards whose texture lies in `box`; of skin, of what is painted in it.
 Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, const UvBox& box, std::span<const Vec3> scalp, const BeardSettings& settings = {});
+// Gives `hairs` the colours and places on the cards of `beard`'s about them: skin darkened by hair is not hair's colour.
+void colourLike(Groom& hairs, const Groom& beard);
+
 struct RegrowSettings
 {
     float reach{0.012f};                     // Metres over which strands lean the way their neighbours run

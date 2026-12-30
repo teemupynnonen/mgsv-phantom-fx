@@ -72,6 +72,9 @@ float3 ViewOf(float3 inHead)
     return ToView(float4(Posed(inHead, 0), 1));
 }
 
+// The beard's hairs all lie open, but short and crossing they shine less than a head of hair. By eye against the cards.
+static const float BeardOpenness = 0.75;
+
 Interpolants main(uint vertex : SV_VertexID)
 {
     static const uint2 Corners[6] = {uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(0, 1), uint2(1, 0), uint2(1, 1)}; // End, side
@@ -102,7 +105,7 @@ Interpolants main(uint vertex : SV_VertexID)
     // A strand is drawn no thinner than that, and fewer of them as that widens them, so the hair stays as dense.
     // Somewhat under a pixel: the frame's jitter and the antialiasing over frames make a finer line of it.
     // The beard's few hairs finer: they do not lie over each other.
-    const float radiusPerDepth = (isHeadHair ? 0.85 : 0.6) / (abs(g_Scene[5].y) * g_Scene[22].y);
+    const float radiusPerDepth = (isHeadHair ? 0.85 : 0.75) / (abs(g_Scene[5].y) * g_Scene[22].y);
     const float leastRadius = view.z * radiusPerDepth;
     const float rootRadius = ((found.shape >> 18) & 0xFF) / 255.0 * g_WidestRadius;
     const float radius = rootRadius * lerp(1, g_TipShare, fraction * fraction);
@@ -121,12 +124,12 @@ Interpolants main(uint vertex : SV_VertexID)
     output.color = float3(found.color & 0xFF, (found.color >> 8) & 0xFF, (found.color >> 16) & 0xFF) / 255.0;
     // No two hairs alike, and those that lie deeper get less light.
     if (isHeadHair) output.color *= lerp(0.84, 1.0, other.y) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
-    else output.color *= lerp(0.6, 0.85, other.y); // The beard lies open to the light all over, and its cards are darker for it
+    else output.color *= lerp(0.52, 1.5, other.y * other.y); // Most of the beard dark, with lighter hairs among it, as its cards have
     // Hairs on a strand's one side face that way a little.
     const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * 80;
     output.normal = ToView(float4(Posed(facing, 0) - Posed(0, 0), 0));
     output.uv = found.uv == 0xFFFFFFFF ? 0 : float3((found.uv & 0xFFFF) / 65535.0, (found.uv >> 16) / 65535.0, 1);
-    output.open = (found.normal >> 24) / 255.0;
+    output.open = isHeadHair ? (found.normal >> 24) / 255.0 : BeardOpenness;
     // By the strand's own way, not the hair's, whose waves would each glint apart.
     output.along = normalize(ViewOf(g_Positions[after].now) - ViewOf(g_Positions[before].now) + 1e-9);
     // Each hair to a length of its own: ends in a row look cut with scissors.

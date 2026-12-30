@@ -141,6 +141,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
                 normal = shading.normals[index];
                 open = shading.openness[index];
             }
+            else if (looks[index].normal != Vec3{}) normal = looks[index].normal;
             else
             {
                 for (int axis = 0; axis < 3; ++axis) normal[axis] = groom.points[index][axis] - constants.headCentre[axis];

@@ -492,7 +492,7 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
         Vec2 painted = flow.at((start[0] - std::floor(start[0])) * width, (start[1] - std::floor(start[1])) * height, {0, 1});
         if (painted[1] < 0) painted = {-painted[0], -painted[1]};
         const float angle = std::atan2(painted[0], painted[1] + 1) + (unitRandom(random) * 2 - 1) * settings.tilt;
-        const Vec2 along{std::sin(angle) * settings.stepTexels / width, std::cos(angle) * settings.stepTexels / height};
+        const float curl = (unitRandom(random) * 2 - 1) * settings.curl;
         const float chance = unitRandom(random);
         std::size_t place = seat->triangle;
         PathPoint here;
@@ -516,7 +516,8 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
             float traced = 0;
             while (traced < (sign < 0 ? above : wanted - above))
             {
-                uv = {uv[0] + along[0] * sign, uv[1] + along[1] * sign};
+                const float turned = angle + curl * sign * traced / wanted;
+                uv = {uv[0] + std::sin(turned) * settings.stepTexels / width * sign, uv[1] + std::cos(turned) * settings.stepTexels / height * sign};
                 if (!pointOnPiece(*seat->card, *seat->piece, uv, hint, point) || (!isSkin && image.sample(uv[0], uv[1])[3] < settings.alphaThreshold * 0.5f)) break;
                 traced += length(sub(point.position, last));
                 last = point.position;
@@ -544,13 +545,37 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
             const Vec3 &normal = sampled[i].normal, outward = sub(sampled[i].position, middle);
             const float side = normal[0] * outward[0] + normal[1] * outward[1] + normal[2] * outward[2] < 0 ? -1.0f : 1.0f;
             groom.points.push_back(add(sampled[i].position, mul(normal, side * lift * t)));
-            groom.looks.push_back({strand.color, isSkin ? Vec2{-1, -1} : sampled[i].uv});
+            groom.looks.push_back({strand.color, isSkin ? Vec2{-1, -1} : sampled[i].uv, mul(normal, side)});
         }
         groom.strands.push_back(strand);
         ++groom.rootsTraced;
     }
 
     return groom;
+}
+
+void colourLike(Groom& hairs, const Groom& beard)
+{
+    constexpr std::size_t About = 12;
+    if (beard.strands.empty() || hairs.looks.size() != hairs.points.size()) return;
+
+    const auto looks = looksOf(beard);
+    std::uint64_t random = 0x3F84D5B5B5470917ull;
+    std::vector<std::pair<float, std::uint32_t>> near(beard.strands.size());
+    const std::size_t taken = std::min(About, near.size());
+    for (const Strand& strand : hairs.strands)
+    {
+        for (std::uint32_t s = 0; s < near.size(); ++s) near[s] = {length(sub(beard.points[beard.strands[s].firstPoint], hairs.points[strand.firstPoint])), s};
+        std::ranges::partial_sort(near, near.begin() + static_cast<std::ptrdiff_t>(taken));
+        const Strand& like = beard.strands[near[std::min(taken - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(taken)))].second];
+        for (std::uint32_t i = 0; i < strand.pointCount; ++i)
+        {
+            const Look& look = looks[like.firstPoint + std::min(i, like.pointCount - 1)];
+            Look& own = hairs.looks[strand.firstPoint + i];
+            own.color = look.color;
+            own.uv = look.uv;
+        }
+    }
 }
 
 Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& settings)

@@ -345,6 +345,16 @@ void gathersLooseHairIntoLocks()
     expect(hair.points[39 * 8 + 7] == before.points[39 * 8 + 7], "Held hair is not gathered.");
 }
 
+void coloursSkinHairLikeTheCards()
+{
+    Groom beard = curtain(3), hairs = curtain(20);
+    beard.looks.assign(beard.points.size(), {{0.5f, 0.4f, 0.2f}, {0.1f, 0.3f}});
+    hairs.looks.assign(hairs.points.size(), {{0.9f, 0.1f, 0.1f}, {-1, -1}, {0, 0, 1}});
+    colourLike(hairs, beard);
+    expect(hairs.looks.back().color == Vec3{0.5f, 0.4f, 0.2f} && hairs.looks.back().uv == Vec2{0.1f, 0.3f}, "Hair on the skin takes the cards' colour.");
+    expect(hairs.looks.back().normal == Vec3{0, 0, 1}, "It keeps the way it faces.");
+}
+
 void shadesByDepth()
 {
     // A mat of hair twelve millimetres thick over a head below it.
@@ -549,6 +559,7 @@ int main()
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();
+        coloursSkinHairLikeTheCards();
         shadesByDepth();
         coversTheBareScalp();
         writesDebugObjAndAppends();
