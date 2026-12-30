@@ -282,6 +282,63 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
     return groom;
 }
 
+void plant(Groom& hair, const Groom& sites, float furthestBack, float reach)
+{
+    constexpr std::size_t Nearest = 8; // One of these, so that no two dozen strands grow from one place
+    std::uint64_t rng = 0xC97C50DD3F84D5B5ull;
+    std::vector<std::pair<float, std::uint32_t>> near(sites.strands.size());
+    if (near.empty()) return;
+
+    const std::size_t taken = std::min(Nearest, near.size());
+    for (const Strand& strand : hair.strands)
+    {
+        const Vec3 root = hair.points[strand.firstPoint];
+        if (root[2] < furthestBack || strand.pointCount < 2) continue;
+
+        for (std::uint32_t s = 0; s < near.size(); ++s) near[s] = {length(minus(sites.points[sites.strands[s].firstPoint], root)), s};
+        std::ranges::partial_sort(near, near.begin() + static_cast<std::ptrdiff_t>(taken));
+        if (near[0].first > reach) continue;
+
+        const auto chosen = near[std::min(taken - 1, static_cast<std::size_t>(randomUnit(rng) * static_cast<float>(taken)))].second;
+        const Vec3 apart = minus(sites.points[sites.strands[chosen].firstPoint], root);
+        for (std::uint32_t i = 0; i < strand.pointCount; ++i)
+        {
+            const float left = 1 - static_cast<float>(i) / static_cast<float>(strand.pointCount - 1);
+            Vec3& point = hair.points[strand.firstPoint + i];
+            point = plus(point, scaled(apart, left * left));
+        }
+    }
+}
+
+Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, const Vec3& face, float over)
+{
+    const auto isOverSkin = [&](const Vec3& p) {
+        if (p[1] < face[1] || p[2] < face[2]) return false;
+
+        float skin = std::numeric_limits<float>::max(), grown = skin;
+        for (const Vec3& h : head) skin = std::min(skin, length(minus(h, p)));
+        for (const Strand& site : sites.strands) grown = std::min(grown, length(minus(sites.points[site.firstPoint], p)));
+        return grown > skin + over;
+    };
+    const auto colors = colorsOf(hair);
+    Groom fringe, rest;
+    fringe.usedTexture = rest.usedTexture = hair.usedTexture;
+    rest.rootsTraced = hair.rootsTraced;
+    rest.cards = hair.cards;
+    for (const Strand& strand : hair.strands)
+    {
+        const auto first = hair.points.begin() + strand.firstPoint;
+        Groom& into = std::any_of(first, first + strand.pointCount, isOverSkin) ? fringe : rest;
+        Strand moved = strand;
+        moved.firstPoint = static_cast<std::uint32_t>(into.points.size());
+        into.points.insert(into.points.end(), first, first + strand.pointCount);
+        into.colors.insert(into.colors.end(), colors.begin() + strand.firstPoint, colors.begin() + strand.firstPoint + strand.pointCount);
+        into.strands.push_back(moved);
+    }
+    hair = std::move(rest);
+    return fringe;
+}
+
 Groom bareOf(const Groom& sites, const Groom& hair, std::size_t least, float about)
 {
     // The hair's lines, a point every couple of millimetres, by cells as wide as the reach.

@@ -49,6 +49,7 @@ struct Settings
     float stepTexels{3.0f};
     std::uint32_t maxGapSteps{2};
     float shortest{0.012f}, longest{0.2f}; // Metres
+    float hangsBelow{-1e9f}; // Strands wholly below this height hang: their root is the upper end
     // Off the card's surface and to its side at the tip, a third of it at the root, so a flat card has some depth.
     float spread{0.0025f};
     std::uint64_t seed{0x9E3779B97F4A7C15ull};
@@ -94,7 +95,7 @@ struct Groom
     bool usedTexture{};
 };
 
-// `scalp` is points on the head under the cards. Empty without a texture.
+// `scalp` is points on the head where hair grows. Empty without a texture.
 Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::span<const Vec3> scalp, const Settings& settings = {});
 // The strands of the cards whose texture lies in `box`; of skin, of what is painted in it.
 Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, const UvBox& box, std::span<const Vec3> scalp, const BeardSettings& settings = {});

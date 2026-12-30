@@ -409,7 +409,9 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
             if (sign < 0) std::ranges::reverse(path);
         }
         if (path.size() < 3 || traced < settings.shortest) continue;
-        if (nearestSquared(path.back().position, scalp) < nearestSquared(path.front().position, scalp)) std::ranges::reverse(path);
+        const Vec3 &front = path.front().position, &back = path.back().position;
+        const bool hangs = std::max(front[1], back[1]) < settings.hangsBelow;
+        if (hangs ? back[1] > front[1] : nearestSquared(back, scalp) < nearestSquared(front, scalp)) std::ranges::reverse(path);
 
         const auto sampled = resample(path, settings.pointsPerStrand);
         if (sampled.empty()) continue;

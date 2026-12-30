@@ -258,6 +258,34 @@ void trimsThePonytail()
     expect(longest < 0.0841f && longest > 0.08f && shortest < 0.07f && shortest > 0.058f, "Its hairs end at lengths of their own, up to the longest.");
 }
 
+void plantsRootsAndTakesTheFringe()
+{
+    // A face in the plane z = 0.1, with hair growing above y = 0.1 only.
+    std::vector<Vec3> head;
+    for (int x = -5; x <= 5; ++x)
+        for (int y = 0; y <= 20; ++y) head.push_back({0.01f * static_cast<float>(x), 0.01f * static_cast<float>(y), 0.1f});
+    Groom sites, hair;
+    for (const Vec3& p : head)
+        if (p[1] > 0.105f)
+        {
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back(p);
+        }
+    for (const float down : {0.0f, 0.08f})
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 5});
+        for (int i = 0; i < 5; ++i) hair.points.push_back({0, 0.16f - down * static_cast<float>(i) / 4, 0.12f});
+    }
+    auto rest = hair;
+    const auto fringe = takeFringe(rest, sites, head, {0, 0, 0.05f});
+    expect(rest.strands.size() == 1 && fringe.strands.size() == 1 && close(fringe.points[4][1], 0.08f), "The strand over the bare forehead is the fringe.");
+
+    plant(hair, sites, 0, 0.045f);
+    for (const Strand& strand : hair.strands)
+        expect(std::ranges::find(sites.points, hair.points[strand.firstPoint]) != sites.points.end(), "Every strand starts where hair grows.");
+    expect(close(hair.points[9][1], 0.08f) && close(hair.points[9][2], 0.12f), "Its tip stays.");
+}
+
 void strandsFollowTheirGuides()
 {
     Groom hair;
@@ -467,6 +495,7 @@ int main()
         regrowsStrandsOffTheirCards();
         makesRibbonsForRays();
         trimsThePonytail();
+        plantsRootsAndTakesTheFringe();
         strandsFollowTheirGuides();
         coversTheBareScalp();
         writesDebugObjAndAppends();

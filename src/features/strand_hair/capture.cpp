@@ -52,6 +52,10 @@ constexpr float SnakeScalpHeight = 0.50f, SnakeScalpDepth = -0.02f;
 // Below this his hair hangs free of the head. And his ears on the head's texture, which hair lies over.
 constexpr float SnakeFreeHeight = 0.44f;
 constexpr UvBox SnakeEars{{0.75f, 0.0f}, {1.0f, 0.25f}};
+// The horn's black socket on it and the wound below, which are no hair.
+constexpr UvBox SnakeHorn[]{{{0.37f, 0.145f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}, {0.48f, 0.34f}}};
+// Above and in front of this is his forehead.
+constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
 constexpr std::uint32_t GuideStrands = 500;
 // The beard painted on his face, without the nostrils above it.
@@ -335,31 +339,34 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
 
     Groom groom, beard;
     Vec3 middle{};
-    for (const std::uint64_t path : texturePaths)
-    {
-        if (path == SnakeHeadTexture) continue;
-        struct Source
+    // `grown` is where on the head hair grows.
+    const auto readCards = [&](std::span<const Vec3> grown) {
+        for (const std::uint64_t path : texturePaths)
         {
-            std::vector<Vec2> uvs;
-            std::vector<std::uint32_t> indices;
-        };
-        std::vector<Source> sources;
-        std::vector<CardMesh> cards;
-        sources.reserve(parts.size());
-        for (const ModelPart* part : parts)
-        {
-            if (part->baseTexture != path) continue;
-            auto& source = sources.emplace_back();
-            for (const std::uint32_t packed : part->uvs)
-                source.uvs.push_back({halfToFloat(static_cast<std::uint16_t>(packed & 0xFFFFu)), halfToFloat(static_cast<std::uint16_t>(packed >> 16))});
-            source.indices.assign(part->indices.begin(), part->indices.end());
-            cards.push_back({.mesh = static_cast<std::uint16_t>(part->mesh), .positions = part->vertices, .uvs = source.uvs, .indices = source.indices});
+            if (path == SnakeHeadTexture) continue;
+            struct Source
+            {
+                std::vector<Vec2> uvs;
+                std::vector<std::uint32_t> indices;
+            };
+            std::vector<Source> sources;
+            std::vector<CardMesh> cards;
+            sources.reserve(parts.size());
+            for (const ModelPart* part : parts)
+            {
+                if (part->baseTexture != path) continue;
+                auto& source = sources.emplace_back();
+                for (const std::uint32_t packed : part->uvs)
+                    source.uvs.push_back({halfToFloat(static_cast<std::uint16_t>(packed & 0xFFFFu)), halfToFloat(static_cast<std::uint16_t>(packed >> 16))});
+                source.indices.assign(part->indices.begin(), part->indices.end());
+                cards.push_back({.mesh = static_cast<std::uint16_t>(part->mesh), .positions = part->vertices, .uvs = source.uvs, .indices = source.indices});
+            }
+            const Decoded& texture = textures.at(path);
+            const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
+            append(groom, extract(cards, image, grown, {.leftOut = SnakeBeard, .hangsBelow = SnakeFreeHeight + 0.03f}));
+            append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 3500, .radius = 0.0001f, .shortest = 0.004f, .longest = 0.016f, .lift = 0.004f}));
         }
-        const Decoded& texture = textures.at(path);
-        const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
-        append(groom, extract(cards, image, headPoints, {.leftOut = SnakeBeard}));
-        append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 3500, .radius = 0.0001f, .shortest = 0.004f, .longest = 0.016f, .lift = 0.004f}));
-    }
+    };
 
     if (!paintedParts.empty())
     {
@@ -394,12 +401,24 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         // The face's painted hair has the beard's cards over it: only the scalp's is missing.
         std::erase_if(painted.strands, [&](const Strand& strand) {
             const Vec3& root = painted.points[strand.firstPoint];
-            return root[1] < SnakeScalpHeight && root[2] > SnakeScalpDepth;
+            const bool isHorn = std::ranges::any_of(SnakeHorn, [&](const UvBox& box) {
+                return strand.rootUv[0] >= box.from[0] && strand.rootUv[0] < box.to[0] && strand.rootUv[1] >= box.from[1] && strand.rootUv[1] < box.to[1];
+            });
+            return isHorn || (root[1] < SnakeScalpHeight && root[2] > SnakeScalpDepth);
         });
+        std::vector<Vec3> grown;
+        for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
+        readCards(grown);
+        // The wisps over his forehead stay the few they are, along the cards' own paths: nothing fills or copies them.
+        auto fringe = takeFringe(groom, painted, headPoints, SnakeForehead);
+        for (Strand& strand : fringe.strands) strand.drawnHairs = 3;
+        const auto fringeCount = fringe.strands.size();
         append(groom, combInto(painted, groom, headPoints));
         for (const Vec3& p : headPoints)
             for (int axis = 0; axis < 3; ++axis) middle[axis] += p[axis] / static_cast<float>(headPoints.size());
         groom = regrow(groom, middle);
+        plant(groom, painted, SnakeTie[2]);
+        plant(fringe, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
         // Where the scalp still shows, more, until it does not.
         for (int pass = 0; pass < 4; ++pass)
@@ -412,6 +431,10 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             append(groom, std::move(filled));
         }
 
+        const auto strays = takeFringe(groom, painted, headPoints, SnakeForehead);
+        log(std::format("Strand hair: {} strands over the forehead, {} strays left out.", fringeCount, strays.strands.size()));
+        append(groom, std::move(fringe));
+
         // The skin shows most of the beard: small hairs grow out of what it shows.
         std::vector<CardMesh> skin;
         for (std::size_t i = 0; i < sources.size(); ++i)
@@ -421,6 +444,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         stubble.strands = 1800;
         for (const UvBox& whiskers : SnakePaintedWhiskers) append(beard, extractBeard(skin, headImage, whiskers, headPoints, stubble));
     }
+    else readCards(headPoints);
 
     if (groom.strands.empty())
     {

@@ -35,6 +35,12 @@ struct PaintedSettings
 // The painted strands' roots that lie within `reach` of `hair`, each grown into a strand that runs as the hair beside it does
 // and stays off the head: what fills the parting between the cards.
 Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> head, float reach = 0.045f);
+// Moves each strand of `hair` in front of `furthestBack` so that it starts at one of `sites`' roots within `reach`, its tip left in
+// place: one that started off the head would hover.
+void plant(Groom& hair, const Groom& sites, float furthestBack, float reach = 0.045f);
+// Takes out of `hair`, and returns, the strands that hang over the bare skin of the face: with a point in front of and above
+// `face` that is further from every one of `sites`' roots than from the head by more than `over`.
+Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, const Vec3& face, float over = 0.01f);
 // Of `sites`' strands, those whose root has fewer than `least` of `hair`'s strands within `about` metres: where the scalp shows.
 Groom bareOf(const Groom& sites, const Groom& hair, std::size_t least = 40, float about = 0.006f);
 // Lifts the points of `hair` above `lowest` that lie in the head, or on it, to `clearance` off it. The head is what `meshes`
