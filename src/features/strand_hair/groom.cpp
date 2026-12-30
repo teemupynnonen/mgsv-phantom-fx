@@ -481,7 +481,14 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
         if (painted[1] < 0) painted = {-painted[0], -painted[1]};
         const float angle = std::atan2(painted[0], painted[1] + 1) + (unitRandom(random) * 2 - 1) * settings.tilt;
         const Vec2 along{std::sin(angle) * settings.stepTexels / width, std::cos(angle) * settings.stepTexels / height};
-        const float wanted = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
+        const float chance = unitRandom(random);
+        std::size_t place = seat->triangle;
+        PathPoint here;
+        if (!pointOnPiece(*seat->card, *seat->piece, start, place, here)) continue;
+        // Waves some two centimetres long that cross: patches of 0 to 1.
+        const Vec3& at = here.position;
+        const float patch = 0.5f + 0.25f * (std::sin(at[0] * 290 + at[1] * 170) + std::sin(at[1] * 330 - at[2] * 210 + 1.7f));
+        const float wanted = settings.shortest + (settings.longest - settings.shortest) * chance * (0.25f + 0.75f * patch * patch);
         const float above = wanted * unitRandom(random);
 
         // Up to the root first, then down to the tip.
@@ -618,6 +625,27 @@ Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& setti
         }
     }
     return grown;
+}
+
+void trim(Groom& groom, const Ponytail& ponytail)
+{
+    constexpr float Blend = 0.015f; // Metres behind the tie over which it takes hold
+    std::uint64_t random = 0xBE5466CF34E90C6Cull;
+    for (const Strand& strand : groom.strands)
+    {
+        // Squared, so that most are nearly full length and a few much shorter.
+        const float chance = unitRandom(random), length = ponytail.length * (1 - ponytail.ragged * chance * chance);
+        for (std::uint32_t i = strand.firstPoint; i < strand.firstPoint + strand.pointCount; ++i)
+        {
+            Vec3 off = sub(groom.points[i], ponytail.tie);
+            if (off[2] >= 0) continue;
+
+            const float t = std::min(1.0f, -off[2] / Blend), held = t * t * (3 - 2 * t);
+            const float along = 1 + (length - 1) * held;
+            off = {off[0] * (1 + (ponytail.thickness - 1) * held), off[1] * along, off[2] * along};
+            groom.points[i] = add(ponytail.tie, off);
+        }
+    }
 }
 
 std::vector<Vec3> colorsOf(const Groom& groom)

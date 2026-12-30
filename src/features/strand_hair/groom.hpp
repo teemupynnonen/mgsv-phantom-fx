@@ -64,7 +64,7 @@ struct BeardSettings
     float skinLuma{};
     float alphaThreshold{0.35f};
     float stepTexels{1.5f};
-    float shortest{0.004f}, longest{0.009f}; // Metres
+    float shortest{0.004f}, longest{0.009f}; // Metres; most are short, and the longest grow in patches
     float tilt{0.35f};                       // Radians either way from the painted direction
     float lift{0.0025f};                     // The most a tip stands off its card
     std::uint64_t seed{0x13198A2E03707344ull};
@@ -110,6 +110,15 @@ struct RegrowSettings
 // The groom grown anew along the way its strands run together, each to a length of its own: so the cards it was traced from
 // no longer show, as flat sheets that all end on one edge. `middle` is the head's.
 Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& settings = {});
+// Hair tied together behind the head.
+struct Ponytail
+{
+    Vec3 tie{};             // Its middle, where it is tied; what lies further back is the ponytail
+    float length{0.72f};    // Of what it was, the longest hairs
+    float thickness{0.8f};
+    float ragged{0.35f};    // The most a hair is shorter than the longest
+};
+void trim(Groom& groom, const Ponytail& ponytail);
 // Every `every`th strand as a flat ribbon `width` metres wide, for what traces rays and cannot take every hair. In as many
 // meshes as 16-bit indices need.
 struct Ribbons

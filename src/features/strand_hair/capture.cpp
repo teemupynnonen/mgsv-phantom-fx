@@ -52,6 +52,7 @@ constexpr float SnakeScalpHeight = 0.50f, SnakeScalpDepth = -0.02f;
 // Below this his hair hangs free of the head. And his ears on the head's texture, which hair lies over.
 constexpr float SnakeFreeHeight = 0.44f;
 constexpr UvBox SnakeEars{{0.75f, 0.0f}, {1.0f, 0.25f}};
+constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
 constexpr std::uint32_t GuideStrands = 500;
 // The beard painted on his face, without the nostrils above it.
 constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePaintedWhiskers[]{{{0.25f, 0.46f}, {0.40f, 0.585f}}, {{0.60f, 0.46f}, {0.75f, 0.585f}}};
@@ -357,7 +358,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         const Decoded& texture = textures.at(path);
         const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
         append(groom, extract(cards, image, headPoints, {.leftOut = SnakeBeard}));
-        append(beard, extractBeard(cards, image, SnakeBeard, headPoints));
+        append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 3500, .radius = 0.0001f, .shortest = 0.004f, .longest = 0.016f, .lift = 0.004f}));
     }
 
     if (!paintedParts.empty())
@@ -415,9 +416,9 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         std::vector<CardMesh> skin;
         for (std::size_t i = 0; i < sources.size(); ++i)
             skin.push_back({.mesh = static_cast<std::uint16_t>(paintedParts[i]->mesh), .positions = sources[i].positions, .uvs = sources[i].uvs, .indices = sources[i].indices});
-        BeardSettings stubble{.strands = 14000, .pointsPerStrand = 3, .radius = 0.00007f, .skinLuma = 0.42f, .shortest = 0.0025f, .longest = 0.006f, .tilt = 0.25f, .lift = 0.0015f};
+        BeardSettings stubble{.strands = 18000, .pointsPerStrand = 4, .radius = 0.00008f, .skinLuma = 0.42f, .shortest = 0.003f, .longest = 0.013f, .tilt = 0.35f, .lift = 0.003f};
         append(beard, extractBeard(skin, headImage, SnakePaintedBeard, headPoints, stubble));
-        stubble.strands = 1500;
+        stubble.strands = 1800;
         for (const UvBox& whiskers : SnakePaintedWhiskers) append(beard, extractBeard(skin, headImage, whiskers, headPoints, stubble));
     }
 
@@ -427,6 +428,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         return Result::Failed;
     }
 
+    trim(groom, {.tie = SnakeTie, .length = 0.9f, .ragged = 0.5f});
     const Groom simulated = groom;
     log(std::format("Strand hair: {} strands of hair, {} of beard.", simulated.strands.size(), beard.strands.size()));
     append(groom, std::move(beard));
@@ -558,9 +560,10 @@ void finishStep(ID3D11DeviceContext* immediate)
 {
     const double milliseconds = live->step.get();
     const auto& points = live->points;
-    std::vector<float> sways(points.size());
+    // The head hair only: the beard goes with the jaw.
+    std::vector<float> sways(live->carried.empty() ? points.size() : live->carried.front().firstPoint);
     float sum = 0; // Keeps a NaN, which a maximum drops
-    for (std::size_t i = 0; i < points.size(); ++i) sum += sways[i] = distanceOf(points[i], live->rest[i]);
+    for (std::size_t i = 0; i < sways.size(); ++i) sum += sways[i] = distanceOf(points[i], live->rest[i]);
     const float most = std::ranges::max(sways);
     // A simulation that blew up starts again from the groom.
     if (!std::isfinite(sum) || most > 1.0f)
@@ -576,7 +579,7 @@ void finishStep(ID3D11DeviceContext* immediate)
     ++report.steps;
     report.milliseconds += milliseconds;
     report.mostMilliseconds = std::max(report.mostMilliseconds, milliseconds);
-    report.meanSway = sum / static_cast<float>(points.size());
+    report.meanSway = sum / static_cast<float>(sways.size());
     report.mostMeanSway = std::max(report.mostMeanSway, report.meanSway);
     report.wideSway = *wide;
     report.mostSway = std::max(report.mostSway, most);

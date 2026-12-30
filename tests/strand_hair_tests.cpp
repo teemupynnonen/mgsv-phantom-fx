@@ -237,6 +237,27 @@ void makesRibbonsForRays()
     expect(triangles == 9000 * 8, "Four stretches a strand.");
 }
 
+void trimsThePonytail()
+{
+    Groom groom;
+    for (std::uint32_t n = 0; n < 100; ++n)
+    {
+        groom.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i) groom.points.push_back({0.02f, 0, 0.02f - 0.02f * static_cast<float>(i)});
+    }
+    trim(groom, {.tie = {0, 0, 0}, .length = 0.7f, .thickness = 0.5f, .ragged = 0.3f});
+    float longest = 0, shortest = 1;
+    for (std::uint32_t n = 0; n < 100; ++n)
+    {
+        expect(groom.points[n * 8] == Vec3{0.02f, 0, 0.02f}, "Hair before the tie stays.");
+        const Vec3& tip = groom.points[n * 8 + 7];
+        expect(close(tip[0], 0.01f), "The ponytail is as thick as asked.");
+        longest = std::max(longest, -tip[2]);
+        shortest = std::min(shortest, -tip[2]);
+    }
+    expect(longest < 0.0841f && longest > 0.08f && shortest < 0.07f && shortest > 0.058f, "Its hairs end at lengths of their own, up to the longest.");
+}
+
 void strandsFollowTheirGuides()
 {
     Groom hair;
@@ -445,6 +466,7 @@ int main()
         combsPaintedHairAsTheHairBeside();
         regrowsStrandsOffTheirCards();
         makesRibbonsForRays();
+        trimsThePonytail();
         strandsFollowTheirGuides();
         coversTheBareScalp();
         writesDebugObjAndAppends();
