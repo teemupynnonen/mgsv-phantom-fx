@@ -403,6 +403,31 @@ void combsTheSides()
         }
 }
 
+void roundsSharpTurns()
+{
+    // Over a round head, hairs that turn square at their middle.
+    Groom hair;
+    for (int n = 0; n < 20; ++n)
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        for (int i = 0; i < 12; ++i)
+        {
+            const float x = 0.004f * static_cast<float>(std::min(i, 6)), y = 0.004f * static_cast<float>(std::max(i - 6, 0)), far = 0.09f / std::hypot(x, y, 0.09f);
+            hair.points.push_back({x * far, y * far, 0.09f * far});
+        }
+    }
+    const auto before = hair.points;
+    roundOff(hair, {.band = {.middle = {0, 0, -1}, .wide = 0.01f}});
+    const auto turnAt = [&](std::size_t i) {
+        const auto &a = hair.points[i - 1], &b = hair.points[i], &c = hair.points[i + 1];
+        const Vec3 u{b[0] - a[0], b[1] - a[1], b[2] - a[2]}, v{c[0] - b[0], c[1] - b[1], c[2] - b[2]};
+        return std::acos(std::clamp((u[0] * v[0] + u[1] * v[1] + u[2] * v[2]) / (std::hypot(u[0], u[1], u[2]) * std::hypot(v[0], v[1], v[2])), -1.0f, 1.0f));
+    };
+    for (std::size_t i = 1; i < 11; ++i) expect(turnAt(i) < 0.5f, "No sharp turn is left.");
+    expect(hair.points[0] == before[0] && hair.points[11] == before[11], "The ends stay.");
+    for (const Vec3& p : hair.points) expect(std::hypot(p[0], p[1], p[2]) > 0.0899f, "It does not sink into the head.");
+}
+
 void tiesTheHairThroughTheBand()
 {
     const Vec3 Tie{0, 0, -0.1f};
@@ -800,6 +825,7 @@ int main()
         letsWispsOutOfThePonytail();
         combsTheBack();
         combsTheSides();
+        roundsSharpTurns();
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();

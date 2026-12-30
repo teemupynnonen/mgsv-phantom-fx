@@ -19,6 +19,7 @@ cbuffer Strands : register(b8)
     float g_VolumeCell;   // Metres
     uint3 g_VolumeSize;
     uint g_PointCount;
+    uint g_Pieces; // That a segment is drawn in, along the curve through its strand's points
 };
 
 struct Position

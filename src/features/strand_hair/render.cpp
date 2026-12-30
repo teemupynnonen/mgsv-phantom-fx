@@ -52,9 +52,10 @@ struct Constants
     Vec3 volumeLeast;
     float volumeCell;
     std::array<std::uint32_t, 3> volumeSize;
-    std::uint32_t pointCount;
+    std::uint32_t pointCount, pieces;
+    std::array<std::uint32_t, 3> unused;
 };
-static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 64);
+static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 80);
 
 // How dense the hair is about the head (shaders/strands_density.cs.hlsl).
 struct Density
@@ -71,7 +72,8 @@ struct Hair
     std::array<UINT, 3> vertices{}; // To draw far, midway and near
     ComPtr<ID3D11VertexShader> vertex;
     ComPtr<ID3D11PixelShader> gBuffer, velocity;
-    ComPtr<ID3D11Buffer> constants, positions;
+    std::array<ComPtr<ID3D11Buffer>, 3> constants; // As the vertices
+    ComPtr<ID3D11Buffer> positions;
     std::array<ComPtr<ID3D11ShaderResourceView>, Views> views;
     std::array<std::uint32_t, 3> volumeSize{};
     std::uint32_t pointCount{};
@@ -93,6 +95,7 @@ DrawTarget record; // shaders/strand_record.hlsli
 std::atomic<std::uint64_t> presents{}, recordedAt{~0ull};
 
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
+constexpr std::array<std::uint32_t, 3> PiecesAt{1, 2, 3}; // Of a segment, far, midway and near: its corners show only near
 constexpr float VolumeCell = 0.004f, VolumeMargin = 0.08f; // Metres; the margin is for hair that swings
 
 // The G-buffer with the strands' record as its fourth target, until this goes out of scope.
@@ -314,7 +317,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
             for (const Strand& strand : groom.strands)
                 for (std::uint32_t i = 0; hairNumber < strand.drawnHairs && i + 1 < strand.pointCount; ++i)
                     segments.push_back((strand.firstPoint + i) | hairNumber << 24);
-        hair->vertices[step] = static_cast<UINT>(segments.size() * 6);
+        hair->vertices[step] = static_cast<UINT>(segments.size() * 6 * PiecesAt[step]);
     }
     if (segments.empty()) throw std::runtime_error("the groom has no strands");
 
@@ -327,7 +330,11 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     const D3D11_SUBRESOURCE_DATA data{.pSysMem = &constants};
-    check(device->CreateBuffer(&desc, &data, hair->constants.GetAddressOf()), "Creating the strands' constants");
+    for (std::size_t i = 0; i < PiecesAt.size(); ++i)
+    {
+        constants.pieces = PiecesAt[i];
+        check(device->CreateBuffer(&desc, &data, hair->constants[i].GetAddressOf()), "Creating the strands' constants");
+    }
     hair->views = {structured(device, positions, &hair->positions), structured(device, points), structured(device, segments)};
     hair->volumeSize = constants.volumeSize;
     hair->pointCount = constants.pointCount;
@@ -423,12 +430,13 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->PSSetShader(isVelocity ? hair->velocity.Get() : hair->gBuffer.Get(), nullptr, 0);
         context->IASetInputLayout(nullptr);
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants.GetAddressOf());
+        const std::size_t detail = nearness.load(std::memory_order_relaxed);
+        context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants[detail].GetAddressOf());
         context->VSSetShaderResources(0, Views, views.data());
         {
             std::optional<WithRecord> recording;
             if (isLitDraw && recording.emplace(context)) measure(context, *hair);
-            context->Draw(hair->vertices[nearness.load(std::memory_order_relaxed)], 0);
+            context->Draw(hair->vertices[detail], 0);
         }
 
         context->VSSetShaderResources(0, Views, gameViews.data());

@@ -593,6 +593,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never && points[strand.pointCount - 1][1] < SnakeFreeHeight) loose[s] = {.group = Nape, .from = freed};
     }
     gather(groom, loose, 0.008f, 0.65f);
+    roundOff(groom, {.middle = SnakeSkull, .band = SnakeBand});
     const Groom simulated = groom;
     log(std::format("Strand hair: {} strands of hair, {} of beard.", simulated.strands.size(), beard.strands.size()));
     append(groom, std::move(beard));

@@ -258,7 +258,7 @@ void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, con
             const Vec3 normal = scalp.normalAt(start), along = flat({0, -0.1f, -1}, normal);
             Vec3 across = flat(cross(normal, along), normal);
             if (across[1] > 0) across = scaled(across, -1);
-            grow(like, start, along, across, 0.85f + 0.65f * unitRandom(random), 0.3f * unitRandom(random), 0.022f + 0.018f * unitRandom(random), settings.hairs);
+            grow(like, start, along, across, 0.85f + 0.65f * unitRandom(random), 0.3f * unitRandom(random), std::min(0.022f + 0.018f * unitRandom(random), 0.006f + 1.3f * (start[2] - comb.ears.front)), settings.hairs);
         }
     }
     append(hair, std::move(locks));
@@ -490,5 +490,41 @@ void tieUp(Groom& hair, const Vec3& tie, const Band& band)
     }
     hair.points = std::move(points);
     hair.looks = std::move(tiedLooks);
+}
+
+void roundOff(Groom& hair, const Rounding& settings)
+{
+    constexpr int Passes = 60;
+    const float straightest = std::cos(settings.sharpest);
+    std::vector<Vec3> next;
+    for (const Strand& strand : hair.strands)
+    {
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const bool isTied = std::ranges::any_of(points, [&](const Vec3& p) { return length(minus(p, settings.band.middle)) < 0.03f; });
+        for (int pass = 0; pass < (isTied ? Passes : 5 * Passes); ++pass)
+        {
+            float turned = 0;
+            for (std::size_t i = 1; !isTied && i + 1 < points.size(); ++i)
+                turned += std::acos(std::clamp(dot(normalized(minus(points[i], points[i - 1]), {}), normalized(minus(points[i + 1], points[i]), {})), -1.0f, 1.0f));
+            const bool isHook = turned > settings.most;
+            next.assign(points.begin(), points.end());
+            bool isRound = true;
+            for (std::size_t i = 1; i + 1 < points.size(); ++i)
+            {
+                const Vec3 before = normalized(minus(points[i], points[i - 1]), {}), after = normalized(minus(points[i + 1], points[i]), {});
+                if ((!isHook && dot(before, after) >= straightest) || length(minus(points[i], settings.band.middle)) < settings.band.wide) continue;
+
+                isRound = false;
+                next[i] = between(points[i], between(points[i - 1], points[i + 1], 0.5f), 0.5f);
+                // As far from the head's middle as it was: across a turn the short way leads through the head. The ponytail hangs free.
+                if (points[i][2] < settings.band.middle[2]) continue;
+                const Vec3 out = minus(next[i], settings.middle);
+                const float far = length(out), least = length(minus(points[i], settings.middle));
+                if (far > 1e-6f && far < least) next[i] = plus(settings.middle, scaled(out, least / far));
+            }
+            std::ranges::copy(next, points.begin());
+            if (isRound) break;
+        }
+    }
 }
 }

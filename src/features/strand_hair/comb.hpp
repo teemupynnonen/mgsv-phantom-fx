@@ -56,4 +56,14 @@ struct Band
 // Draws all that reaches the tie in through the band, and lets it fan out into the ponytail behind. The head's hair about the
 // band lies lower than it, or would bury it.
 void tieUp(Groom& hair, const Vec3& tie, const Band& band);
+
+struct Rounding
+{
+    Vec3 middle{};       // The head's: what is rounded does not sink towards it
+    Band band{};         // Where it is held as it is
+    float sharpest{0.3f}; // Radians a hair may turn at a point
+    float most{1.7f};     // And in all, unless it is tied: more is a hook
+};
+// Rounds off the hairs' sharp turns and draws hooks out straight, between their ends, which stay.
+void roundOff(Groom& hair, const Rounding& settings);
 }
