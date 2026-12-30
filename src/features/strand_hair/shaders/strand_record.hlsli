@@ -1,4 +1,4 @@
-// What the strands leave the sun pass of themselves beside the G-buffer (render.hpp's drawn): strands_ps.hlsl writes it.
+// What the strands leave the light passes of themselves beside the G-buffer (render.hpp's drawn): strands_ps.hlsl writes it.
 #ifndef PHANTOM_FX_STRAND_RECORD_HLSLI
 #define PHANTOM_FX_STRAND_RECORD_HLSLI
 

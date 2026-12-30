@@ -10,6 +10,7 @@
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights_shaders.hpp"
 #include "dev/dev.hpp"
+#include "features/strand_hair/render.hpp"
 #include "game_lights.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
@@ -50,6 +51,7 @@ enum class BeyondVolumes : std::uint8_t { None, ShadowMapped, All };
 // tables at t8 and t9, the material table at t10), s8 to s11, and the scene, light and material constants
 // at b2 to b4.
 constexpr UINT ResourceSlots = 11, DepthSlot = 2, MaskSlot = 4, FirstSampler = 8, SamplerCount = 4;
+constexpr UINT StrandSlot = 11; // t11 to t13 of light_strands.ps.hlsl
 // A light's volume as copied from its draw: its indices, then from VolumeVertexStart its vertices. The
 // game's had at most 138 indices and 46 vertices of 16 bytes (2026-10-24).
 constexpr UINT VolumeBytes = 4096, VolumeVertexStart = 1024;
@@ -68,7 +70,7 @@ constexpr float BeamEdge = 1000.0f;
 struct PassConstants
 {
     float viewToUv[4];
-    std::uint32_t shadow[4];
+    std::uint32_t shadow[4]; // As light_strands.ps.hlsl has it
     std::uint32_t volume[4];
     float jitter[4]; // xy: the upscaler's jitter in NDC, which the game's volumes lack (game_light_volumes.hpp)
 };
@@ -168,8 +170,8 @@ std::mutex resourceMutex;
 ComPtr<ID3D11Device> device;
 ID3D11DeviceContext* immediate{};
 ComPtr<ID3D11VertexShader> fullScreenShader, volumeShader;
-ComPtr<ID3D11PixelShader> shadowShader, beforeVolumeShader;
-ComPtr<ID3D11BlendState> alphaOnly, shadowed;
+ComPtr<ID3D11PixelShader> shadowShader, beforeVolumeShader, strandShader;
+ComPtr<ID3D11BlendState> alphaOnly, shadowed, shadowedOnce;
 ComPtr<ID3D11RasterizerState> scissored, farFaces, nearFaces;
 ComPtr<ID3D11DepthStencilState> noDepth;
 ComPtr<ID3D11Buffer> passBuffer, sceneBuffer, lightBuffer, materialBuffer;
@@ -216,6 +218,7 @@ bool ensurePipeline()
     {
         shadowShader = pixelShader(device.Get(), shaders::Shadow, "light-shadow");
         beforeVolumeShader = pixelShader(device.Get(), shaders::BeforeVolume, "light-before-volume");
+        strandShader = pixelShader(device.Get(), shaders::Strands, "light-strands");
         volumeShader = vertexShader(device.Get(), shaders::Volume, "light-volume");
 
         D3D11_BLEND_DESC blend{};
@@ -233,6 +236,10 @@ bool ensurePipeline()
         blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ONE;
         blend.RenderTarget[0].RenderTargetWriteMask = D3D11_COLOR_WRITE_ENABLE_ALL;
         check(device->CreateBlendState(&blend, shadowed.ReleaseAndGetAddressOf()), "Creating the lights' blend");
+
+        // The same, and no light is left for the pixel after it.
+        blend.RenderTarget[0].DestBlendAlpha = D3D11_BLEND_ZERO;
+        check(device->CreateBlendState(&blend, shadowedOnce.ReleaseAndGetAddressOf()), "Creating the strands' light blend");
 
         D3D11_RASTERIZER_DESC rasterizer{};
         rasterizer.FillMode = D3D11_FILL_SOLID;
@@ -506,9 +513,10 @@ void drawAgain(const Light& light)
     const auto beyond = beyondVolumes.load(std::memory_order_relaxed);
     const bool withinVolume = volume.view && beyond != BeyondVolumes::All && !(beyond == BeyondVolumes::ShadowMapped && drawn.game->shadowMap);
     const auto& viewport = drawn.viewport;
+    const bool isMasked = drawn.game->twin == Twin::MaskedSpotNA || drawn.game->twin == Twin::MaskedSpot2;
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
-        {0, share ? 1u : 0u, 0, 0}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
+        {isMasked, share ? 1u : 0u, drawn.game->shape == Shape::Spot, drawn.game->falloff == Falloff::Sixteenth}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, 0},
         {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
@@ -552,10 +560,21 @@ void drawAgain(const Light& light)
     std::array<ID3D11SamplerState*, SamplerCount> samplers{};
     for (UINT i = 0; i < SamplerCount; ++i) samplers[i] = light.samplers[i].Get();
     ID3D11Buffer* lightConstants[]{sceneBuffer.Get(), lightBuffer.Get(), materialBuffer.Get()}; // b2 to b4
-    immediate->PSSetShader(twinOf(drawn.game->twin), nullptr, 0);
     immediate->PSSetShaderResources(0, ResourceSlots, resources.data());
     immediate->PSSetSamplers(FirstSampler, SamplerCount, samplers.data());
     immediate->PSSetConstantBuffers(SceneConstants::Slot, 3, lightConstants);
+    if (const auto strands = strand_hair::render::drawn(width, height))
+    {
+        ID3D11ShaderResourceView* views[]{strands.record.Get(), strands.density.Get(), strands.fromView.Get()};
+        ID3D11ShaderResourceView* none[std::size(views)]{};
+        immediate->PSSetShaderResources(StrandSlot, static_cast<UINT>(std::size(views)), views);
+        immediate->PSSetShader(strandShader.Get(), nullptr, 0);
+        immediate->OMSetBlendState(shadowedOnce.Get(), nullptr, 0xFFFFFFFF);
+        immediate->Draw(withinVolume ? volume.count : 3, 0);
+        immediate->PSSetShaderResources(StrandSlot, static_cast<UINT>(std::size(none)), none);
+        logOnce("Strand hair: the lamps light the strands as hair.");
+    }
+    immediate->PSSetShader(twinOf(drawn.game->twin), nullptr, 0);
     immediate->OMSetBlendState(shadowed.Get(), nullptr, 0xFFFFFFFF);
     immediate->Draw(withinVolume ? volume.count : 3, 0);
 }

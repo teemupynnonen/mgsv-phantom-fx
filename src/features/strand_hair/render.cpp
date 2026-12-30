@@ -48,9 +48,21 @@ struct Constants
     std::uint32_t headSlot;
     float widestRadius, tipShare, leastShare;
     Vec3 headCentre;
-    float padding;
+    float hairsPerStrand;
+    Vec3 volumeLeast;
+    float volumeCell;
+    std::array<std::uint32_t, 3> volumeSize;
+    std::uint32_t pointCount;
 };
-static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 32);
+static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 64);
+
+// How dense the hair is about the head (shaders/strands_density.cs.hlsl).
+struct Density
+{
+    ComPtr<ID3D11ComputeShader> add, smooth;
+    ComPtr<ID3D11UnorderedAccessView> sumsAccess, fromViewAccess, access;
+    ComPtr<ID3D11ShaderResourceView> sums, fromView, view;
+};
 
 struct Hair
 {
@@ -61,6 +73,9 @@ struct Hair
     ComPtr<ID3D11PixelShader> gBuffer, velocity;
     ComPtr<ID3D11Buffer> constants, positions;
     std::array<ComPtr<ID3D11ShaderResourceView>, Views> views;
+    std::array<std::uint32_t, 3> volumeSize{};
+    std::uint32_t pointCount{};
+    Density density;
 };
 
 std::mutex mutex;
@@ -78,6 +93,7 @@ DrawTarget record; // shaders/strand_record.hlsli
 std::atomic<std::uint64_t> presents{}, recordedAt{~0ull};
 
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
+constexpr float VolumeCell = 0.004f, VolumeMargin = 0.08f; // Metres; the margin is for hair that swings
 
 // The G-buffer with the strands' record as its fourth target, until this goes out of scope.
 class WithRecord
@@ -116,6 +132,8 @@ public:
     WithRecord(const WithRecord&) = delete;
     WithRecord& operator=(const WithRecord&) = delete;
 
+    explicit operator bool() const { return target != nullptr; }
+
 private:
     ID3D11DeviceContext* context;
     std::array<ID3D11RenderTargetView*, 4> targets{};
@@ -146,6 +164,79 @@ ComPtr<ID3D11ShaderResourceView> structured(ID3D11Device* device, const std::vec
     if (kept) *kept = buffer;
     return view;
 }
+
+Density densityOf(ID3D11Device* device, const std::array<std::uint32_t, 3>& size)
+{
+    Density density;
+    density.add = computeShader(device, shaders::Density, "Creating the strands' density shader");
+    density.smooth = computeShader(device, shaders::DensitySmooth, "Creating the strands' density smoothing");
+    const auto volume = [&](DXGI_FORMAT format, ComPtr<ID3D11UnorderedAccessView>& access, ComPtr<ID3D11ShaderResourceView>& view) {
+        const D3D11_TEXTURE3D_DESC desc{.Width = size[0], .Height = size[1], .Depth = size[2], .MipLevels = 1, .Format = format,
+            .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS};
+        ComPtr<ID3D11Texture3D> texture;
+        check(device->CreateTexture3D(&desc, nullptr, texture.GetAddressOf()), "Creating the strands' density");
+        check(device->CreateUnorderedAccessView(texture.Get(), nullptr, access.GetAddressOf()), "Writing the strands' density");
+        check(device->CreateShaderResourceView(texture.Get(), nullptr, view.GetAddressOf()), "Viewing the strands' density");
+    };
+    volume(DXGI_FORMAT_R32_UINT, density.sumsAccess, density.sums);
+    volume(DXGI_FORMAT_R16_FLOAT, density.access, density.view);
+
+    constexpr UINT Row = 4 * sizeof(float);
+    const D3D11_BUFFER_DESC desc{.ByteWidth = 3 * Row, .Usage = D3D11_USAGE_DEFAULT, .BindFlags = D3D11_BIND_SHADER_RESOURCE | D3D11_BIND_UNORDERED_ACCESS,
+        .MiscFlags = D3D11_RESOURCE_MISC_BUFFER_STRUCTURED, .StructureByteStride = Row};
+    ComPtr<ID3D11Buffer> buffer;
+    check(device->CreateBuffer(&desc, nullptr, buffer.GetAddressOf()), "Creating the way into the strands' density");
+    check(device->CreateUnorderedAccessView(buffer.Get(), nullptr, density.fromViewAccess.GetAddressOf()), "Writing the way into the strands' density");
+    check(device->CreateShaderResourceView(buffer.Get(), nullptr, density.fromView.GetAddressOf()), "Viewing the way into the strands' density");
+    return density;
+}
+
+// Works out the density where the hair hangs now, with the constants of the head's draw bound to `context`.
+void measure(ID3D11DeviceContext* context, const Hair& hair)
+{
+    constexpr UINT ObjectSlot = 5, BonesSlot = 6, Inputs = 2, Outputs = 2;
+    constexpr std::array ConstantSlots{ObjectSlot, BonesSlot, ConstantsSlot};
+    ComPtr<ID3D11ComputeShader> gameShader;
+    std::array<ComPtr<ID3D11Buffer>, ConstantSlots.size()> gameConstants;
+    std::array<ID3D11ShaderResourceView*, Inputs> gameInputs{};
+    std::array<ID3D11UnorderedAccessView*, Outputs> gameOutputs{};
+    context->CSGetShader(gameShader.GetAddressOf(), nullptr, nullptr);
+    context->CSGetShaderResources(0, Inputs, gameInputs.data());
+    context->CSGetUnorderedAccessViews(0, Outputs, gameOutputs.data());
+    for (std::size_t i = 0; i < ConstantSlots.size(); ++i)
+    {
+        context->CSGetConstantBuffers(ConstantSlots[i], 1, gameConstants[i].GetAddressOf());
+        ComPtr<ID3D11Buffer> drawing;
+        context->VSGetConstantBuffers(ConstantSlots[i], 1, drawing.GetAddressOf());
+        context->CSSetConstantBuffers(ConstantSlots[i], 1, drawing.GetAddressOf());
+    }
+
+    const Density& density = hair.density;
+    constexpr UINT none[4]{};
+    context->ClearUnorderedAccessViewUint(density.sumsAccess.Get(), none);
+    std::array<ID3D11ShaderResourceView*, Inputs> inputs{hair.views[0].Get(), hair.views[1].Get()};
+    std::array<ID3D11UnorderedAccessView*, Outputs> outputs{density.sumsAccess.Get(), density.fromViewAccess.Get()};
+    context->CSSetShader(density.add.Get(), nullptr, 0);
+    context->CSSetShaderResources(0, Inputs, inputs.data());
+    context->CSSetUnorderedAccessViews(0, Outputs, outputs.data(), nullptr);
+    context->Dispatch((hair.pointCount + 63) / 64, 1, 1);
+
+    outputs = {density.access.Get(), nullptr};
+    inputs = {density.sums.Get(), nullptr};
+    context->CSSetUnorderedAccessViews(0, Outputs, outputs.data(), nullptr);
+    context->CSSetShaderResources(0, Inputs, inputs.data());
+    context->CSSetShader(density.smooth.Get(), nullptr, 0);
+    context->Dispatch((hair.volumeSize[0] + 3) / 4, (hair.volumeSize[1] + 3) / 4, (hair.volumeSize[2] + 3) / 4);
+
+    context->CSSetUnorderedAccessViews(0, Outputs, gameOutputs.data(), nullptr);
+    context->CSSetShaderResources(0, Inputs, gameInputs.data());
+    context->CSSetShader(gameShader.Get(), nullptr, 0);
+    for (std::size_t i = 0; i < ConstantSlots.size(); ++i) context->CSSetConstantBuffers(ConstantSlots[i], 1, gameConstants[i].GetAddressOf());
+    for (auto* view : gameInputs)
+        if (view) view->Release();
+    for (auto* view : gameOutputs)
+        if (view) view->Release();
+}
 }
 
 void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, std::vector<Card> cards)
@@ -169,7 +260,12 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     {
         const auto [least, most] = std::ranges::minmax(groom.points | std::views::transform([axis](const Vec3& p) { return p[axis]; }));
         constants.headCentre[axis] = (least + most) / 2;
+        constants.volumeLeast[axis] = least - VolumeMargin;
+        constants.volumeSize[axis] = static_cast<std::uint32_t>((most - least + 2 * VolumeMargin) / VolumeCell) + 1;
     }
+    constants.hairsPerStrand = static_cast<float>(std::ranges::max(groom.strands, {}, &Strand::drawnHairs).drawnHairs);
+    constants.volumeCell = VolumeCell;
+    constants.pointCount = static_cast<std::uint32_t>(groom.points.size());
     const auto looks = looksOf(groom);
     for (std::size_t s = 0; s < groom.strands.size(); ++s)
     {
@@ -233,6 +329,9 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     const D3D11_SUBRESOURCE_DATA data{.pSysMem = &constants};
     check(device->CreateBuffer(&desc, &data, hair->constants.GetAddressOf()), "Creating the strands' constants");
     hair->views = {structured(device, positions, &hair->positions), structured(device, points), structured(device, segments)};
+    hair->volumeSize = constants.volumeSize;
+    hair->pointCount = constants.pointCount;
+    hair->density = densityOf(device, constants.volumeSize);
 
     uploaded = std::move(positions);
     std::lock_guard lock(mutex);
@@ -328,7 +427,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->VSSetShaderResources(0, Views, views.data());
         {
             std::optional<WithRecord> recording;
-            if (isLitDraw) recording.emplace(context);
+            if (isLitDraw && recording.emplace(context)) measure(context, *hair);
             context->Draw(hair->vertices[nearness.load(std::memory_order_relaxed)], 0);
         }
 
@@ -350,12 +449,18 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     }
 }
 
-ComPtr<ID3D11ShaderResourceView> drawn(std::uint32_t width, std::uint32_t height) noexcept
+Drawn drawn(std::uint32_t width, std::uint32_t height) noexcept
 {
     if (presents.load(std::memory_order_relaxed) - recordedAt.load(std::memory_order_relaxed) > 1) return {};
 
+    std::shared_ptr<const Hair> hair;
+    {
+        std::lock_guard lock(mutex);
+        hair = current;
+    }
     std::lock_guard lock(recordMutex);
-    return record.width == width && record.height == height ? record.view : nullptr;
+    if (!hair || record.width != width || record.height != height) return {};
+    return {record.view, hair->density.view, hair->density.fromView};
 }
 
 void present() noexcept

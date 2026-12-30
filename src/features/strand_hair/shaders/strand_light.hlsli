@@ -1,8 +1,9 @@
-// The sun on the strand hair (features/strand_hair), as hair takes it, in place of the light the game gives every surface.
-#ifndef PHANTOM_FX_SUN_LIGHT_HAIR_HLSLI
-#define PHANTOM_FX_SUN_LIGHT_HAIR_HLSLI
+// The sun and the lamps on the strand hair, as hair takes them, in place of the light the game gives every surface.
+#ifndef PHANTOM_FX_STRAND_LIGHT_HLSLI
+#define PHANTOM_FX_STRAND_LIGHT_HLSLI
 
-#include "../../features/strand_hair/shaders/strand_record.hlsli"
+#include "strand_density.hlsli"
+#include "strand_record.hlsli"
 
 static const float HairPi = 3.14159265;
 // By eye in the game, at noon, in low sun and under clouds. The strengths are shares of the fits' own: the surface's shine, white,
@@ -11,7 +12,9 @@ static const float HairRoughness = 0.46;
 static const float SurfaceStrength = 0.25, ThroughStrength = 0.4, ReturnedStrength = 1.5, DiffuseStrength = 0.9;
 static const float ThroughAbsorption = 0.9; // 0.5 for a single hair
 static const float HairWrap = 0.4;          // How far round the head the light handed from hair to hair reaches
-static const float DeepTint = 0.8;
+// Of the light, how much each hair it comes through on the way takes, whatever its colour and by its colour; and of the light the
+// hairs hand on, which finds its way round them.
+static const float HairStops = 0.08, HairTints = 0.05, HandedStops = 0.05, HandedTints = 0.04;
 
 float HairLobe(float width, float angle)
 {
@@ -55,14 +58,27 @@ float3 HairScattering(float3 along, float3 toEye, float3 toLight, float3 color, 
     return surface * SurfaceStrength + through * ThroughStrength + returned * ReturnedStrength;
 }
 
+// What is left of the light in each colour after `crossed` hairs: thin hair glows warm with the light behind it, thick hair is dark.
+float3 HairPassed(float3 color, float crossed)
+{
+    return exp(-crossed * HairStops) * pow(color / max(color.r, max(color.g, color.b)), crossed * HairTints);
+}
+
+// The light a strand sends to the eye itself. The game's lights come over pi, as a matte surface sends them on.
+float3 HairShine(Strand strand, float3 toEye, float3 toLight, float crossed)
+{
+    const float lean = strand.lean * 0.05; // Radians
+    return HairPi * HairScattering(strand.along, toEye, toLight, strand.color, lean) * HairPassed(strand.color, crossed);
+}
+
 // The light handed on from hair to hair, which the albedo then colours: as much by how the hair as a whole faces the sun as by
-// each strand's own way. What gets deep into the hair has passed more of it, and is the more of its colour.
-float3 HairDiffuse(float3 along, float3 normal, float3 toLight, float3 color, float shadow)
+// each strand's own way.
+float3 HairDiffuse(float3 along, float3 normal, float3 toLight, float3 color, float crossed)
 {
     const float whole = saturate((dot(normal, toLight) + HairWrap) / ((1 + HairWrap) * (1 + HairWrap)));
     const float strand = 1 - abs(dot(along, toLight));
-    const float3 tint = pow(color / dot(color, float3(0.2126, 0.7152, 0.0722)), DeepTint * (1 - shadow));
-    return lerp(whole, strand, 0.33) * tint * DiffuseStrength;
+    const float3 passed = exp(-crossed * HandedStops) * pow(color / max(color.r, max(color.g, color.b)), crossed * HandedTints);
+    return lerp(whole, strand, 0.33) * passed * DiffuseStrength;
 }
 
 #endif

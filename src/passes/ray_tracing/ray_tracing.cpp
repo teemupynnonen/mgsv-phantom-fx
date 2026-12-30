@@ -22,6 +22,7 @@
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
+#include "features/strand_hair/render.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
 #include "log.hpp"
@@ -107,7 +108,7 @@ struct PackParameters
 {
     float view[3][4];
     std::uint32_t width, height, hasAlbedo, hasSpecular;
-    std::uint32_t hasSea, padding[3];
+    std::uint32_t hasSea, hasStrands, padding[2];
 };
 
 struct GuideParameters
@@ -320,18 +321,20 @@ void pack(ID3D11ShaderResourceView* depth, const SceneConstants& scene)
     parameters.hasSpecular = specular != nullptr;
     const auto seaDepth = sea::surfaceDepth(width, height);
     parameters.hasSea = seaDepth != nullptr;
+    const auto strands = strand_hair::render::drawn(width, height);
+    parameters.hasStrands = strands ? 1 : 0;
     check(write(immediate.Get(), packParameters.Get(), parameters), "Writing the G-buffer pack's constants");
 
-    ID3D11ShaderResourceView* inputs[]{depth, normals.Get(), hasAlbedo ? albedo.Get() : nullptr, specular.Get(), seaDepth.Get()};
+    ID3D11ShaderResourceView* inputs[]{depth, normals.Get(), hasAlbedo ? albedo.Get() : nullptr, specular.Get(), seaDepth.Get(), strands.record.Get()};
     ID3D11UnorderedAccessView* outputs[]{depthOut.access.Get(), normalOut.access.Get(), albedoOut.access.Get()};
     immediate->CSSetShader(packShader.Get(), nullptr, 0);
     immediate->CSSetConstantBuffers(0, 1, packParameters.GetAddressOf());
-    immediate->CSSetShaderResources(0, 5, inputs);
+    immediate->CSSetShaderResources(0, 6, inputs);
     immediate->CSSetUnorderedAccessViews(0, 3, outputs, nullptr);
     immediate->Dispatch(groups(width), groups(height), 1);
-    ID3D11ShaderResourceView* noInputs[5]{};
+    ID3D11ShaderResourceView* noInputs[6]{};
     ID3D11UnorderedAccessView* noOutputs[3]{};
-    immediate->CSSetShaderResources(0, 5, noInputs);
+    immediate->CSSetShaderResources(0, 6, noInputs);
     immediate->CSSetUnorderedAccessViews(0, 3, noOutputs, nullptr);
     immediate->CSSetShader(nullptr, nullptr, 0);
 }

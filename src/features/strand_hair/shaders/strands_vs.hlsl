@@ -1,50 +1,9 @@
 // A camera-facing ribbon for each segment of a strand, six vertices each and no vertex buffer. Both passes run this
 // one shader, so the motion vectors' depth is the G-buffer's to the bit.
 #include "strands_common.hlsli"
+#include "strand_points.hlsli"
 
-cbuffer GameBones : register(b6)
-{
-    float4 g_Bones[192]; // 32 bones of three rows, then the last frame's
-};
-
-cbuffer Strands : register(b8)
-{
-    uint g_HeadSlot;    // The head's bone among the draw's
-    float g_WidestRadius; // Metres, of the points' eight bits
-    float g_TipShare;     // Of the root's radius
-    float g_LeastShare; // Of the strands, however far the hair is
-    float3 g_HeadCentre;
-    float g_Padding;
-};
-
-struct Position
-{
-    float3 now, last; // In the head's space
-};
-
-struct Point
-{
-    uint color; // sRGB, 8 bits each; the strand's place in the thinning order in the highest
-    uint shape; // Fraction along the strand in the low 16 bits; bit 16: its first point, bit 17: its last; its radius from bit 18, 8 bits;
-                // bit 26: head hair, several to a strand; a hash of the strand in the 5 highest
-    uint normal; // Out of its lock, in the head's space, 8 bits each; how open it lies in the highest
-    uint uv;     // Its place on the cards' textures, 16 bits each; all bits set: none
-};
-
-StructuredBuffer<Position> g_Positions : register(t0);
-StructuredBuffer<Point> g_Points : register(t1);
 StructuredBuffer<uint> g_Segments : register(t2); // Each segment's first point, and in the highest 8 bits which of the hairs along its strand it is of
-
-float3 Posed(float3 p, uint firstRow)
-{
-    const uint row = firstRow + g_HeadSlot * 3;
-    return float3(dot(g_Bones[row], float4(p, 1)), dot(g_Bones[row + 1], float4(p, 1)), dot(g_Bones[row + 2], float4(p, 1)));
-}
-
-float3 ToView(float4 p)
-{
-    return float3(dot(g_Object[0], p), dot(g_Object[1], p), dot(g_Object[2], p));
-}
 
 float4 Hashed(uint n)
 {
@@ -65,11 +24,6 @@ float3 Aside(float3 inHead, float4 random, float4 other, float t)
     const float3 wave = (other.xyz * 2 - 1) * sin(t * lerp(2, 5, random.w) + random.x * 6.28) * 0.0010 * t;
     const float loose = other.w < 0.012 ? lerp(0.003, 0.009, random.y) : 0;
     return apart * lerp(0.0014, 0.0008, t) + wave + outward * (loose * t * t);
-}
-
-float3 ViewOf(float3 inHead)
-{
-    return ToView(float4(Posed(inHead, 0), 1));
 }
 
 // The beard's hairs all lie open, but short and crossing they shine less than a head of hair. By eye against the cards.

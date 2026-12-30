@@ -29,7 +29,9 @@ void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
     if (depth > 0.0f)
     {
         float3 position = DepthPosition(did, depth);
-        float3 normal = DecodeNormal(g_Normal.Load(int3(did, 0)));
+        float4 packedNormal = g_Normal.Load(int3(did, 0));
+        float3 normal = DecodeNormal(packedNormal);
+        g_IsFromStrands = IsStrandPixel(packedNormal);
         float3 toLight;
         float lightDistance;
         float total = 0.0f;

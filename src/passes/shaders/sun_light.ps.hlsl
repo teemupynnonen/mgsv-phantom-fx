@@ -44,7 +44,7 @@ cbuffer cSunShadows : register(b6) // The add-on's options
     float g_rayTraced;          // 1: the ray-traced shadow in t6 is the sun's shadow (see SunShadow)
     float g_ownCloudShadow;     // 1: the ray-traced shadow already has the add-on's cloud shadow, so the game's cloud texture is left out
     float g_reliefShadow;       // 1: the ground relief's stones' shadow in t13 takes from the sun where the terrain drew it
-    float g_strandHair;         // 1: the strand hair in t14 takes the sun as hair does (sun_light_hair.hlsli)
+    float g_strandHair;         // 1: the strand hair in t14 takes the sun as hair does (strand_light.hlsli)
 };
 
 // The sea's sparkles: their brightness, and the metres from the camera where they start and reach full strength.
@@ -65,6 +65,8 @@ Texture2D<float> g_RayTracedShadow : register(t6);
 Texture2D<float> g_ScreenSpaceShadow : register(t7);
 Texture2D<float4> g_ReliefShadow : register(t13); // passes/relief_target.hpp: x how much of the sun the stones take
 Texture2D<uint4> g_StrandHair : register(t14); // features/strand_hair/shaders/strand_record.hlsli
+Texture3D<float> g_StrandDensity : register(t16); // features/strand_hair/shaders/strand_density.hlsli
+StructuredBuffer<float4> g_StrandDensityFromView : register(t17);
 Texture3D<float4> g_lut2 : register(t8);
 Texture2D<float4> g_lut1 : register(t9);
 Texture2D<float4> g_MaterialTexture : register(t10);
@@ -73,7 +75,7 @@ Texture2D<float4> g_RandomTexture : register(t12);
 Texture2D<float4> g_SkyReflectTexture : register(t15);
 #endif
 
-#include "sun_light_hair.hlsli"
+#include "../../features/strand_hair/shaders/strand_light.hlsli"
 
 #if SHADOW_MAP
 static const int BlockerSamples = 16;     // Gathers of four texels each
@@ -422,9 +424,9 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
         Strand strand;
         if (ReadStrand(g_StrandHair.Load(int3(position.xy, 0)), depth, strand))
         {
-            // The light comes over pi, as a matte surface sends it on.
-            specular = lightColor.xyz * HairPi * HairScattering(strand.along, toEye, lightDirection, strand.color, strand.lean * 0.05 /* radians */);
-            diffuse = lightColor.xyz * HairDiffuse(strand.along, normal, lightDirection, strand.color, shadow);
+            const float crossed = HairCrossed(g_StrandDensity, g_StrandDensityFromView, g_samplerLinear_Clamp, viewPosition, lightDirection, 1);
+            specular = lightColor.xyz * HairShine(strand, toEye, lightDirection, crossed);
+            diffuse = lightColor.xyz * HairDiffuse(strand.along, normal, lightDirection, strand.color, crossed);
             specularShadow = shadow; // No floor: hair in the shade does not shine
         }
     }

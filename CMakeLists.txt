@@ -516,6 +516,7 @@ set(PHANTOM_FX_SHADERS
     light_volume|src/features/ray_traced_lights/shaders/light_volume.vs.hlsl|vs_5_0
     light_shadow|src/features/ray_traced_lights/shaders/light_shadow.ps.hlsl|ps_5_0
     light_before_volume|src/features/ray_traced_lights/shaders/light_before_volume.ps.hlsl|ps_5_0
+    light_strands|src/features/ray_traced_lights/shaders/light_strands.ps.hlsl|ps_5_0
     light_bounds|src/features/ray_traced_lights/shaders/light_bounds.cs.hlsl|cs_5_0
     sky_to_ray_units|src/features/ray_traced_reflections/shaders/sky_to_ray_units.cs.hlsl|cs_5_0
     rt_pack|src/passes/ray_tracing/shaders/pack.cs.hlsl|cs_5_0
@@ -542,6 +543,8 @@ set(PHANTOM_FX_SHADERS
     strands_vs|src/features/strand_hair/shaders/strands_vs.hlsl|vs_5_0
     strands_ps|src/features/strand_hair/shaders/strands_ps.hlsl|ps_5_0
     strands_velocity_ps|src/features/strand_hair/shaders/strands_velocity_ps.hlsl|ps_5_0
+    strands_density|src/features/strand_hair/shaders/strands_density.cs.hlsl|cs_5_0
+    strands_density_smooth|src/features/strand_hair/shaders/strands_density_smooth.cs.hlsl|cs_5_0
 )
 foreach(shader IN LISTS PHANTOM_FX_SHADERS)
     string(REPLACE "|" ";" fields "${shader}")

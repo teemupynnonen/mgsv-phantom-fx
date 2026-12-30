@@ -315,7 +315,7 @@ what draws it, when that is the feature's own.
 | File | Purpose |
 | --- | --- |
 | `src/passes/velocity_request.hpp` | An effect's request for the engine's velocity passes (SSGI's temporal accumulation); the motion blur hook reads it and sets the engine's flag |
-| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in, and the strand hair lit as hair (`src/passes/shaders/sun_light_hair.hlsli`); it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
+| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in, and the strand hair lit as hair (`src/features/strand_hair/shaders/strand_light.hlsli`); it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
 | `src/passes/local_light_pass.*` | The game's point and spot light draws, with the lamps' contact shadows and soft shadows composed in: the marking and lighting draws |
 | `src/passes/contact_shadow_trace.*` | Bend Studio's screen-space shadow trace, for the sun's and the lamps' contact shadows. `src/passes/shaders/contact_shadow_trace.cs.hlsl`: Bend's trace ported to FXC |
 | `third_party/bend_sss/bend_sss_cpu.h` | Bend Studio's dispatch layout, unchanged (Apache License 2.0) |
@@ -1243,9 +1243,16 @@ dividing by zero.
 
 - **Strand hair** (`src/features/strand_hair`, dev builds). The game's light has no notion of a hair, so the strands' G-buffer draw
   fills a fourth target with each pixel's strand (its way, its colour, its depth; `shaders/strand_record.hlsli`), and the replacement
-  sun shaders light the pixels whose depth still is the strand's as hair (`src/passes/shaders/sun_light_hair.hlsli`): the shine off its
+  sun shaders light the pixels whose depth still is the strand's as hair (`shaders/strand_light.hlsli`): the shine off its
   surface, the light through it and the light off its far side go to the specular target, which the albedo does not multiply, and
-  the light handed from hair to hair to the diffuse one. The lamps and the sky still light the strands from the G-buffer, as the cards.
+  the light handed from hair to hair to the diffuse one.
+  - How much hair the light comes through is measured, not traced: each frame that draws the strands adds them up into a 4 mm grid of
+    their density about the head (`shaders/strands_density.cs.hlsl`), and a light sums it on the way to itself
+    (`shaders/strand_density.hlsli`). The shadow rays halved the light at each ribbon met, one ray a pixel, which left grain in a
+    ponytail lit from behind; from a strand's pixel (the pack's normal alpha 0) they now pass hair and stop at the rest.
+  - The lamps drawn again with ray-traced lights light the strands so too (`light_strands.ps.hlsl`), before the game's shader, and
+    leave it none of their light there. Traced light's lamps, the lamps with ray-traced lights off, beams and the sky still light
+    the strands from the G-buffer, as the cards.
 
 ### Sun movement
 
@@ -3596,7 +3603,7 @@ denoiser (see "Ray Reconstruction").
   -0.05) on a pixel without translucency, which the sun pass leaves without sun whatever its shadow: it takes a blocked
   ray's shadow, for the denoiser too. Not without them: the sun passes with the sky reflection light that
   by the same shadow. The G-buffer pack marks those pixels in the normals' alpha (1; 2/3 where the specular
-  target's translucency is set, on the sea, or without that target; 1/3 on foliage).
+  target's translucency is set, on the sea, or without that target; 1/3 on foliage; 0 on the strand hair).
 - **Which faces cast** (`StopsShadowRay`, 2026-10-26). The game draws its shadow maps with front faces
   culled (1,227 of 1,267 shadow map draws in a capture of the prologue's hospital; the main view culls
   back faces), so an opaque surface casts from its back alone, as the light sees it. Rays towards the

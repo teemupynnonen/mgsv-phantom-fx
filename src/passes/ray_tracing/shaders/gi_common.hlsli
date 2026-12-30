@@ -763,11 +763,25 @@ uint NextLight(uint4 lights, uint from)
     return GI_MAX_LOCAL_LIGHTS;
 }
 
-// Its diffuse light at a surface of `normal`.
+// Whether the pixel whose rays go out is strand hair's. Its light passes make out by themselves how much hair the light comes
+// through (strand_density.hlsli), without the layers' grain: its rays pass hair as if it were not there.
+static bool g_IsFromStrands = false;
+
+bool IsStrandPixel(float4 packedNormal)
+{
+    return packedNormal.w < 1.0f / 6.0f;
+}
+
+bool IsFoliagePixel(float4 packedNormal)
+{
+    return packedNormal.w < 0.5f && !IsStrandPixel(packedNormal);
+}
+
+// Its diffuse light at a surface of `normal`; hair takes light from every side.
 float3 LocalLightAt(GILocalLight light, float3 world, float3 normal, out float3 toLight, out float lightDistance)
 {
     float3 reaching = LocalLightReaching(light, world, toLight, lightDistance);
-    float cosine = dot(normal, toLight);
+    float cosine = g_IsFromStrands ? 1.0f : dot(normal, toLight);
     return cosine > 0.0f ? reaching * cosine : 0.0f;
 }
 
@@ -922,6 +936,8 @@ bool IsHair(uint row)
 // A ray towards a light passing a layer of hair `distance` along it.
 void PassHair(float distance, inout float transmittance, inout float nearestHair)
 {
+    if (g_IsFromStrands) return;
+
     transmittance *= HairTransmittance;
     nearestHair = min(nearestHair, distance);
 }

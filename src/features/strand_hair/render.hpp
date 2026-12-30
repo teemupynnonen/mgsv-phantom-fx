@@ -27,8 +27,8 @@ class DrawnShader;
 }
 
 // The strands in the hair cards' place: the game's draws of the cards into the G-buffer and into the motion vectors are
-// taken over, one drawing the strands and the others nothing, so the game shadows and upscales them as its own, and its
-// lamps light them so; the sun pass lights them as hair (drawn).
+// taken over, one drawing the strands and the others nothing, so the game shadows and upscales them as its own; the sun
+// and the ray-traced lamps light them as hair (drawn).
 namespace phantom_fx::strand_hair::render
 {
 // A card mesh's draws, by their index range, and the head's bone among its bones (-1 when it has none).
@@ -51,9 +51,19 @@ void setDistance(float metres) noexcept;
 // A draw owner, on the game's recording threads.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 
-// For the sun pass at a depth of this size: what it needs to light the strands as hair (shaders/strand_record.hlsli), when they were
-// drawn into the main view this frame or the last, as the game may record its light first; else null.
-Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> drawn(std::uint32_t width, std::uint32_t height) noexcept;
+// What a light pass needs to light the strands as hair.
+struct Drawn
+{
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> record;  // shaders/strand_record.hlsli
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> density; // shaders/strand_density.hlsli, as the next
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> fromView;
+
+    explicit operator bool() const noexcept { return record != nullptr; }
+};
+
+// At a depth of this size, when the strands were drawn into the main view this frame or the last, as the game may record its light
+// first; else nothing.
+Drawn drawn(std::uint32_t width, std::uint32_t height) noexcept;
 
 void configure(const Configuration& configuration) noexcept;
 void present() noexcept;

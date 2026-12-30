@@ -37,7 +37,7 @@ struct Targets
     float4 albedo : SV_Target0;
     float4 normal : SV_Target1;
     float4 material : SV_Target2;
-    uint4 strand : SV_Target3; // For the sun pass (sun_light_hair.hlsli)
+    uint4 strand : SV_Target3; // For the sun and the lamps (strand_light.hlsli)
 };
 
 Targets main(Interpolants input)

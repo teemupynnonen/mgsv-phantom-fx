@@ -42,6 +42,7 @@ constexpr UINT RayTracedSlot = 6;         // t6 of the replacement shaders
 constexpr UINT ContactShadowSlot = 7;     // t7 of the replacement shaders
 constexpr UINT ReliefShadowSlot = 13;     // t13 of the replacement shaders
 constexpr UINT StrandHairSlot = 14;       // t14 of the replacement shaders
+constexpr UINT StrandDensitySlot = 16;    // t16 and t17 of the replacement shaders
 constexpr UINT OptionsSlot = 6;           // b6 of the replacement shaders
 constexpr std::uint32_t PatternTurns = 64; // Frames before the soft shadows' samples repeat
 
@@ -262,7 +263,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
         if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
     }
 
-    ComPtr<ID3D11ShaderResourceView> strandHair;
+    strand_hair::render::Drawn strandHair;
     if (composition.strandHair && depth && viewportFillsTarget(context))
     {
         const auto size = contact_shadow_trace::depthSize(depth.Get());
@@ -298,13 +299,15 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
     if (rayTraced && !composition.rayTraced.withGameShadows) isShadowMapped = false;
 
-    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, strandHair != nullptr);
+    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
     ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView, gameStrandView;
     ComPtr<ID3D11Buffer> gameOptions;
     context->PSGetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
     context->PSGetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
     context->PSGetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
     context->PSGetShaderResources(StrandHairSlot, 1, gameStrandView.GetAddressOf());
+    std::array<ID3D11ShaderResourceView*, 2> gameDensity{}, strandDensity{strandHair.density.Get(), strandHair.fromView.Get()};
+    context->PSGetShaderResources(StrandDensitySlot, 2, gameDensity.data());
     context->PSGetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     // While direct lighting's rays have no shadow yet, the game's pass draws in its place.
     const bool reflectsSky = sun.reflectsSky && !leavesSkyOut;
@@ -313,7 +316,8 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShaderResources(ContactShadowSlot, 1, &contactShadow);
     context->PSSetShaderResources(RayTracedSlot, 1, &rayTraced);
     context->PSSetShaderResources(ReliefShadowSlot, 1, reliefShadow.GetAddressOf());
-    context->PSSetShaderResources(StrandHairSlot, 1, strandHair.GetAddressOf());
+    context->PSSetShaderResources(StrandHairSlot, 1, strandHair.record.GetAddressOf());
+    context->PSSetShaderResources(StrandDensitySlot, 2, strandDensity.data());
     context->PSSetConstantBuffers(OptionsSlot, 1, optionsBuffer.GetAddressOf());
     if constexpr (DevTools)
     {
@@ -324,7 +328,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
                 game_shadow::draw(device.Get(), context, call, static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
 
             context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
-            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, strandHair != nullptr);
+            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
         }
     }
 
@@ -336,6 +340,9 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
     context->PSSetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
     context->PSSetShaderResources(StrandHairSlot, 1, gameStrandView.GetAddressOf());
+    context->PSSetShaderResources(StrandDensitySlot, 2, gameDensity.data());
+    for (auto* view : gameDensity)
+        if (view) view->Release();
     context->PSSetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     if (composition.softShadows) logOnce("Shadows: the sun pass draws with soft shadows.");
     if (rayTraced) logOnce("Shadows: the sun pass draws with ray-traced shadows.");
