@@ -703,7 +703,7 @@ void addWisps(Groom& groom, const Vec3& tie, const WispSettings& settings)
     const auto reach = [&](std::uint32_t s) { return length(sub(groom.points[tipOf(s)], tie)); };
     std::vector<std::uint32_t> ends;
     for (std::uint32_t s = 0; s < groom.strands.size(); ++s)
-        if (groom.strands[s].pointCount > 2 && isInPonytail(groom, groom.strands[s], tie)) ends.push_back(s);
+        if (groom.strands[s].pointCount > 2 && isInPonytail(groom, groom.strands[s], tie) && length(sub(groom.points[groom.strands[s].firstPoint], tie)) < 0.065f) ends.push_back(s);
     // The further half: a wisp leaves the end, not the side.
     std::ranges::sort(ends, std::ranges::greater{}, reach);
     ends.resize(ends.size() / 2);

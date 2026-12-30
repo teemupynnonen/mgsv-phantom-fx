@@ -31,6 +31,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -59,6 +60,8 @@ constexpr UvBox SnakeHorn[]{{{0.37f, 0.145f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}
 // Above and in front of this is his forehead.
 constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
+// His hairband, which the game models as a ring.
+constexpr Band SnakeBand{.middle = {0.0f, 0.452f, -0.0987f}, .axis = {0.0f, -0.284f, -0.959f}, .wide = 0.0086f, .high = 0.0070f};
 constexpr Vec3 SnakeSkull{0.0f, 0.49f, -0.01f}; // Its middle
 // His loose hair: the ponytail, what hangs over the nape, and the wisps over the forehead.
 enum LooseGroup : std::uint32_t
@@ -299,6 +302,15 @@ bool isTailCore(const ModelPart& part)
     return part.role == scene_description::MeshRole::Solid && part.baseTexture == SnakeHeadTexture && static_cast<std::size_t>(behind) * 2 > part.vertices.size();
 }
 
+// How many of the core's first indices are the hairband's, which stays.
+std::uint32_t bandIndicesOf(const ModelPart& core)
+{
+    std::uint32_t count = 0;
+    while (count + 2 < core.indices.size() && std::ranges::all_of(std::span(core.indices).subspan(count, 3), [&](auto index) { return distanceOf(core.vertices[index], SnakeBand.middle) < 0.016f; }))
+        count += 3;
+    return count;
+}
+
 // `model` with ribbons of `hair` in its hair cards' place, on the head's bone; the ponytail on one more, past the model's own,
 // which placeSwing sets. The rest sways too little to show in a shadow.
 std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair, std::uint32_t headBone)
@@ -308,7 +320,9 @@ std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair
     traced->isReplacing = true;
     traced->bones = model.bones + 1;
     std::size_t next = 0;
-    std::erase_if(traced->parts, [](const ModelPart& part) { return isTailCore(part); });
+    for (auto& part : traced->parts)
+        if (isTailCore(part)) part.indices.resize(bandIndicesOf(part));
+    std::erase_if(traced->parts, [](const ModelPart& part) { return isTailCore(part) && part.indices.empty(); });
     for (auto& part : traced->parts)
     {
         if (part.role != scene_description::MeshRole::Hair) continue;
@@ -326,7 +340,7 @@ std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair
         part.weights.clear();
         for (const Vec3& p : mesh.positions)
         {
-            const auto hanging = static_cast<std::uint32_t>(std::lround(std::clamp((SnakeTie[2] - p[2]) / 0.02f, 0.0f, 1.0f) * 255));
+            const auto hanging = static_cast<std::uint32_t>(std::lround((p[1] < SnakeTie[1] + 0.02f ? std::clamp((SnakeTie[2] - p[2]) / 0.02f, 0.0f, 1.0f) : 0.0f) * 255));
             part.weights.push_back((255 - hanging) | hanging << 8);
         }
     }
@@ -475,6 +489,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         plant(fringe, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
         const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight};
+        trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
         combBack(groom, painted, comb);
         // Where the scalp still shows, more, until it does not.
         for (int pass = 0; pass < 4; ++pass)
@@ -487,6 +502,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             combBack(filled, painted, comb);
             append(groom, std::move(filled));
         }
+
+        tieUp(groom, SnakeTie, SnakeBand);
 
         const auto strays = takeFringe(groom, painted, headPoints, SnakeForehead);
         log(std::format("Strand hair: {} strands over the forehead, {} strays left out.", fringeCount, strays.strands.size()));
@@ -512,9 +529,6 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         return Result::Failed;
     }
 
-    std::vector<bool> isTail;
-    for (const Strand& strand : groom.strands) isTail.push_back(isInPonytail(groom, strand, SnakeTie));
-    trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
     addWisps(groom, SnakeTie);
     std::vector<Loose> loose(groom.strands.size());
     for (std::size_t s = 0; s < groom.strands.size(); ++s)
@@ -529,10 +543,12 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             return Loose::Never;
         };
         if (s >= fringeFirst) loose[s] = {.group = Fringe, .from = 0};
-        else if (isTail[s])
+        else if (isInPonytail(groom, strand, SnakeTie))
         {
-            const float tied = std::min(passes(2, SnakeTie[2]), static_cast<float>(strand.pointCount - 2));
-            loose[s] = {.group = Tail, .from = tied, .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
+            // From where it passes the tie: the back of the head reaches as far back.
+            const auto nearest = std::ranges::min_element(points, points + strand.pointCount, {}, [](const Vec3& p) { return distanceOf(p, SnakeBand.middle); }) - points;
+            const auto tied = std::min<std::ptrdiff_t>(nearest, strand.pointCount - 2);
+            loose[s] = {.group = Tail, .from = static_cast<float>(tied), .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
         }
         // What runs from the nape up to the tie is held at both ends.
         else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never && points[strand.pointCount - 1][1] < SnakeFreeHeight) loose[s] = {.group = Nape, .from = freed};
@@ -608,8 +624,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     for (const ModelPart* part : paintedParts)
         if (isTailCore(*part))
         {
-            cards.push_back({part->firstIndex, part->indexCount, -1, true});
-            log(std::format("Strand hair: mesh {} is the ponytail's core, left out.", part->mesh));
+            cards.push_back({part->firstIndex, part->indexCount, -1, true, bandIndicesOf(*part)});
+            log(std::format("Strand hair: mesh {} is the ponytail's core, left out but for the {} triangles of the hairband.", part->mesh, cards.back().keptIndices / 3));
         }
 
     SimulationSettings simulationSettings;

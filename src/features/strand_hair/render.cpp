@@ -233,7 +233,13 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         UINT indexOffset{};
         context->IAGetIndexBuffer(indices.GetAddressOf(), &indexFormat, &indexOffset);
         // Any shader may draw it, so its index range alone could be another model's.
-        if (card->isSolid) return indices && indices.Get() == cardIndices.load(std::memory_order_relaxed);
+        if (card->isSolid)
+        {
+            if (!indices || indices.Get() != cardIndices.load(std::memory_order_relaxed)) return false;
+
+            if (card->keptIndices) context->DrawIndexed(card->keptIndices, call.first, call.vertexOffset);
+            return true;
+        }
 
         const auto name = game_shaders::pixelShaderNameOf(shader.object());
         const bool isGBuffer = name.starts_with("fox3ddf_hair"), isVelocity = name.starts_with("GBufferMaskedVelocity");

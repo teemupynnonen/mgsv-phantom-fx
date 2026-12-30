@@ -18,7 +18,21 @@ struct CombSettings
     float sideHeight{0.006f};                   // What hair over the ears stands off at the most
     std::uint64_t seed{0x9216D5D98979FB1Bull};
 };
-// Lays `hair` at the back flat over the scalp, which `sites`' roots mark, and runs it to the tie; what hangs beside the
-// neck still hangs, and the front keeps its own paths.
+// Lays `hair` at the back flat over the scalp, which `sites`' roots mark, and runs it through the tie and out along the
+// ponytail's own hairs, which stay as they are; what hangs beside the neck still hangs, and the front keeps its own paths.
 void combBack(Groom& hair, const Groom& sites, const CombSettings& settings);
+
+// The hairband: a ring the hair goes through.
+struct Band
+{
+    Vec3 middle{}, axis{};       // The axis out along the ponytail
+    float wide{}, high{};        // Half its opening, metres
+    float bare{0.004f};          // To either side of its middle the hair runs straight, and leaves it to be seen
+    float before{0.022f}, after{0.016f}; // Metres over which the hair draws in to it, and fans out behind it
+    std::uint32_t pointsPerStrand{24};   // Of what goes through: it bends more than other hair
+    std::uint64_t seed{0x2FFD72DBD01ADFB7ull};
+};
+// Draws all that reaches the tie in through the band, and lets it fan out into the ponytail behind. The head's hair about the
+// band lies lower than it, or would bury it.
+void tieUp(Groom& hair, const Vec3& tie, const Band& band);
 }

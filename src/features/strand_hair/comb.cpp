@@ -3,7 +3,9 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <iterator>
 #include <numbers>
+#include <span>
 #include <utility>
 #include <vector>
 
@@ -126,6 +128,54 @@ private:
     Vec3 middle{};
     std::array<float, Cells> reaches{};
 };
+
+// The ponytail's own hairs from the tie on, which those that come off the head follow.
+std::vector<std::vector<Vec3>> leadsOf(const Groom& hair, const Vec3& tie)
+{
+    constexpr float Apart = 0.004f, Shortest = 0.06f;
+    std::vector<std::vector<Vec3>> leads;
+    for (const Strand& strand : hair.strands)
+    {
+        if (!isInPonytail(hair, strand, tie)) continue;
+
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const auto start = std::ranges::min_element(points, {}, [&](const Vec3& p) { return length(minus(p, tie)); }) - points.begin();
+        if (length(minus(points[start], tie)) > 0.024f) continue;
+
+        std::vector<Vec3> lead{points[start]};
+        for (auto i = static_cast<std::size_t>(start); i + 1 < points.size(); ++i)
+        {
+            const float far = length(minus(points[i + 1], points[i]));
+            const int steps = std::max(1, static_cast<int>(std::lround(far / Apart)));
+            for (int k = 1; k <= steps; ++k) lead.push_back(between(points[i], points[i + 1], static_cast<float>(k) / static_cast<float>(steps)));
+        }
+        if (lead.size() >= static_cast<std::size_t>(Shortest / Apart)) leads.push_back(std::move(lead));
+    }
+
+    // Not the strays: one that many follow is a tuft.
+    for (const std::size_t place : {std::size_t{5}, std::size_t{12}})
+    {
+        Vec3 middle{};
+        for (const auto& lead : leads) middle = plus(middle, scaled(lead[place], 1 / static_cast<float>(leads.size())));
+        std::ranges::sort(leads, {}, [&](const auto& lead) { return length(minus(lead[place], middle)); });
+        leads.resize(leads.size() - leads.size() / 8);
+    }
+    return leads;
+}
+
+// Points evenly along `path`.
+void spread(std::span<const Vec3> path, std::span<Vec3> points)
+{
+    std::vector<float> traced(path.size());
+    for (std::size_t i = 1; i < path.size(); ++i) traced[i] = traced[i - 1] + length(minus(path[i], path[i - 1]));
+    std::size_t step = 1;
+    for (std::size_t i = 0; path.size() > 1 && i < points.size(); ++i)
+    {
+        const float at = traced.back() * static_cast<float>(i) / static_cast<float>(points.size() - 1);
+        while (step + 1 < path.size() && traced[step] < at) ++step;
+        points[i] = between(path[step - 1], path[step], std::clamp((at - traced[step - 1]) / std::max(traced[step] - traced[step - 1], 1e-9f), 0.0f, 1.0f));
+    }
+}
 }
 
 void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
@@ -136,12 +186,24 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
     const auto backness = [](const Vec3& p) { return smooth((0.01f - p[2]) / 0.055f); };
     const auto flat = [](const Vec3& way, const Vec3& normal) { return normalized(minus(way, scaled(normal, dot(way, normal))), way); };
     std::uint64_t random = settings.seed;
-    std::array<Vec3, Steps + 1> path;
-    std::array<float, Steps + 1> traced;
-    std::vector<Vec3> own;
+    const auto leads = leadsOf(hair, settings.tie);
+    std::vector<std::pair<float, std::size_t>> near;
+    std::vector<Vec3> own, path;
     for (const Strand& strand : hair.strands)
     {
-        if (strand.pointCount < 2 || isInPonytail(hair, strand, settings.tie)) continue;
+        if (strand.pointCount < 2) continue;
+
+        // The game's cards have a tuft standing off the tie, that falls less than the ponytail: its hairs lie down with the ponytail's.
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        if (!leads.empty() && points.front()[2] < settings.tie[2] && length(minus(points.front(), settings.tie)) < 0.035f
+            && points.front()[1] - points.back()[1] < 0.4f * length(minus(points.back(), points.front())))
+        {
+            spread(leads[std::min(leads.size() - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(leads.size())))], points);
+            continue;
+        }
+        if (isInPonytail(hair, strand, settings.tie) && length(minus(hair.points[strand.firstPoint], settings.tie)) < 0.065f) continue;
+        // Rooted out on the ponytail: too short to be told by its tip.
+        if (hair.points[strand.firstPoint][2] < settings.tie[2] - 0.004f && hair.points[strand.firstPoint][1] < settings.tie[1] + 0.02f) continue;
 
         const auto first = hair.points.begin() + strand.firstPoint;
         own.assign(first, first + strand.pointCount);
@@ -152,10 +214,10 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
         float ownLength = 0;
         for (std::size_t i = 1; i < own.size(); ++i) ownLength += length(minus(own[i], own[i - 1]));
 
-        // Most of it reaches the tie; the rest ends on the way there, under what lies over it.
+        // Most of it runs through the tie; the rest ends on the way there, under what lies over it.
         const float tied = length(minus(settings.tie, root));
-        const bool isShort = unitRandom(random) > 0.7f;
-        const float wanted = std::min(0.19f, tied * (isShort ? 0.45f + 0.5f * unitRandom(random) : 1.15f));
+        const bool isShort = unitRandom(random) > 0.7f && tied > 0.04f;
+        const float wanted = std::min(0.24f, tied * (isShort ? 0.4f + 0.4f * unitRandom(random) : 1.4f));
         const float whole = ownLength + (hangs ? 0 : (wanted - ownLength) * backness(root));
         // Neighbours lie as one lock: each lock at its own height, and leaning its own way.
         std::uint64_t lock = settings.seed;
@@ -166,13 +228,12 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
         const float standsOff = isLoose ? settings.looseLeast + (settings.looseMost - settings.looseLeast) * unitRandom(random) : 0;
         const float stop = 0.003f + 0.007f * unitRandom(random);
 
-        path[0] = root;
-        traced[0] = 0;
+        path.assign(1, root);
+        bool isTied = false;
         Vec3 direction = normalized(minus(own[1], own[0]), {0, -1, 0});
-        int count = 1;
-        for (; count <= Steps; ++count)
+        for (int count = 1; count <= Steps; ++count)
         {
-            const Vec3& at = path[count - 1];
+            const Vec3 at = path.back();
             const float share = static_cast<float>(count) / Steps;
             const float place = std::min(last, share * last * whole / std::max(ownLength, 1e-4f));
             const auto segment = std::min(static_cast<std::size_t>(place), own.size() - 2);
@@ -183,7 +244,10 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
             const float back = backness(at);
             const Vec3 toTie = minus(settings.tie, at);
             const float left = length(toTie);
-            if (!hangs && back > 0.5f && left < stop) break;
+            // Level with the tie counts too: what passes beside it would circle it, and stand up over it.
+            const bool isPast = at[2] < settings.tie[2];
+            isTied = !hangs && !isShort && !leads.empty() && back > 0.5f && (left < 0.026f || isPast);
+            if (isTied || (!hangs && back > 0.5f && (left < stop || isPast))) break;
 
             Vec3 aim = flat(toTie, normal);
             if (hangs) aim = normalized(plus(scaled(ownWay, 0.55f), scaled(flat({0, -1, -0.15f}, normal), 0.45f)), ownWay);
@@ -207,20 +271,125 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
             const float height = ownHeight * (1 - back) + layered * back;
             const float isFree = hangs ? smooth((settings.free + 0.005f - next[1]) / 0.03f) : 0;
             next = plus(next, scaled(normal, (height - scalp.heightOf(next)) * back * (1 - 0.75f * isFree) * 0.6f));
-            path[count] = between(there, next, back);
-            traced[count] = traced[count - 1] + length(minus(path[count], path[count - 1]));
+            path.push_back(between(there, next, back));
+        }
+        if (isTied)
+        {
+            // Out along one of the nearest of the ponytail's hairs, each to an end of its own: ending together they make a rim.
+            near.clear();
+            for (std::size_t i = 0; i < leads.size(); ++i) near.push_back({length(minus(leads[i][0], path.back())), i});
+            const auto taken = std::min<std::size_t>(12, near.size());
+            std::ranges::partial_sort(near, near.begin() + static_cast<std::ptrdiff_t>(taken));
+            const auto& lead = leads[near[std::min(taken - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(taken)))].second];
+            const std::size_t joint = path.size(), end = std::min(lead.size(), static_cast<std::size_t>(6 + unitRandom(random) * 11));
+            for (std::size_t i = 3; i < end; ++i) path.push_back(lead[i]);
+            for (int pass = 0; pass < 12; ++pass)
+                for (std::size_t i = joint > 6 ? joint - 6 : 1; i < std::min(joint + 6, path.size() - 1); ++i)
+                    path[i] = plus(scaled(path[i], 0.5f), scaled(plus(path[i - 1], path[i + 1]), 0.25f));
+        }
+        spread(path, std::span(hair.points).subspan(strand.firstPoint, strand.pointCount));
+    }
+}
+
+void tieUp(Groom& hair, const Vec3& tie, const Band& band)
+{
+    constexpr int CurveSteps = 8;
+    const Vec3 up = normalized(cross(band.axis, {1, 0, 0}), {0, 1, 0});
+    const auto past = [&](const Vec3& p) { return dot(minus(p, band.middle), band.axis); };
+    // Down under the band's edge near it, less so further off.
+    const auto pressed = [&](const Vec3& p) {
+        constexpr float Under = 0.0008f, Slope = 0.25f, Softness = 0.0005f;
+        const Vec3 off = minus(p, band.middle);
+        const float height = dot(off, band.axis), out = length(minus(off, scaled(band.axis, height)));
+        const float most = Slope * std::max(0.0f, out - 1.6f * band.wide) - Under, room = (most - height) / Softness;
+        // Hair at several heights stays so, only closer.
+        return room > 8 ? p : plus(p, scaled(band.axis, most - Softness * std::log1p(std::exp(room)) - height));
+    };
+    const auto isNear = [&](const Vec3& p) { return length(minus(p, band.middle)) < 0.05f; };
+    // From the last of `path` to `to`, leaving along `leaving` and arriving along `arriving`.
+    const auto curve = [](std::vector<Vec3>& path, const Vec3& to, const Vec3& leaving, const Vec3& arriving) {
+        const Vec3 from = path.back();
+        const float far = length(minus(to, from));
+        for (int i = 1; i <= CurveSteps; ++i)
+        {
+            const float t = static_cast<float>(i) / CurveSteps, t2 = t * t, t3 = t2 * t;
+            path.push_back(plus(plus(scaled(from, 2 * t3 - 3 * t2 + 1), scaled(to, 3 * t2 - 2 * t3)),
+                plus(scaled(leaving, (t3 - 2 * t2 + t) * far), scaled(arriving, (t3 - t2) * far))));
+        }
+    };
+
+    const auto looks = looksOf(hair);
+    std::uint64_t random = band.seed;
+    std::vector<Vec3> points, before, after;
+    std::vector<Look> tiedLooks;
+    for (Strand& strand : hair.strands)
+    {
+        const std::span own = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const std::span ownLooks = std::span(looks).subspan(strand.firstPoint, strand.pointCount);
+        const bool isTied = own.size() > 1
+            && (isInPonytail(hair, strand, tie) || std::ranges::any_of(own, [&](const Vec3& p) { return length(minus(p, band.middle)) < 0.9f * band.before; }));
+        const auto first = static_cast<std::uint32_t>(points.size());
+        if (!isTied)
+        {
+            std::ranges::transform(own, std::back_inserter(points), [&](const Vec3& p) { return isNear(p) ? pressed(p) : p; });
+            tiedLooks.insert(tiedLooks.end(), ownLooks.begin(), ownLooks.end());
+            strand.firstPoint = first;
+            continue;
         }
 
-        // Its points evenly along that.
-        const float total = traced[count - 1];
-        int step = 1;
-        for (std::uint32_t i = 0; count > 1 && i < strand.pointCount; ++i)
+        // What it has on the head, and what it has of the ponytail; between them the band decides.
+        std::size_t held = 0;
+        const bool isOfHead = past(own[0]) < 0.002f;
+        while (isOfHead && held < own.size() && past(own[held]) < 0.012f && length(minus(own[held], band.middle)) > band.before) ++held;
+        if (held == 0 && past(own[0]) < -0.004f) held = 1;
+        std::size_t out = held;
+        while (out < own.size() && past(own[out]) < band.after) ++out;
+
+        // Its place in the band is on the side it comes from.
+        const Vec3 side = minus(held ? own[held - 1] : out < own.size() ? own[out] : own.back(), band.middle);
+        const float angle = std::atan2(dot(side, up), side[0]), chance = unitRandom(random), share = held ? 0.7f + 0.3f * chance : std::sqrt(chance);
+        const Vec3 slot = plus(band.middle, plus(Vec3{std::cos(angle) * share * band.wide, 0, 0}, scaled(up, std::sin(angle) * share * band.high)));
+        const Vec3 in = minus(slot, scaled(band.axis, band.bare)), through = plus(slot, scaled(band.axis, band.bare));
+
+        before.assign(own.begin(), own.begin() + static_cast<std::ptrdiff_t>(held));
+        if (held == 0) before.assign({minus(in, scaled(band.axis, 0.002f)), in});
+        else curve(before, in, held > 1 ? normalized(minus(own[held - 1], own[held - 2]), band.axis) : normalized(minus(in, own[0]), band.axis), band.axis);
+        after.assign(1, through);
+        if (out == own.size()) after.push_back(plus(through, scaled(band.axis, 0.004f)));
+        else
         {
-            const float at = total * static_cast<float>(i) / last;
-            while (step + 1 < count && traced[step] < at) ++step;
-            const float part = std::clamp((at - traced[step - 1]) / std::max(traced[step] - traced[step - 1], 1e-9f), 0.0f, 1.0f);
-            hair.points[strand.firstPoint + i] = between(path[step - 1], path[step], part);
+            curve(after, own[out], band.axis, out + 1 < own.size() ? normalized(minus(own[out + 1], own[out]), band.axis) : normalized(minus(own[out], through), band.axis));
+            after.insert(after.end(), own.begin() + static_cast<std::ptrdiff_t>(out) + 1, own.end());
         }
+
+        for (Vec3& p : before)
+            if (held && isNear(p)) p = pressed(p);
+
+        const auto measured = [](std::span<const Vec3> path) {
+            float far = 0;
+            for (std::size_t i = 1; i < path.size(); ++i) far += length(minus(path[i], path[i - 1]));
+            return far;
+        };
+        // One point at either side of the band: a segment elsewhere would cut the corner and come out through it.
+        const float there = measured(before), whole = there + measured(after);
+        const std::uint32_t last = band.pointsPerStrand - 1;
+        const std::uint32_t pinned = std::clamp(static_cast<std::uint32_t>(std::lround(there / whole * static_cast<float>(last))), 1u, last - 2);
+        points.resize(points.size() + band.pointsPerStrand);
+        const std::span made = std::span(points).subspan(first);
+        spread(before, made.first(pinned + 1));
+        spread(after, made.subspan(pinned + 1));
+        for (std::uint32_t i = 0; i <= last; ++i)
+        {
+            const float at = static_cast<float>(i) / static_cast<float>(last) * static_cast<float>(own.size() - 1);
+            const auto below = std::min(static_cast<std::size_t>(at), own.size() - 2);
+            const float t = at - static_cast<float>(below);
+            const Look &a = ownLooks[below], &b = ownLooks[below + 1];
+            tiedLooks.push_back({between(a.color, b.color, t), {a.uv[0] + (b.uv[0] - a.uv[0]) * t, a.uv[1] + (b.uv[1] - a.uv[1]) * t}, between(a.normal, b.normal, t)});
+        }
+        strand.firstPoint = first;
+        strand.pointCount = band.pointsPerStrand;
     }
+    hair.points = std::move(points);
+    hair.looks = std::move(tiedLooks);
 }
 }

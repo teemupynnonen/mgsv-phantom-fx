@@ -303,25 +303,88 @@ void combsTheBack()
                 hair.points.push_back({out[0] * off, out[1] * off - 0.004f * static_cast<float>(i), out[2] * off});
             }
         }
+    for (int n = 0; n < 40; ++n)
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        const float turn = static_cast<float>(n) * 0.157f;
+        for (int i = 0; i < 12; ++i) hair.points.push_back({0.012f * std::cos(turn), -0.02f + 0.012f * std::sin(turn) - 0.0005f * static_cast<float>(i * i), -0.09f - 0.007f * static_cast<float>(i)});
+    }
     const auto before = hair.points;
     combBack(hair, sites, {.tie = Tie, .free = -0.05f, .loose = 0});
     const auto far = [](const Vec3& a, const Vec3& b) { return std::hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); };
     int back = 0, tied = 0;
-    for (const Strand& strand : hair.strands)
+    for (std::uint32_t s = 0; s < hair.strands.size(); ++s)
     {
+        const Strand& strand = hair.strands[s];
         const Vec3& root = before[strand.firstPoint];
+        if (s >= hair.strands.size() - 40)
+        {
+            expect(hair.points[strand.firstPoint + 11] == before[strand.firstPoint + 11], "The ponytail stays as it is.");
+            continue;
+        }
         if (root[2] > 0.02f && before[strand.firstPoint + 11][2] > 0.06f)
             expect(far(hair.points[strand.firstPoint + 11], before[strand.firstPoint + 11]) < 1e-5f, "The front keeps its own paths.");
         if (root[2] > -0.05f) continue;
         ++back;
         for (std::uint32_t i = 0; i < 12; ++i)
         {
-            const float height = far(hair.points[strand.firstPoint + i], {}) - Head;
+            const Vec3& p = hair.points[strand.firstPoint + i];
+            if (far(p, Tie) < 0.035f || p[2] < Tie[2] - 0.003f) break;
+            const float height = far(p, {}) - Head;
             expect(height > -0.002f && height < 0.011f, "The back lies flat over the head.");
         }
-        tied += far(hair.points[strand.firstPoint + 11], Tie) < 0.02f;
+        tied += isInPonytail(hair, strand, Tie);
     }
-    expect(back > 20 && tied * 2 > back, "Most of it runs to the tie.");
+    expect(back > 20 && tied * 2 > back, "Most of it runs through the tie into the ponytail.");
+}
+
+void tiesTheHairThroughTheBand()
+{
+    const Vec3 Tie{0, 0, -0.1f};
+    const Band band{.middle = Tie, .axis = {0, 0, -1}, .wide = 0.009f, .high = 0.008f};
+    Groom hair;
+    const auto add = [&](auto pointAt) {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        for (int i = 0; i < 12; ++i) hair.points.push_back(pointAt(static_cast<float>(i) / 11));
+    };
+    for (int n = 0; n < 40; ++n)
+    {
+        const float turn = static_cast<float>(n) * 0.157f, x = std::cos(turn), y = std::sin(turn);
+        // Off the head, wide of the tie, and on into the ponytail; and the ponytail's own, which start behind it.
+        add([&](float t) { return Vec3{x * (0.08f - 0.06f * std::min(1.0f, 2 * t)), y * (0.08f - 0.06f * std::min(1.0f, 2 * t)) - 0.03f * t, -0.04f - 0.12f * t}; });
+        add([&](float t) { return Vec3{x * 0.02f, y * 0.02f - 0.04f * t, -0.105f - 0.06f * t}; });
+    }
+    add([](float t) { return Vec3{0.08f, 0.05f - 0.05f * t, 0.02f}; });
+    const Groom before = hair;
+    tieUp(hair, Tie, band);
+    expect(hair.looks.size() == hair.points.size(), "Every point still has its look.");
+    for (std::size_t s = 0; s < hair.strands.size(); ++s)
+    {
+        const Strand &strand = hair.strands[s], &old = before.strands[s];
+        const Vec3* points = hair.points.data() + strand.firstPoint;
+        if (s + 1 == hair.strands.size())
+        {
+            expect(std::equal(points, points + 12, before.points.data() + old.firstPoint), "Hair away from the tie stays as it is.");
+            continue;
+        }
+        if (s % 2 == 0) expect(points[0] == before.points[old.firstPoint], "A root stays where it grows.");
+        for (std::uint32_t i = 0; s % 2 == 0 && i < strand.pointCount; ++i)
+        {
+            const float out = std::hypot(points[i][0], points[i][1]);
+            expect(points[i][2] - Tie[2] > 0.0005f || points[i][2] - Tie[2] < -0.0035f || out < 0.0095f || out > 0.015f, "Nothing about the band covers it.");
+        }
+        float crossed = 1; // How far from the middle it last passes the band's plane
+        for (std::uint32_t i = 1; i < strand.pointCount; ++i)
+        {
+            const Vec3 &a = points[i - 1], &b = points[i];
+            if (a[2] < Tie[2] || b[2] > Tie[2]) continue;
+            const float t = (a[2] - Tie[2]) / std::max(a[2] - b[2], 1e-9f);
+            crossed = std::hypot(a[0] + (b[0] - a[0]) * t, a[1] + (b[1] - a[1]) * t);
+        }
+        expect(crossed < 0.0095f, "All of the ponytail comes through the band.");
+        const Vec3 &tip = points[strand.pointCount - 1], &oldTip = before.points[old.firstPoint + 11];
+        expect(std::hypot(tip[0] - oldTip[0], tip[1] - oldTip[1], tip[2] - oldTip[2]) < 1e-4f, "Its tips stay where they were.");
+    }
 }
 
 void plantsRootsAndTakesTheFringe()
@@ -623,6 +686,7 @@ int main()
         trimsThePonytail();
         letsWispsOutOfThePonytail();
         combsTheBack();
+        tiesTheHairThroughTheBand();
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();

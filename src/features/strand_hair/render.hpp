@@ -33,7 +33,8 @@ struct Card
 {
     std::uint32_t firstIndex{}, indexCount{};
     int headSlot{-1};
-    bool isSolid{}; // Not hair, but hidden by it: never drawn while the strands are
+    bool isSolid{}; // Not hair, but hidden by it: not drawn while the strands are
+    std::uint32_t keptIndices{}; // Of a solid one, its first indices that are drawn all the same
 };
 
 // The render thread: the strands to draw, and the cards they stand in for.
