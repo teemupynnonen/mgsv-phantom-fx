@@ -19,12 +19,6 @@ cbuffer Strands : register(b8)
     float g_VolumeCell;   // Metres
     uint3 g_VolumeSize;
     uint g_PointCount;
-    uint g_Pieces; // That a segment is drawn in, along the curve through its strand's points
-};
-
-struct Position
-{
-    float3 now, last; // In the head's space
 };
 
 struct Point
@@ -36,7 +30,7 @@ struct Point
     uint uv;     // Its place on the cards' textures, 16 bits each; all bits set: none
 };
 
-StructuredBuffer<Position> g_Positions : register(t0);
+StructuredBuffer<float3> g_Positions : register(t0); // In the head's space
 StructuredBuffer<Point> g_Points : register(t1);
 
 float3 Posed(float3 p, uint firstRow)

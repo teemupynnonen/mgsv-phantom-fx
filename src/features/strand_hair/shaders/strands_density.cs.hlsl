@@ -37,12 +37,15 @@ void main(uint index : SV_DispatchThreadID)
         }
     }
     if (index >= g_PointCount || g_Points[index].shape & 0x20000) return;
+    // One strand in four stands for the others: the sums are smoothed over far more than lies between them.
+    const uint StandsFor = 4;
+    if (g_Points[index].color >> 24 >= 256 / StandsFor) return;
 
     // The area the piece of strand up to the next point covers, seen from any side, over the volume it is in.
     const uint shape = g_Points[index].shape;
-    const float3 from = g_Positions[index].now, to = g_Positions[index + 1].now;
+    const float3 from = g_Positions[index], to = g_Positions[index + 1];
     const float width = 2 * (shape >> 18 & 0xFF) / 255.0 * g_WidestRadius * (shape & 1 << 26 ? g_HairsPerStrand : 1);
-    const float area = distance(from, to) * width * 0.785;
+    const float area = distance(from, to) * width * 0.785 * StandsFor;
     const uint steps = clamp(uint(ceil(distance(from, to) / g_VolumeCell)), 1, 8);
     for (uint i = 0; i < steps; ++i)
         Add(lerp(from, to, (i + 0.5) / steps), area / steps / (g_VolumeCell * g_VolumeCell * g_VolumeCell));

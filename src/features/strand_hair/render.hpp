@@ -46,8 +46,8 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
 void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points);
 // Instead of it, a frame that has no newer points: they stand still in the motion vectors.
 void keepPoints(ID3D11DeviceContext* immediate);
-// From the camera to the head, in metres: near, more hairs are drawn along each strand.
-void setDistance(float metres) noexcept;
+// How wide a pixel is at the head, in metres: near, more hairs are drawn along each strand, and rounder.
+void setPixelWidth(float metres) noexcept;
 // A draw owner, on the game's recording threads.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 

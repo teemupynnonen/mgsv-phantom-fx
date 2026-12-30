@@ -1,9 +1,8 @@
-// A camera-facing ribbon for each segment of a strand, six vertices each and no vertex buffer. Both passes run this
-// one shader, so the motion vectors' depth is the G-buffer's to the bit.
+// A camera-facing ribbon along each strand, two corners at each of its stations (stations.hpp) and no vertex buffer.
 #include "strands_common.hlsli"
 #include "strand_points.hlsli"
 
-StructuredBuffer<uint> g_Segments : register(t2); // Each segment's first point, and in the highest 8 bits which of the hairs along its strand it is of
+StructuredBuffer<float3> g_LastPositions : register(t2);
 
 float4 Hashed(uint n)
 {
@@ -43,15 +42,16 @@ float3 Bytes(uint packed)
     return float3(packed & 0xFF, (packed >> 8) & 0xFF, (packed >> 16) & 0xFF);
 }
 
-Interpolants main(uint vertex : SV_VertexID)
+// `corner` is an index of render.cpp's: the point in the highest bits, then 2 bits of thirds of the way to the next one, 3 of which of
+// the hairs along its strand it is, and the ribbon's side.
+Interpolants main(uint corner : SV_VertexID)
 {
-    static const uint2 Corners[6] = {uint2(0, 0), uint2(1, 0), uint2(0, 1), uint2(0, 1), uint2(1, 0), uint2(1, 1)}; // End, side
-    const uint2 corner = Corners[vertex % 6];
-    const uint piece = vertex / 6;
-    const uint segment = g_Segments[piece / g_Pieces];
-    const uint hairNumber = segment >> 24;
-    const uint index = segment & 0xFFFFFF;
-    const float t = float(piece % g_Pieces + corner.x) / g_Pieces;
+    const float side = corner & 1 ? 1 : -1;
+    const uint hairNumber = corner >> 1 & 7;
+    const uint at_ = corner >> 6;
+    const bool isEnd = g_Points[at_].shape & 0x20000;
+    const uint index = isEnd ? at_ - 1 : at_;
+    const float t = isEnd ? 1 : (corner >> 4 & 3) / 3.0;
     const Point found = g_Points[index], following = g_Points[index + 1];
     const float from = (found.shape & 0xFFFF) / 65535.0, stride = (following.shape & 0xFFFF) / 65535.0 - from;
     const float fraction = from + stride * t;
@@ -61,8 +61,8 @@ Interpolants main(uint vertex : SV_VertexID)
     const float4 random = Hashed(hair), other = Hashed(hair + 131071);
     const uint4 about = uint4(index - (found.shape & 0x10000 ? 0 : 1), index, index + 1, index + (following.shape & 0x20000 ? 1 : 2));
     float3 way, lastWay;
-    const float3 now = Curve(g_Positions[about.x].now, g_Positions[about.y].now, g_Positions[about.z].now, g_Positions[about.w].now, t, way);
-    const float3 last = Curve(g_Positions[about.x].last, g_Positions[about.y].last, g_Positions[about.z].last, g_Positions[about.w].last, t, lastWay);
+    const float3 now = Curve(g_Positions[about.x], g_Positions[about.y], g_Positions[about.z], g_Positions[about.w], t, way);
+    const float3 last = Curve(g_LastPositions[about.x], g_LastPositions[about.y], g_LastPositions[about.z], g_LastPositions[about.w], t, lastWay);
     const float3 offset = isHeadHair ? Aside(now, random, other, fraction) : 0;
     const float3 inHead = now + offset;
     float3 view = ViewOf(inHead);
@@ -88,7 +88,7 @@ Interpolants main(uint vertex : SV_VertexID)
     // Of the several hairs to a strand the same number is left as of one.
     const float place = isHeadHair ? random.w : (found.color >> 24) / 255.0;
     const bool isKept = place <= max(rootRadius / headRadius, isHeadHair ? g_LeastShare : 0.4);
-    const float3 aside = across * (max(radius, leastRadius) * (corner.y ? 1.0 : -1.0));
+    const float3 aside = across * (max(radius, leastRadius) * side);
     view += aside;
 
     Interpolants output = (Interpolants)0;
@@ -115,14 +115,6 @@ Interpolants main(uint vertex : SV_VertexID)
     output.fade = g_Object[8].w;
     output.isOnSkin = !isHeadHair;
     output.lean = random.y + other.z - 1;
-
-    // The last frame's place, as the game's own velocity shader works it out.
-    output.current = output.position.xyw;
-    const float4 lastPosed = float4(Posed(last + offset, 96), 1);
-    const float4 lastWorld = float4(dot(g_Scene[12], lastPosed), dot(g_Scene[13], lastPosed), dot(g_Scene[14], lastPosed), dot(g_Scene[15], lastPosed));
-    output.previous = float3(dot(g_Scene[16], lastWorld), dot(g_Scene[17], lastWorld), dot(g_Scene[19], lastWorld));
-    // The ribbon's width, taken as unchanged.
-    const float4 center = float4(view - aside, 1);
-    output.previous.xy += (output.current.xy - float2(dot(g_Scene[4], center), dot(g_Scene[5], center)));
+    output.sway = now - last;
     return output;
 }

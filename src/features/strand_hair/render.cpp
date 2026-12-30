@@ -2,10 +2,12 @@
 #include "features/strand_hair/render.hpp"
 
 #include "d3d11_helpers.hpp"
+#include "features/strand_hair/stations.hpp"
 #include "features/strand_hair/strand_hair_shaders.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
 #include "passes/relief_target.hpp"
+#include "performance.hpp"
 #include "phantom_fx_settings.hpp"
 #include "ui_redirect.hpp"
 
@@ -17,7 +19,6 @@
 #include <format>
 #include <memory>
 #include <mutex>
-#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -33,11 +34,6 @@ constexpr UINT Views = 3;
 constexpr std::uint64_t StaleMilliseconds = 500;
 
 // strands_vs.hlsl's.
-struct Position
-{
-    Vec3 now, last;
-};
-
 struct Point
 {
     std::uint32_t color, shape, normal, uv;
@@ -52,10 +48,9 @@ struct Constants
     Vec3 volumeLeast;
     float volumeCell;
     std::array<std::uint32_t, 3> volumeSize;
-    std::uint32_t pointCount, pieces;
-    std::array<std::uint32_t, 3> unused;
+    std::uint32_t pointCount;
 };
-static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 80);
+static_assert(sizeof(Point) == 16 && sizeof(Constants) == 64);
 
 // How dense the hair is about the head (shaders/strands_density.cs.hlsl).
 struct Density
@@ -65,15 +60,20 @@ struct Density
     ComPtr<ID3D11ShaderResourceView> sums, fromView, view;
 };
 
+struct IndexRange
+{
+    UINT first{}, count{};
+};
+
 struct Hair
 {
     std::vector<Card> cards;
     std::size_t drawing{}; // The card whose draws draw the strands
-    std::array<UINT, 3> vertices{}; // To draw far, midway and near
-    ComPtr<ID3D11VertexShader> vertex;
+    std::array<IndexRange, 4> ribbons; // To draw far, midway, near and close up
+    ComPtr<ID3D11Buffer> corners;
+    ComPtr<ID3D11VertexShader> vertex, motionVertex;
     ComPtr<ID3D11PixelShader> gBuffer, velocity;
-    std::array<ComPtr<ID3D11Buffer>, 3> constants; // As the vertices
-    ComPtr<ID3D11Buffer> positions;
+    ComPtr<ID3D11Buffer> constants, positions, lastPositions;
     std::array<ComPtr<ID3D11ShaderResourceView>, Views> views;
     std::array<std::uint32_t, 3> volumeSize{};
     std::uint32_t pointCount{};
@@ -82,8 +82,7 @@ struct Hair
 
 std::mutex mutex;
 std::shared_ptr<const Hair> current;
-std::vector<Position> uploaded; // The render thread's, as isMoving
-bool isMoving{};
+bool isMoving{}; // The render thread's
 std::atomic<std::uint64_t> pointsAt{};
 std::atomic<bool> showsStrands{true};
 std::atomic<std::size_t> nearness{};
@@ -95,7 +94,13 @@ DrawTarget record; // shaders/strand_record.hlsli
 std::atomic<std::uint64_t> presents{}, recordedAt{~0ull};
 
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
-constexpr std::array<std::uint32_t, 3> PiecesAt{1, 2, 3}; // Of a segment, far, midway and near: its corners show only near
+// Far, midway, near and close up: how many hairs are drawn to a strand, and how far off its curve a ribbon may run, in metres.
+constexpr std::array<std::uint32_t, 4> HairsAt{1, 3, 4, 6};
+constexpr std::array ToleranceAt{0.0008f, 0.0003f, 0.00015f, 0.00008f};
+constexpr std::array WidestPixelAt{0.0032f, 0.0012f, 0.0005f}; // Each is drawn down to that, in metres at the head
+constexpr std::uint32_t CutStrip = ~0u;
+// Of the strands, however far the hair is; shaders/strands_vs.hlsl thins them so near by.
+constexpr float LeastShare = 0.55f, LeastBeardShare = 0.4f;
 constexpr float VolumeCell = 0.004f, VolumeMargin = 0.08f; // Metres; the margin is for hair that swings
 
 // The G-buffer with the strands' record as its fourth target, until this goes out of scope.
@@ -114,9 +119,10 @@ public:
         context->GetDevice(device.GetAddressOf());
         const auto [width, height] = sizeOf(targets[0]);
         std::lock_guard lock(recordMutex);
-        const auto* was = record.texture.Get();
         ensureDrawTarget(device.Get(), record, width, height, DXGI_FORMAT_R32G32B32A32_UINT, "Creating the strands' record");
-        if (record.texture.Get() != was)
+        // Each frame's first draw: what an earlier one left would lend its motion to what is there now.
+        const std::uint64_t now = presents.load(std::memory_order_relaxed);
+        if (recordedAt.exchange(now, std::memory_order_relaxed) != now)
         {
             constexpr float none[4]{};
             context->ClearRenderTargetView(record.target.Get(), none);
@@ -124,7 +130,6 @@ public:
         target = record.target;
         targets[3] = target.Get();
         context->OMSetRenderTargets(4, targets.data(), bound);
-        recordedAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
     }
 
     ~WithRecord()
@@ -166,6 +171,18 @@ ComPtr<ID3D11ShaderResourceView> structured(ID3D11Device* device, const std::vec
     check(device->CreateShaderResourceView(buffer.Get(), nullptr, view.GetAddressOf()), "Viewing a hair strand buffer");
     if (kept) *kept = buffer;
     return view;
+}
+
+// Whether strands_vs.hlsl keeps a hair at its least share: its Hashed's fourth number, or a beard hair's place.
+bool isKeptFar(const Point& root, std::uint32_t hairNumber)
+{
+    if (!(root.shape & 1u << 26)) return static_cast<float>(root.color >> 24) / 255 <= LeastBeardShare;
+
+    std::uint32_t hash = (((root.color >> 24) | (root.shape >> 27 << 8)) * 8 + hairNumber) * 214013u + 2531011u;
+    hash ^= hash >> 16;
+    hash *= 2246822519u;
+    hash ^= hash >> 13;
+    return static_cast<float>(hash & 0xFFFF) / 65535 <= LeastShare;
 }
 
 Density densityOf(ID3D11Device* device, const std::array<std::uint32_t, 3>& size)
@@ -253,11 +270,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     if (groom.points.size() >= 1u << 24) throw std::runtime_error("the groom has too many points");
 
     std::vector<Point> points(groom.points.size());
-    std::vector<std::uint32_t> segments;
-    std::vector<Position> positions;
-    positions.reserve(groom.points.size());
-    for (const Vec3& p : groom.points) positions.push_back({p, p});
-    Constants constants{.headSlot = static_cast<std::uint32_t>(drawing->headSlot), .widestRadius = WidestRadius, .tipShare = 0.35f, .leastShare = 0.55f};
+    Constants constants{.headSlot = static_cast<std::uint32_t>(drawing->headSlot), .widestRadius = WidestRadius, .tipShare = 0.35f, .leastShare = LeastShare};
     // The middle of the hair's extent, however much denser the beard is.
     for (int axis = 0; axis < 3; ++axis)
     {
@@ -309,20 +322,37 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
             points[index] = {color, i * 65535 / (strand.pointCount - 1) | (i == 0 ? 0x10000u : 0u) | (isLast ? 0x20000u : 0u) | radius | (strand.drawnHairs > 1 ? 1u << 26 : 0u) | mixed >> 3 << 27, facing, place};
         }
     }
-    // Every strand's first hair, then every second one: a shorter draw has fewer hairs, not fewer strands.
-    constexpr std::array<std::uint32_t, 3> HairsAt{1, 3, 6};
-    for (std::uint32_t hairNumber = 0, step = 0; step < HairsAt.size(); ++step)
+    std::vector<std::uint32_t> corners;
+    for (std::size_t level = 0; level < HairsAt.size(); ++level)
     {
-        for (; hairNumber < HairsAt[step]; ++hairNumber)
-            for (const Strand& strand : groom.strands)
-                for (std::uint32_t i = 0; hairNumber < strand.drawnHairs && i + 1 < strand.pointCount; ++i)
-                    segments.push_back((strand.firstPoint + i) | hairNumber << 24);
-        hair->vertices[step] = static_cast<UINT>(segments.size() * 6 * PiecesAt[step]);
+        const auto first = static_cast<UINT>(corners.size());
+        for (const Strand& strand : groom.strands)
+        {
+            if (strand.pointCount < 2 || std::size_t{strand.firstPoint} + strand.pointCount > points.size()) continue;
+            const auto stations = stationsOf(std::span(groom.points).subspan(strand.firstPoint, strand.pointCount), ToleranceAt[level]);
+            for (std::uint32_t hairNumber = 0; hairNumber < std::min(strand.drawnHairs, HairsAt[level]); ++hairNumber)
+            {
+                // Near by it goes by how wide a pixel is, so the shader leaves them out.
+                if (level < 2 && !isKeptFar(points[strand.firstPoint], hairNumber)) continue;
+
+                for (const std::uint32_t station : stations)
+                {
+                    const std::uint32_t corner = (strand.firstPoint + station / StationsPerSegment) << 6 | station % StationsPerSegment << 4 | hairNumber << 1;
+                    corners.push_back(corner | 1);
+                    corners.push_back(corner);
+                }
+                corners.push_back(CutStrip);
+            }
+        }
+        hair->ribbons[level] = {first, static_cast<UINT>(corners.size()) - first};
     }
-    if (segments.empty()) throw std::runtime_error("the groom has no strands");
+    if (corners.empty()) throw std::runtime_error("the groom has no strands");
+    log(std::format("Strand hair: {}, {}, {} and {} thousand ribbon corners far, midway, near and close up.", hair->ribbons[0].count / 1000, hair->ribbons[1].count / 1000,
+        hair->ribbons[2].count / 1000, hair->ribbons[3].count / 1000));
 
     hair->cards = std::move(cards);
     hair->vertex = vertexShader(device, shaders::Vertex, "Creating the strands' vertex shader");
+    hair->motionVertex = vertexShader(device, shaders::MotionVertex, "Creating the strands' motion vertex shader");
     hair->gBuffer = pixelShader(device, shaders::GBuffer, "Creating the strands' G-buffer shader");
     hair->velocity = pixelShader(device, shaders::Velocity, "Creating the strands' velocity shader");
     D3D11_BUFFER_DESC desc{};
@@ -330,17 +360,16 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     const D3D11_SUBRESOURCE_DATA data{.pSysMem = &constants};
-    for (std::size_t i = 0; i < PiecesAt.size(); ++i)
-    {
-        constants.pieces = PiecesAt[i];
-        check(device->CreateBuffer(&desc, &data, hair->constants[i].GetAddressOf()), "Creating the strands' constants");
-    }
-    hair->views = {structured(device, positions, &hair->positions), structured(device, points), structured(device, segments)};
+    check(device->CreateBuffer(&desc, &data, hair->constants.GetAddressOf()), "Creating the strands' constants");
+    desc.ByteWidth = static_cast<UINT>(corners.size() * sizeof(corners[0]));
+    desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
+    const D3D11_SUBRESOURCE_DATA cornerData{.pSysMem = corners.data()};
+    check(device->CreateBuffer(&desc, &cornerData, hair->corners.GetAddressOf()), "Creating the strands' ribbons");
+    hair->views = {structured(device, groom.points, &hair->positions), structured(device, points), structured(device, groom.points, &hair->lastPositions)};
     hair->volumeSize = constants.volumeSize;
     hair->pointCount = constants.pointCount;
     hair->density = densityOf(device, constants.volumeSize);
 
-    uploaded = std::move(positions);
     std::lock_guard lock(mutex);
     current = std::move(hair);
 }
@@ -352,10 +381,10 @@ void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points)
         std::lock_guard lock(mutex);
         hair = current;
     }
-    if (!hair || points.size() != uploaded.size()) return;
+    if (!hair || points.size() != hair->pointCount) return;
 
-    for (std::size_t i = 0; i < points.size(); ++i) uploaded[i] = {points[i], uploaded[i].now};
-    immediate->UpdateSubresource(hair->positions.Get(), 0, nullptr, uploaded.data(), 0, 0);
+    immediate->CopyResource(hair->lastPositions.Get(), hair->positions.Get());
+    immediate->UpdateSubresource(hair->positions.Get(), 0, nullptr, points.data(), 0, 0);
     pointsAt.store(GetTickCount64(), std::memory_order_relaxed);
     isMoving = true;
 }
@@ -364,10 +393,9 @@ void keepPoints(ID3D11DeviceContext* immediate)
 {
     if (!std::exchange(isMoving, false)) return;
 
-    std::vector<Vec3> points(uploaded.size());
-    std::ranges::transform(uploaded, points.begin(), &Position::now);
-    setPoints(immediate, points);
-    isMoving = false;
+    pointsAt.store(GetTickCount64(), std::memory_order_relaxed);
+    std::lock_guard lock(mutex);
+    if (current) immediate->CopyResource(current->lastPositions.Get(), current->positions.Get());
 }
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
@@ -412,10 +440,22 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             return true;
         }
 
+        // The G-buffer's draw left the motion of what it drew.
+        ComPtr<ID3D11ShaderResourceView> motion;
+        if (isVelocity)
+        {
+            ComPtr<ID3D11RenderTargetView> target;
+            context->OMGetRenderTargets(1, target.GetAddressOf(), nullptr);
+            const auto [width, height] = sizeOf(target.Get());
+            motion = drawn(width, height).record;
+            if (!motion) return true;
+        }
+
         ComPtr<ID3D11VertexShader> gameVertex;
         ComPtr<ID3D11PixelShader> gamePixel;
         ComPtr<ID3D11InputLayout> gameLayout;
         ComPtr<ID3D11Buffer> gameConstants;
+        ComPtr<ID3D11ShaderResourceView> gameTexture;
         D3D11_PRIMITIVE_TOPOLOGY gameTopology{};
         std::array<ID3D11ShaderResourceView*, Views> gameViews{}, views{};
         context->VSGetShader(gameVertex.GetAddressOf(), nullptr, nullptr);
@@ -424,21 +464,39 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->IAGetPrimitiveTopology(&gameTopology);
         context->VSGetConstantBuffers(ConstantsSlot, 1, gameConstants.GetAddressOf());
         context->VSGetShaderResources(0, Views, gameViews.data());
+        context->PSGetShaderResources(0, 1, gameTexture.GetAddressOf());
         std::ranges::transform(hair->views, views.begin(), [](const auto& view) { return view.Get(); });
 
-        context->VSSetShader(hair->vertex.Get(), nullptr, 0);
-        context->PSSetShader(isVelocity ? hair->velocity.Get() : hair->gBuffer.Get(), nullptr, 0);
         context->IASetInputLayout(nullptr);
-        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
-        const std::size_t detail = nearness.load(std::memory_order_relaxed);
-        context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants[detail].GetAddressOf());
-        context->VSSetShaderResources(0, Views, views.data());
+        context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLESTRIP);
+        context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants.GetAddressOf());
+        if (isVelocity)
         {
-            std::optional<WithRecord> recording;
-            if (isLitDraw && recording.emplace(context)) measure(context, *hair);
-            context->Draw(hair->vertices[detail], 0);
+            const performance::Timed timed(context, performance::Pass::StrandVelocity);
+            context->VSSetShader(hair->motionVertex.Get(), nullptr, 0);
+            context->PSSetShader(hair->velocity.Get(), nullptr, 0);
+            context->PSSetShaderResources(0, 1, motion.GetAddressOf());
+            context->Draw(4, 0);
+        }
+        else
+        {
+            const WithRecord recording(context);
+            if (recording)
+            {
+                const performance::Timed timed(context, performance::Pass::StrandDensity);
+                measure(context, *hair);
+            }
+            const performance::Timed timed(context, performance::Pass::StrandHair);
+            context->VSSetShader(hair->vertex.Get(), nullptr, 0);
+            context->PSSetShader(hair->gBuffer.Get(), nullptr, 0);
+            context->VSSetShaderResources(0, Views, views.data());
+            context->IASetIndexBuffer(hair->corners.Get(), DXGI_FORMAT_R32_UINT, 0);
+            const auto& ribbons = hair->ribbons[nearness.load(std::memory_order_relaxed)];
+            context->DrawIndexed(ribbons.count, ribbons.first, 0);
         }
 
+        context->IASetIndexBuffer(indices.Get(), indexFormat, indexOffset);
+        context->PSSetShaderResources(0, 1, gameTexture.GetAddressOf());
         context->VSSetShaderResources(0, Views, gameViews.data());
         context->VSSetConstantBuffers(ConstantsSlot, 1, gameConstants.GetAddressOf());
         context->IASetPrimitiveTopology(gameTopology);
@@ -476,9 +534,9 @@ void present() noexcept
     presents.fetch_add(1, std::memory_order_relaxed);
 }
 
-void setDistance(float metres) noexcept
+void setPixelWidth(float metres) noexcept
 {
-    nearness = metres < 1.5f ? 2 : metres < 4 ? 1 : 0;
+    nearness = static_cast<std::size_t>(std::ranges::count_if(WidestPixelAt, [metres](float widest) { return metres < widest; }));
 }
 
 void configure(const Configuration& configuration) noexcept

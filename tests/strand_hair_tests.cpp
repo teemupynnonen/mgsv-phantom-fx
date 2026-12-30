@@ -4,6 +4,7 @@
 #include "features/strand_hair/guides.hpp"
 #include "features/strand_hair/painted.hpp"
 #include "features/strand_hair/shading.hpp"
+#include "features/strand_hair/stations.hpp"
 
 #include <algorithm>
 #include <array>
@@ -11,6 +12,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iostream>
 #include <sstream>
 #include <stdexcept>
@@ -401,6 +403,26 @@ void combsTheSides()
             const float height = std::hypot(p[0], p[1], p[2]) - Head;
             expect(height > -0.002f && height < 0.012f, "Locks lie over the hair, not in the head or off it.");
         }
+}
+
+void putsStationsWhereAHairBends()
+{
+    // Straight, then round a quarter of a circle.
+    std::vector<Vec3> bent;
+    for (int i = 0; i < 6; ++i) bent.push_back({0, 0.01f * static_cast<float>(i - 5), 0});
+    for (int i = 1; i <= 6; ++i) bent.push_back({0.02f * (1 - std::cos(0.2618f * static_cast<float>(i))), 0.02f * std::sin(0.2618f * static_cast<float>(i)), 0});
+    const auto end = static_cast<std::uint32_t>(bent.size() - 1) * StationsPerSegment;
+    const auto fine = stationsOf(bent, 0.00004f), coarse = stationsOf(bent, 0.0008f);
+    for (const auto& stations : {fine, coarse})
+    {
+        expect(stations.front() == 0 && stations.back() == end, "A ribbon runs from the root to the tip.");
+        expect(std::ranges::adjacent_find(stations, std::greater_equal{}) == stations.end(), "Its stations follow each other.");
+    }
+    const auto before = [](const std::vector<std::uint32_t>& stations, std::uint32_t bend) { return std::ranges::count_if(stations, [bend](std::uint32_t s) { return s < bend; }); };
+    const auto straight = before(fine, 4 * StationsPerSegment), round = static_cast<std::ptrdiff_t>(fine.size()) - before(fine, 6 * StationsPerSegment);
+    expect(straight <= 2 && round >= 6, "They lie where it bends.");
+    expect(coarse.size() < fine.size() && fine.size() < end, "Fewer do from far away.");
+    expect(stationsOf(std::vector<Vec3>{{0, 0, 0}, {0, 1, 0}}, 0.001f) == std::vector<std::uint32_t>{0, 3}, "Two points are one piece.");
 }
 
 void roundsSharpTurns()
@@ -826,6 +848,7 @@ int main()
         combsTheBack();
         combsTheSides();
         roundsSharpTurns();
+        putsStationsWhereAHairBends();
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();

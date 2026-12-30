@@ -1256,6 +1256,15 @@ dividing by zero.
     The strands' shadow rays leave from the strand itself (`ShadowRayStart`), and a beard's hairs take no light through the face
     they lie on (`HairOffSkin`). The
     lamps with ray-traced lights and traced light off, beams and the sky still light the strands from the G-buffer, as the cards.
+  - They are drawn once. The game's velocity draw would draw them all again, so it is one quad instead, about the hair's box
+    (`shaders/strands_velocity_ps.hlsl`): it works each pixel's motion out from the depth and the sway the G-buffer draw left in the
+    record. The G-buffer draw cannot store the motion itself, as the game sets the last frame's matrices for its velocity draws alone.
+    Checked against drawing them again in the same frame, the head shaken and the camera turned: 98.9% of the pixels within one step
+    of 255, 3 at most.
+  - Their ribbons have corners only where a hair bends (`stations.*`), in four levels by how wide a pixel is at the head, two indices
+    a station; the hairs never kept far away are not in the index buffer.
+  - Cost on an Intel Core Ultra X7 358H's graphics at 1440x810, with the head 0.4, 2.5 and 6 m away (2026-12-30): 6.2, 1.9 and
+    1.4 ms, from 37.9, 15.6 and 7.1. perf files name the passes `StrandDensity`, `StrandHair` and `StrandVelocity`.
 
 ### Sun movement
 

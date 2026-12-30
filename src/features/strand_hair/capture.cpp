@@ -30,6 +30,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <numeric>
 #include <optional>
 #include <span>
 #include <string>
@@ -111,6 +112,13 @@ bool finished{};
 std::unordered_set<std::uint64_t> loggedHairModels;
 std::shared_ptr<const Model> tracedModel; // Snake's with strands in place of its cards, for the ray-traced scene
 
+// What a step came to, beside the points.
+struct Stepped
+{
+    bool isSound{}; // Else the simulation blew up
+    std::array<float, 2> swing{}; // Radians the ponytail as a whole hangs off its rest: up, and to the side
+};
+
 struct Live
 {
     std::unique_ptr<Simulation> simulation;
@@ -124,7 +132,7 @@ struct Live
     Vec3 headAt{};
     float heading{}, unfelt{}; // Radians: where the head faces, and how far it turned without the hair feeling it
     std::vector<Vec3> swayed; // The guides' points, eased
-    float swing[2]{}; // Radians the ponytail as a whole hangs off its rest: up, and to the side
+    std::array<float, 2> swing{}; // Stepped's, of the last step
     std::vector<Vec3> rest;
     // The strands past the simulated ones, a beard's: carried by the face's bones, each by its root's.
     struct Carried
@@ -134,10 +142,10 @@ struct Live
     };
     std::vector<Carried> carried;
     std::array<std::vector<std::uint32_t>, LooseGroups> tips; // The loose strands' last points
-    std::vector<Vec3> lastPoints;
+    std::array<std::vector<Vec3>, LooseGroups> lastTips;
     std::vector<Vec3> points; // The last step's
     // The step that runs beside the frame. The simulation is its alone until it is done; last, so it is waited for first.
-    std::future<double> step;
+    std::future<Stepped> step;
 };
 std::unique_ptr<Live> live;
 
@@ -156,7 +164,7 @@ constexpr float OriginMetres = 200.0f;
 struct Report
 {
     std::uint32_t steps{}, teleports{}, late{};
-    double milliseconds{}, mostMilliseconds{};
+    double milliseconds{}, mostMilliseconds{}, simulating{};
     float mostSway{}, meanSway{}, mostMeanSway{}, wideSway{}, headPath{};
     std::array<float, LooseGroups> tipSway{}, tipJump{}; // The most, averaged over the group; the jump is from step to step
 };
@@ -768,31 +776,25 @@ void placeSwing(std::span<scene_description::CharacterInstance> characters)
     }
 }
 
-// The points the last step came to, handed to the renderer.
-void finishStep(ID3D11DeviceContext* immediate)
+// Looks over the points a step came to, on its thread; `lastTips` are the last step's.
+Stepped reviewed(const Live& hair, std::array<std::vector<Vec3>, LooseGroups>& lastTips)
 {
-    const double milliseconds = live->step.get();
-    const auto& points = live->points;
-    // The head hair only: the beard goes with the jaw.
-    std::vector<float> sways(live->carried.empty() ? points.size() : live->carried.front().firstPoint);
-    float sum = 0; // Keeps a NaN, which a maximum drops
-    for (std::size_t i = 0; i < sways.size(); ++i) sum += sways[i] = distanceOf(points[i], live->rest[i]);
-    const float most = std::ranges::max(sways);
-    // A simulation that blew up starts again from the groom.
-    if (!std::isfinite(sum) || most > 1.0f)
-    {
-        live->simulation->teleport();
-        live->swayed.clear();
-        return;
-    }
-    render::setPoints(immediate, points);
+    // The guides', which all the others follow.
+    const auto& guides = hair.guides->groom().points;
+    for (std::size_t i = 0; i < guides.size(); ++i)
+        if (!(distanceOf(hair.swayed[i], guides[i]) <= 1.0f)) return {}; // Nor a NaN
+
+    const auto& points = hair.points;
+    // The head hair only: the beard goes with the jaw. One point in some tells the report as much as all of them.
+    constexpr std::size_t Sampled = 31;
+    std::vector<float> sways;
+    for (std::size_t i = 0; i < (hair.carried.empty() ? points.size() : hair.carried.front().firstPoint); i += Sampled) sways.push_back(distanceOf(points[i], hair.rest[i]));
+    const float sum = std::accumulate(sways.begin(), sways.end(), 0.0f), most = std::ranges::max(sways);
 
     const auto wide = sways.begin() + static_cast<std::ptrdiff_t>(sways.size() * 95 / 100);
     std::ranges::nth_element(sways, wide);
     std::lock_guard lock(reportMutex);
     ++report.steps;
-    report.milliseconds += milliseconds;
-    report.mostMilliseconds = std::max(report.mostMilliseconds, milliseconds);
     report.meanSway = sum / static_cast<float>(sways.size());
     report.mostMeanSway = std::max(report.mostMeanSway, report.meanSway);
     report.wideSway = *wide;
@@ -800,30 +802,51 @@ void finishStep(ID3D11DeviceContext* immediate)
     for (std::size_t group = 0; group < LooseGroups; ++group)
     {
         float sway = 0, jump = 0;
-        for (const std::uint32_t i : live->tips[group])
+        auto& last = lastTips[group];
+        const bool hasLast = !last.empty();
+        last.resize(hair.tips[group].size());
+        for (std::size_t n = 0; n < last.size(); ++n)
         {
-            sway += distanceOf(points[i], live->rest[i]);
-            if (!live->lastPoints.empty()) jump += distanceOf(points[i], live->lastPoints[i]);
+            const std::uint32_t i = hair.tips[group][n];
+            sway += distanceOf(points[i], hair.rest[i]);
+            if (hasLast) jump += distanceOf(points[i], last[n]);
+            last[n] = points[i];
         }
-        const float count = static_cast<float>(std::max<std::size_t>(1, live->tips[group].size()));
+        const float count = static_cast<float>(std::max<std::size_t>(1, hair.tips[group].size()));
         report.tipSway[group] = std::max(report.tipSway[group], sway / count);
         report.tipJump[group] = std::max(report.tipJump[group], jump / count);
     }
-    if (!live->tips[Tail].empty())
+    Stepped stepped{.isSound = true};
+    if (!hair.tips[Tail].empty())
     {
         Vec3 now{}, then{};
-        for (const std::uint32_t i : live->tips[Tail])
+        for (const std::uint32_t i : hair.tips[Tail])
             for (int axis = 0; axis < 3; ++axis)
             {
-                now[axis] += (points[i][axis] - SnakeTie[axis]) / static_cast<float>(live->tips[Tail].size());
-                then[axis] += (live->rest[i][axis] - SnakeTie[axis]) / static_cast<float>(live->tips[Tail].size());
+                now[axis] += (points[i][axis] - SnakeTie[axis]) / static_cast<float>(hair.tips[Tail].size());
+                then[axis] += (hair.rest[i][axis] - SnakeTie[axis]) / static_cast<float>(hair.tips[Tail].size());
             }
         const auto up = [](const Vec3& p) { return std::atan2(p[1], std::hypot(p[0], p[2])); };
         const auto aside = [](const Vec3& p) { return std::atan2(p[0], -p[2]); };
-        live->swing[0] = up(now) - up(then);
-        live->swing[1] = aside(now) - aside(then);
+        stepped.swing[0] = up(now) - up(then);
+        stepped.swing[1] = aside(now) - aside(then);
     }
-    live->lastPoints = points;
+    return stepped;
+}
+
+// The points the last step came to, handed to the renderer.
+void finishStep(ID3D11DeviceContext* immediate)
+{
+    const Stepped stepped = live->step.get();
+    // A simulation that blew up starts again from the groom.
+    if (!stepped.isSound)
+    {
+        live->simulation->teleport();
+        live->swayed.clear();
+        return;
+    }
+    live->swing = stepped.swing;
+    render::setPoints(immediate, live->points);
 }
 }
 
@@ -901,7 +924,8 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
                 return;
             }
             finishStep(immediate);
-            render::setDistance(distanceOf({chosen->transform[3], chosen->transform[7] + 1.6f, chosen->transform[11]}, {camera.eye[0], camera.eye[1], camera.eye[2]}));
+            const float metres = distanceOf({chosen->transform[3], chosen->transform[7] + 1.6f, chosen->transform[11]}, {camera.eye[0], camera.eye[1], camera.eye[2]});
+            render::setPixelWidth(metres * 2 * std::abs(camera.projectionParam[1]) / std::max(camera.height, 1.0f));
         }
 
         const auto now = std::chrono::steady_clock::now();
@@ -975,6 +999,7 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
         live->step = std::async(std::launch::async, [step = live.get(), deltaTime, head, joints = std::move(joints)]() mutable {
             const auto start = std::chrono::steady_clock::now();
             step->simulation->update(deltaTime, joints);
+            const auto afterSimulating = std::chrono::steady_clock::now();
             const auto simulated = step->simulation->localPoints();
             if (step->swayed.size() != simulated.size()) step->swayed = step->guides->groom().points;
             const float taken = 1 - std::exp(-deltaTime / SwaySeconds);
@@ -982,7 +1007,14 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
                 for (int axis = 0; axis < 3; ++axis) step->swayed[i][axis] += (simulated[i][axis] - step->swayed[i][axis]) * taken;
             step->guides->follow(step->swayed, step->points);
             carry(*step, head, joints);
-            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+            const Stepped stepped = reviewed(*step, step->lastTips);
+            const auto milliseconds = [&](auto until) { return std::chrono::duration<double, std::milli>(until - start).count(); };
+            const double whole = milliseconds(std::chrono::steady_clock::now());
+            std::lock_guard lock(reportMutex);
+            report.milliseconds += whole;
+            report.mostMilliseconds = std::max(report.mostMilliseconds, whole);
+            report.simulating += milliseconds(afterSimulating);
+            return stepped;
         });
     }
     catch (const std::exception& error)
@@ -996,10 +1028,10 @@ std::string takeReport()
 {
     std::lock_guard lock(reportMutex);
     const Report taken = std::exchange(report, {});
-    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most), {} frames without a new one, {} teleports; the head moved {:.3f} m; "
+    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most, {:.2f} of them simulating), {} frames without a new one, {} teleports; the head moved {:.3f} m; "
                        "off the groom now {:.1f} mm on average (95% within {:.1f}), {:.1f} at the most moved, one point {:.1f}; "
                        "tips at the most, and from one step to the next: the ponytail's {:.2f} {:.2f}, the nape's {:.2f} {:.2f}, the forehead's {:.2f} {:.2f}",
-        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.late, taken.teleports, taken.headPath,
+        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.steps ? taken.simulating / taken.steps : 0, taken.late, taken.teleports, taken.headPath,
         taken.meanSway * 1000, taken.wideSway * 1000, taken.mostMeanSway * 1000, taken.mostSway * 1000,
         taken.tipSway[0] * 1000, taken.tipJump[0] * 1000, taken.tipSway[1] * 1000, taken.tipJump[1] * 1000, taken.tipSway[2] * 1000,
         taken.tipJump[2] * 1000);

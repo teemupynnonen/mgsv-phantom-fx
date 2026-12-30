@@ -76,6 +76,7 @@ Targets main(Interpolants input)
     strand.color = input.color <= 0.04045 ? input.color / 12.92 : pow((input.color + 0.055) / 1.055, 2.4);
     strand.lean = input.lean;
     strand.isOnSkin = input.isOnSkin;
+    strand.sway = input.sway;
     output.strand = PackStrand(strand, input.position.z);
     return output;
 }
