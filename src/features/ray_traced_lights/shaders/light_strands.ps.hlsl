@@ -85,6 +85,6 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, out fl
     const float3 toLight = offset / max(lightDistance, 1e-4);
     const float crossed = HairCrossed(g_Density, g_DensityFromView, g_LinearClamp, at, toLight, lightDistance);
     const float3 reaching = Reaching(at, toLight, lightDistance);
-    diffuse = float4(reaching * g_Light[8].y * HairDiffuse(strand.along, normal, toLight, strand.color, crossed), 0);
-    specular = float4(reaching * g_Light[8].x * HairShine(strand, normalize(-at), toLight, crossed), 0);
+    diffuse = float4(reaching * g_Light[8].y * HairDiffuse(strand, normal, toLight, crossed), 0);
+    specular = float4(reaching * g_Light[8].x * HairShine(strand, normal, normalize(-at), toLight, crossed), 0);
 }

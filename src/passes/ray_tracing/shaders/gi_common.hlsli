@@ -1316,6 +1316,9 @@ PixelSurface PixelSurfaceAt(uint2 pixel, float3 position, float3 gbufferNormal)
     // Mother Base, 2026-11-05). For the same reason the plane is no other pixel's surface (IsStandIn).
     if (IsSeaPixel(pixel)) return surface;
 
+    // A strand is its own point: the search took the skin behind it, or another strand (ShadowRayStart).
+    if (g_IsFromStrands) return surface;
+
     // Only the stretch around the depth's point: the game hides what comes between the camera and the player
     // (a bush the camera backs into) and the scene keeps it. Searched from the eye, the ray stopped on its
     // leaves and the pixels behind them left from the depth's point, inside the coarser rock behind for some:

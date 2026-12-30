@@ -425,8 +425,8 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
         if (ReadStrand(g_StrandHair.Load(int3(position.xy, 0)), depth, strand))
         {
             const float crossed = HairCrossed(g_StrandDensity, g_StrandDensityFromView, g_samplerLinear_Clamp, viewPosition, lightDirection, 1);
-            specular = lightColor.xyz * HairShine(strand, toEye, lightDirection, crossed);
-            diffuse = lightColor.xyz * HairDiffuse(strand.along, normal, lightDirection, strand.color, crossed);
+            specular = lightColor.xyz * HairShine(strand, normal, toEye, lightDirection, crossed);
+            diffuse = lightColor.xyz * HairDiffuse(strand, normal, lightDirection, crossed);
             specularShadow = shadow; // No floor: hair in the shade does not shine
         }
     }

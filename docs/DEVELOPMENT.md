@@ -1252,7 +1252,9 @@ dividing by zero.
     ponytail lit from behind; from a strand's pixel (the pack's normal alpha 0) they now pass hair and stop at the rest.
   - The lamps light the strands so too (`light_strands.ps.hlsl`), before the game's shader, and leave it none of their light there;
     with traced light, which skips the strands' pixels, they are drawn again on the strands alone. Each lamp has its own shadow on
-    them, a bit a pixel (`strand_lamps.hlsl`): by the lamps' one share, a lamp behind the head shone through it onto the beard. The
+    them, a bit a pixel (`strand_lamps.hlsl`): by the lamps' one share, a lamp behind the head shone through it onto the beard.
+    The strands' shadow rays leave from the strand itself (`ShadowRayStart`), and a beard's hairs take no light through the face
+    they lie on (`HairOffSkin`). The
     lamps with ray-traced lights and traced light off, beams and the sky still light the strands from the G-buffer, as the cards.
 
 ### Sun movement

@@ -7,6 +7,7 @@ struct Strand
     float3 along; // To the tip, in view space
     float3 color; // Linear, without what lies over it
     float lean;   // Of its highlight from its neighbours', -1 to 1
+    bool isOnSkin; // A beard's, which lies on the face
 };
 
 uint4 PackStrand(Strand strand, float depth)
@@ -16,7 +17,7 @@ uint4 PackStrand(Strand strand, float depth)
     const uint2 direction = uint2(round(saturate(folded * 0.5 + 0.5) * 65535));
     const uint3 color = uint3(round(sqrt(saturate(strand.color)) * 1023));
     const uint lean = uint(round(saturate(strand.lean * 0.5 + 0.5) * 255));
-    return uint4(asuint(depth), direction.x | direction.y << 16, color.x | color.y << 10 | color.z << 20, lean);
+    return uint4(asuint(depth), direction.x | direction.y << 16, color.x | color.y << 10 | color.z << 20, lean | (strand.isOnSkin ? 256 : 0));
 }
 
 // False where something else has been drawn since, or no strand at all: the depth is another.
@@ -28,7 +29,8 @@ bool ReadStrand(uint4 record, float depth, out Strand strand)
     strand.along = normalize(along);
     const float3 color = float3(record.z & 1023, record.z >> 10 & 1023, record.z >> 20 & 1023) / 1023.0;
     strand.color = max(color * color, 1e-4);
-    strand.lean = record.w / 255.0 * 2 - 1;
+    strand.lean = (record.w & 255) / 255.0 * 2 - 1;
+    strand.isOnSkin = record.w & 256;
     const float drawn = asfloat(record.x);
     return drawn > 0 && abs(drawn - depth) <= max(depth * 1e-4, 2e-7);
 }

@@ -12,6 +12,7 @@ static const float HairRoughness = 0.46;
 static const float SurfaceStrength = 0.25, ThroughStrength = 0.4, ReturnedStrength = 1.5, DiffuseStrength = 0.9;
 static const float ThroughAbsorption = 0.9; // 0.5 for a single hair
 static const float HairWrap = 0.4;          // How far round the head the light handed from hair to hair reaches
+static const float SkinWrap = 0.25;         // The same of a beard's hairs, round the face
 // Of the light, how much each hair it comes through on the way takes, whatever its colour and by its colour; and of the light the
 // hairs hand on, which finds its way round them.
 static const float HairStops = 0.08, HairTints = 0.05, HandedStops = 0.05, HandedTints = 0.04;
@@ -64,21 +65,28 @@ float3 HairPassed(float3 color, float crossed)
     return exp(-crossed * HairStops) * pow(color / max(color.r, max(color.g, color.b)), crossed * HairTints);
 }
 
+// A beard's hairs lie on the face, which keeps the light behind it from them: lit from every side, its edge glowed against a lamp.
+float HairOffSkin(Strand strand, float3 normal, float3 toLight)
+{
+    return strand.isOnSkin ? saturate((dot(normal, toLight) + SkinWrap) / (1 + SkinWrap)) : 1;
+}
+
 // The light a strand sends to the eye itself. The game's lights come over pi, as a matte surface sends them on.
-float3 HairShine(Strand strand, float3 toEye, float3 toLight, float crossed)
+float3 HairShine(Strand strand, float3 normal, float3 toEye, float3 toLight, float crossed)
 {
     const float lean = strand.lean * 0.05; // Radians
-    return HairPi * HairScattering(strand.along, toEye, toLight, strand.color, lean) * HairPassed(strand.color, crossed);
+    return HairPi * HairScattering(strand.along, toEye, toLight, strand.color, lean) * HairPassed(strand.color, crossed)
+        * HairOffSkin(strand, normal, toLight);
 }
 
 // The light handed on from hair to hair, which the albedo then colours: as much by how the hair as a whole faces the sun as by
 // each strand's own way.
-float3 HairDiffuse(float3 along, float3 normal, float3 toLight, float3 color, float crossed)
+float3 HairDiffuse(Strand strand, float3 normal, float3 toLight, float crossed)
 {
     const float whole = saturate((dot(normal, toLight) + HairWrap) / ((1 + HairWrap) * (1 + HairWrap)));
-    const float strand = 1 - abs(dot(along, toLight));
-    const float3 passed = exp(-crossed * HandedStops) * pow(color / max(color.r, max(color.g, color.b)), crossed * HandedTints);
-    return lerp(whole, strand, 0.33) * passed * DiffuseStrength;
+    const float own = 1 - abs(dot(strand.along, toLight));
+    const float3 passed = exp(-crossed * HandedStops) * pow(strand.color / max(strand.color.r, max(strand.color.g, strand.color.b)), crossed * HandedTints);
+    return lerp(whole, own, 0.33) * passed * DiffuseStrength * HairOffSkin(strand, normal, toLight);
 }
 
 #endif

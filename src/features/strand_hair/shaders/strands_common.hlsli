@@ -25,6 +25,7 @@ struct Interpolants
     float begun : TEXCOORD8;                    // Of the hair since its own start
     nointerpolation float fade : TEXCOORD1;
     nointerpolation float lean : TEXCOORD7;     // How far this hair's highlight lies from its neighbours', -1 to 1
+    nointerpolation uint isOnSkin : TEXCOORD9;  // A beard's
     float3 current : TEXCOORD2;                 // Clip x, y, w now and in the last frame, for the motion vectors
     float3 previous : TEXCOORD3;
 };
