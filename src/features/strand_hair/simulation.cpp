@@ -126,6 +126,7 @@ struct Simulation::Impl
         if (groom.points.empty() || groom.strands.empty()) throw std::runtime_error("Jolt hair needs at least one strand.");
 
         hairSettings = new J::HairSettings;
+        hairSettings->mMaxDeltaTime = settings.maxDeltaTime;
         hairSettings->mMaterials.push_back(makeMaterial());
         hairSettings->mInitialGravity = J::Vec3(0, -settings.gravity, 0);
         buildScalp(scalp);
@@ -289,6 +290,15 @@ struct Simulation::Impl
         colliders.push_back(physicsSystem.GetBodyInterface().CreateAndAddBody(body, J::EActivation::DontActivate));
     }
 };
+
+float takeTime(double& last, double now) noexcept
+{
+    constexpr double Step = 1.0 / J::HairSettings::cDefaultIterationsPerSecond;
+    if (now < last) last = now;
+    const double taken = std::floor((now - last) / Step + 1e-6) * Step;
+    last += taken;
+    return static_cast<float>(taken);
+}
 
 Simulation::Simulation(const Groom& groom, const ScalpMesh& scalp, const SimulationSettings& settings) : impl(std::make_unique<Impl>(groom, scalp, settings)) {}
 Simulation::~Simulation() = default;

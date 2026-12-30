@@ -9,6 +9,7 @@
 #include "features/strand_hair/painted.hpp"
 #include "features/strand_hair/render.hpp"
 #include "features/strand_hair/simulation.hpp"
+#include "game_loop.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
 #include "passes/ray_tracing/half_float.hpp"
@@ -128,7 +129,7 @@ struct Live
     Vec3 middle{}; // The head's, in the bind pose
     std::uint32_t headBone{};
     std::uint64_t character{};
-    std::chrono::steady_clock::time_point lastTick;
+    double steppedTo{}; // In the game's time
     // World places are taken from here, where floats are finer than at the map's coordinates.
     std::optional<Vec3> origin;
     Vec3 headAt{};
@@ -165,7 +166,7 @@ constexpr float OriginMetres = 200.0f;
 
 struct Report
 {
-    std::uint32_t steps{}, teleports{}, late{};
+    std::uint32_t steps{}, teleports{}, late{}, still{};
     double milliseconds{}, mostMilliseconds{}, simulating{};
     float mostSway{}, meanSway{}, mostMeanSway{}, wideSway{}, headPath{};
     std::array<float, LooseGroups> tipSway{}, tipJump{}; // The most, averaged over the group; the jump is from step to step
@@ -716,7 +717,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         const auto nearest = std::ranges::min_element(scalpPositions, {}, [&](const Vec3& p) { return distanceOf(p, root); });
         next->carried.push_back({strand.firstPoint, strand.pointCount, scalpWeights[static_cast<std::size_t>(nearest - scalpPositions.begin())]});
     }
-    next->lastTick = std::chrono::steady_clock::now();
+    next->steppedTo = game_loop::seconds();
     render::setHair(device, groom, shadingOf(simulated, middle, SnakeTie), std::move(cards));
     live = std::move(next);
     tracedModel = tracedModelOf(model, simulated, headBone);
@@ -928,13 +929,24 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
                 return;
             }
             finishStep(immediate);
+        }
+        else render::keepPoints(immediate);
+
+        // Photo mode's camera moves while the game's time stands still.
+        {
             const float metres = distanceOf({chosen->transform[3], chosen->transform[7] + 1.6f, chosen->transform[11]}, {camera.eye[0], camera.eye[1], camera.eye[2]});
             render::setPixelWidth(metres * 2 * std::abs(camera.projectionParam[1]) / std::max(camera.height, 1.0f));
         }
 
-        const auto now = std::chrono::steady_clock::now();
-        const float deltaTime = std::chrono::duration<float>(now - live->lastTick).count();
-        live->lastTick = now;
+        // The hair moves in the game's time: it stands still through a pause, and slows down with the rest.
+        const double now = game_loop::seconds();
+        const float deltaTime = takeTime(live->steppedTo, now);
+        if (deltaTime <= 0)
+        {
+            std::lock_guard lock(reportMutex);
+            ++report.still;
+            return;
+        }
 
         const float* headBone = chosen->palette.data() + std::size_t{live->headBone} * 12;
         if (!live->origin) live->origin = Vec3{chosen->transform[3], chosen->transform[7], chosen->transform[11]};
@@ -967,7 +979,7 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
         }
         if (shaking[2] > 0)
         {
-            const float phase = std::sin(6.2831853f * shaking[2] * std::chrono::duration<float>(now.time_since_epoch() % std::chrono::hours(1)).count());
+            const float phase = std::sin(6.2831853f * shaking[2] * static_cast<float>(std::fmod(now, 3600.0)));
             const float angle = shaking[0] * phase * 0.017453293f;
             turnAbout(head, at, angle);
             for (Matrix& joint : joints) turnAbout(joint, at, angle);
@@ -1032,10 +1044,10 @@ std::string takeReport()
 {
     std::lock_guard lock(reportMutex);
     const Report taken = std::exchange(report, {});
-    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most, {:.2f} of them simulating), {} frames without a new one, {} teleports; the head moved {:.3f} m; "
+    return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most, {:.2f} of them simulating), {} frames without a new one, {} while the game's time stood still, {} teleports; the head moved {:.3f} m; "
                        "off the groom now {:.1f} mm on average (95% within {:.1f}), {:.1f} at the most moved, one point {:.1f}; "
                        "tips at the most, and from one step to the next: the ponytail's {:.2f} {:.2f}, the nape's {:.2f} {:.2f}, the forehead's {:.2f} {:.2f}",
-        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.steps ? taken.simulating / taken.steps : 0, taken.late, taken.teleports, taken.headPath,
+        taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.steps ? taken.simulating / taken.steps : 0, taken.late, taken.still, taken.teleports, taken.headPath,
         taken.meanSway * 1000, taken.wideSway * 1000, taken.mostMeanSway * 1000, taken.mostSway * 1000,
         taken.tipSway[0] * 1000, taken.tipJump[0] * 1000, taken.tipSway[1] * 1000, taken.tipJump[1] * 1000, taken.tipSway[2] * 1000,
         taken.tipJump[2] * 1000);

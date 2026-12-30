@@ -186,6 +186,19 @@ void collidesWithConvexHull()
 }
 }
 
+void takesTheGamesTime()
+{
+    double last = 10;
+    expect(takeTime(last, 10) == 0 && last == 10, "No time passes through a pause.");
+    expect(std::abs(takeTime(last, 10.0 + 1.0 / 60) - 1.0f / 60) < 1e-6f, "A frame takes its own time.");
+    // Slow motion: frames of less than a step each.
+    float taken = 0;
+    const double from = last;
+    for (int i = 1; i <= 100; ++i) taken += takeTime(last, from + 0.001 * i);
+    expect(std::abs(taken - 0.1f) < 1.0f / 360 + 1e-4f, "Slow motion loses none of it.");
+    expect(takeTime(last, 1) == 0 && last == 1, "A clock that starts again is followed.");
+}
+
 int main()
 {
     try
@@ -195,6 +208,7 @@ int main()
         swaysWithTheHead();
         turnsWithTheHead();
         collidesWithConvexHull();
+        takesTheGamesTime();
     }
     catch (const std::exception& error)
     {

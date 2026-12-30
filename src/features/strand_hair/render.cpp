@@ -391,9 +391,10 @@ void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points)
 
 void keepPoints(ID3D11DeviceContext* immediate)
 {
+    // Before any points came the cards are drawn still.
+    if (pointsAt.load(std::memory_order_relaxed)) pointsAt.store(GetTickCount64(), std::memory_order_relaxed);
     if (!std::exchange(isMoving, false)) return;
 
-    pointsAt.store(GetTickCount64(), std::memory_order_relaxed);
     std::lock_guard lock(mutex);
     if (current) immediate->CopyResource(current->lastPositions.Get(), current->positions.Get());
 }

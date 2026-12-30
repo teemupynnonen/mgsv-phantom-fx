@@ -42,7 +42,7 @@ struct SimulationSettings
     float gravityFactor{0.05f};
     // Loose hair swings past its rest a time or two before it hangs still.
     float damping{6.0f};
-    float maxDeltaTime{1.0f / 30.0f};
+    float maxDeltaTime{1.0f / 15.0f}; // Below 15 frames a second it falls behind
     bool enableCollision{true};
     bool enableLra{true};
 };
@@ -53,6 +53,10 @@ struct Collider
     std::span<const Vec3> points;
     Matrix transform{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
 };
+
+// The time from `last` to `now` in whole steps of the simulation, in seconds, and `last` moved on by as much: what is left over
+// counts next time, or slow motion would lose it. None while the time stands still, or when it started again.
+float takeTime(double& last, double now) noexcept;
 
 class Simulation
 {

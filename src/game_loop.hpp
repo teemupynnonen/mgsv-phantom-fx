@@ -22,6 +22,9 @@ using FrameStartCallback = void (*)();
 std::string hook() noexcept;
 // The frame the game loop runs now, or last ran; 0 before the hooks saw one.
 std::uint32_t currentFrame() noexcept;
+// The game's own time, in seconds: it stands still through a pause and runs slower in slow motion. It may start again from
+// nothing. Real time on an unknown build.
+double seconds() noexcept;
 #if PHANTOM_FX_DEV_TOOLS
 // Room for eight callbacks; false when full or already there. Dev build only: a release add-on runs no one else's code.
 bool registerFrameStart(FrameStartCallback callback) noexcept;

@@ -1263,6 +1263,8 @@ dividing by zero.
     of 255, 3 at most.
   - Their ribbons have corners only where a hair bends (`stations.*`), in four levels by how wide a pixel is at the head, two indices
     a station; the hairs never kept far away are not in the index buffer.
+  - The simulation steps by the game's own time (`game_loop::seconds`), so the hair stands still through a pause and slows down in slow
+    motion; it takes whole steps of 1/360 s and keeps the rest for the next frame (`takeTime`).
   - Cost on an Intel Core Ultra X7 358H's graphics at 1440x810, with the head 0.4, 2.5 and 6 m away (2026-12-30): 6.2, 1.9 and
     1.4 ms, from 37.9, 15.6 and 7.1. perf files name the passes `StrandDensity`, `StrandHair` and `StrandVelocity`.
 
@@ -4980,6 +4982,8 @@ and then on `GrCamera`'s position led to the camera selector.
   active requests into `[manager + 8]`. Game time (`0x816A0`, on the time object
   `[0x2B641C8] + 0x228`) steps by zero while any bit is set, and 107 call sites test bits of their
   own. One session had eight requests, most of them `0x7FFFFFFE`: every bit but bit 0.
+  The time object holds the last step at `+8`, its scale at `+0xC` (0.05 in the high speed camera's slow motion) and the sum of
+  step x scale in seconds, a double, at `+0x100` (read in game 2026-12-30: it stood still through a freeze and kept real speed otherwise).
 - **Weather.** The `WeatherManager` update (`0x537DD0`, on the game thread) returns early under bit 8
   (test at `0x537FBF`): the sky then keeps its weather and time, and the weather menu's changes
   never show. Bit 9 only stops the clock (and is passed on to the requests' update). Besides it,
