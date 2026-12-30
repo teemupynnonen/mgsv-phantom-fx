@@ -362,6 +362,7 @@ void combsTheSides()
         }
     }
     const CombSettings comb{.tie = Tie, .free = -0.05f, .loose = 0, .sideReach = 0.08f, .sideTop = 0.07f};
+    const Groom low = hair;
     combBack(hair, sites, comb);
     float nearest = 1, furthest = -1, highest = 0;
     for (const Strand& strand : hair.strands)
@@ -377,6 +378,18 @@ void combsTheSides()
     }
     expect(highest < 0.012f, "The sides lie flat over the head.");
     expect(furthest - nearest > 0.03f, "They no longer end in one line.");
+
+    // With ears, nothing runs through them.
+    Groom eared = low;
+    CombSettings withEars = comb;
+    withEars.ears = {.top = 0.02f, .front = 0.03f, .back = 0.0f};
+    combBack(eared, sites, withEars);
+    std::size_t through = 0, inside = 0;
+    for (const Vec3& p : eared.points) through += p[2] < 0.024f && p[2] > 0.004f && p[1] < 0.014f;
+    Groom without = low;
+    combBack(without, sites, comb);
+    for (const Vec3& p : without.points) inside += p[2] < 0.024f && p[2] > 0.004f && p[1] < 0.014f;
+    expect(inside > 100 && through * 5 < inside, "The hair goes over the ears, or ends before them.");
 
     const auto before = hair.strands.size();
     addSideLocks(hair, sites, comb, {.count = 3, .strands = 5});

@@ -7,6 +7,12 @@
 // The back of the head combed anew. The game's cards stand off it in steps, which strands traced from them would show.
 namespace phantom_fx::strand_hair
 {
+// Where the ears stand, the same on both sides, in the bind pose. None with its top at 0.
+struct Ears
+{
+    float top{}, front{}, back{};
+};
+
 struct CombSettings
 {
     Vec3 middle{};  // Inside the skull: seen from it, the head has one side only
@@ -18,6 +24,7 @@ struct CombSettings
     float sideHeight{0.006f};                   // What hair over the ears stands off at the most
     float sideReach{};                          // How much further forward than the back the sides are combed too, metres
     float sideTop{0.555f};                      // Below this height
+    Ears ears{};                                // The sides' hair goes over them, or ends before them
     std::uint64_t seed{0x9216D5D98979FB1Bull};
 };
 // Lays `hair` at the back flat over the scalp, which `sites`' roots mark, and runs it through the tie and out along the
@@ -30,6 +37,7 @@ struct SideLocks
     float shortest{0.030f}, longest{0.055f}; // Metres
     float thickness{0.0022f};                // Half a lock's at its root; it narrows to the tip
     float standsOff{0.0048f};                // Its middle off the scalp, metres
+    std::uint32_t wisps{10}, hairs{10};       // To a side, before the ear, where they curve down
     std::uint64_t seed{0xD1310BA698DFB5ACull};
 };
 // Lets small locks out of the hair combed flat at the sides, that turn off its way and lie over it.

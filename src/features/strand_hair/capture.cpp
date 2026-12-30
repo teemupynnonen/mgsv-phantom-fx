@@ -80,6 +80,26 @@ constexpr Vec3 SnakeMoustache{0.0f, 0.396f, 0.10f};
 constexpr float SnakeMouth = 0.3915f;
 constexpr std::uint32_t RetryFrames = 15;
 
+// Where his ears stand out: their upper half, which hair must go round.
+Ears earsOf(std::span<const PaintedMesh> meshes)
+{
+    std::vector<Vec3> points;
+    for (const PaintedMesh& mesh : meshes)
+        for (std::size_t v = 0; v < std::min(mesh.positions.size(), mesh.uvs.size()); ++v)
+        {
+            const Vec2& uv = mesh.uvs[v];
+            if (uv[0] >= SnakeEars.from[0] && uv[0] < SnakeEars.to[0] && uv[1] >= SnakeEars.from[1] && uv[1] < SnakeEars.to[1]) points.push_back(mesh.positions[v]);
+        }
+    if (points.empty()) return {};
+
+    Ears ears{.top = std::ranges::max(points, {}, [](const Vec3& p) { return p[1]; })[1], .front = -1};
+    for (const Vec3& p : points)
+        if (p[1] >= ears.top - 0.025f) ears.front = std::max(ears.front, p[2]);
+    // The texture's box takes in the skin behind them too.
+    ears.back = ears.front - 0.04f;
+    return ears;
+}
+
 struct Pending
 {
     std::shared_ptr<const Model> model;
@@ -503,7 +523,9 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         plant(groom, painted, SnakeTie[2]);
         plant(fringe, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
-        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .sideReach = 0.08f};
+        const Ears ears = earsOf(paintedMeshes);
+        log(std::format("Strand hair: his ears reach up to {:.4f}, from {:.4f} back to {:.4f}.", ears.top, ears.front, ears.back));
+        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .sideReach = 0.08f, .ears = ears};
         trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
         combBack(groom, painted, comb);
         // Where the scalp still shows, more, until it does not.
