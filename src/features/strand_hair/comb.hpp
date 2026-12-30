@@ -21,6 +21,9 @@ struct CombSettings
     float thinnest{0.0012f}, thickness{0.005f}; // Metres off the scalp: the lowest hairs, and what lies over them
     float loose{0.11f};                         // The share of hairs that stand off the others, for fullness
     float looseLeast{0.004f}, looseMost{0.013f}; // By how much at their tips, metres
+    float hangLonger{0.001f}, hangLongest{0.012f}; // Metres added to what hangs beside the neck: each hair is drawn somewhat shorter
+    float hangLowest{-1.0f};                     // The height it reaches down to at the most
+    float hangOut{0.14f};                       // How far it leans out where it hangs free, of its way down
     float sideHeight{0.006f};                   // What hair over the ears stands off at the most
     float sideReach{};                          // How much further forward than the back the sides are combed too, metres
     float sideTop{0.555f};                      // Below this height
@@ -42,6 +45,17 @@ struct SideLocks
 };
 // Lets small locks out of the hair combed flat at the sides, that turn off its way and lie over it.
 void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, const SideLocks& settings = {});
+
+struct NapeLocks
+{
+    std::uint32_t count{18}, strands{26};    // Locks, and the hairs in each
+    float shortest{0.013f}, longest{0.023f}; // Metres
+    float thickness{0.0045f};                // Half a lock's at its root; it narrows to the tip
+    float leastOut{0.0f}, mostOut{0.40f};   // How far a lock's tip leans out, of its way down
+    std::uint64_t seed{0x24A19947B3916CF7ull};
+};
+// Lets locks hang from the lowest hair at the back, under the tie, some of them standing out over the collar.
+void addNapeLocks(Groom& hair, const Groom& sites, const CombSettings& comb, const NapeLocks& settings = {});
 
 // The hairband: a ring the hair goes through.
 struct Band

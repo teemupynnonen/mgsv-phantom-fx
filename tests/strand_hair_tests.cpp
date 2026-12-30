@@ -405,6 +405,50 @@ void combsTheSides()
         }
 }
 
+void hangsBesideTheNeckAndOverTheNape()
+{
+    // A round head with its hair down to a little under its middle; beside it hair that hangs, and at its back none.
+    constexpr float Head = 0.09f, Free = -0.03f;
+    Groom sites, hair;
+    for (int a = 0; a < 90; ++a)
+        for (int b = 1; b < 56; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.0698f, down = static_cast<float>(b) * 0.0436f;
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back({std::sin(down) * std::sin(turn) * Head, std::cos(down) * Head, std::sin(down) * std::cos(turn) * Head});
+        }
+    for (int n = 0; n < 60; ++n)
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        for (int i = 0; i < 12; ++i) hair.points.push_back({(n % 2 ? 1.0f : -1.0f) * 0.088f, 0.0f - 0.005f * static_cast<float>(i), -0.02f + 0.0003f * static_cast<float>(n)});
+    }
+    const CombSettings comb{.tie = {0, 0.0f, -0.09f}, .free = Free, .hangLowest = -0.062f};
+    const auto lowestOf = [](const Groom& groom, std::size_t s) { return groom.points[groom.strands[s].firstPoint + groom.strands[s].pointCount - 1][1]; };
+    Groom hung = hair;
+    combBack(hung, sites, comb);
+    float sum = 0, was = 0;
+    for (std::size_t s = 0; s < hung.strands.size(); ++s)
+    {
+        sum += lowestOf(hung, s);
+        was += lowestOf(hair, s);
+        expect(lowestOf(hung, s) > -0.068f, "None hangs far past the lowest it may.");
+    }
+    expect(sum / 60 < was / 60 + 0.004f, "Combed, it hangs about as low as it did.");
+
+    const auto count = hung.strands.size();
+    addNapeLocks(hung, sites, comb);
+    expect(hung.strands.size() > count + 100, "Locks grow at the nape.");
+    float furthestOut = 0;
+    for (std::size_t s = count; s < hung.strands.size(); ++s)
+    {
+        const Vec3 &root = hung.points[hung.strands[s].firstPoint], &tip = hung.points[hung.strands[s].firstPoint + hung.strands[s].pointCount - 1];
+        expect(root[2] < 0 && std::abs(std::hypot(root[0], root[1], root[2]) - Head) < 0.002f, "They start on the scalp, at the back.");
+        expect(tip[1] < root[1], "They hang down.");
+        furthestOut = std::max(furthestOut, std::hypot(tip[0], tip[1], tip[2]) - Head);
+    }
+    expect(furthestOut > 0.002f, "Some stand out.");
+}
+
 void putsStationsWhereAHairBends()
 {
     // Straight, then round a quarter of a circle.
@@ -849,6 +893,7 @@ int main()
         combsTheSides();
         roundsSharpTurns();
         putsStationsWhereAHairBends();
+        hangsBesideTheNeckAndOverTheNape();
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();

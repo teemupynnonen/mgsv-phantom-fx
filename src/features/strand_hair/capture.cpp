@@ -53,6 +53,7 @@ constexpr std::uint64_t SnakeHeadTexture = 0x15690f74ae4ad3adull;
 constexpr UvBox SnakeBeard{{0.0f, 0.25f}, {0.5f, 0.5f}};
 // His scalp: above the brows, or behind the ears, in the bind pose.
 constexpr float SnakeScalpHeight = 0.50f, SnakeScalpDepth = -0.02f;
+constexpr Vec3 SnakeOverEar{0.0f, 0.463f, 0.018f}; // And above and behind this
 // Below this his hair hangs free of the head. And his ears on the head's texture, which hair lies over.
 constexpr float SnakeFreeHeight = 0.44f;
 constexpr UvBox SnakeEars{{0.75f, 0.0f}, {1.0f, 0.25f}};
@@ -64,6 +65,7 @@ constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
 // His hairband, which the game models as a ring.
 constexpr Band SnakeBand{.middle = {0.0f, 0.452f, -0.0987f}, .axis = {0.0f, -0.284f, -0.959f}, .wide = 0.0086f, .high = 0.0070f};
 constexpr Vec3 SnakeSkull{0.0f, 0.49f, -0.01f}; // Its middle
+constexpr float SnakeCollar = 0.352f; // Hair hangs no lower beside his neck
 // His loose hair: the ponytail, what hangs over the nape, and the wisps over the forehead.
 enum LooseGroup : std::uint32_t
 {
@@ -515,7 +517,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             });
             // Ragged: a straight edge would show as the edge of a wig.
             const float ragged = 0.012f * static_cast<float>((strand.firstPoint * 2654435761u) >> 16 & 0xFF) / 255;
-            return isHorn || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth);
+            const bool isOverEar = root[1] > SnakeOverEar[1] + ragged && root[2] < SnakeOverEar[2] - ragged; // Bare there between what goes over the ear and what hangs behind it
+            return isHorn || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth && !isOverEar);
         });
         std::vector<Vec3> grown;
         for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
@@ -533,8 +536,8 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
         const Ears ears = earsOf(paintedMeshes);
         log(std::format("Strand hair: his ears reach up to {:.4f}, from {:.4f} back to {:.4f}.", ears.top, ears.front, ears.back));
-        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .sideReach = 0.08f, .ears = ears};
-        trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
+        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .hangLowest = SnakeCollar, .sideReach = 0.08f, .ears = ears};
+        trim(groom, {.tie = SnakeTie, .length = 0.93f, .taper = 0.95f, .ragged = 0.5f});
         combBack(groom, painted, comb);
         // Where the scalp still shows, more, until it does not.
         for (int pass = 0; pass < 4; ++pass)
@@ -551,6 +554,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         addSideLocks(groom, painted, comb);
         tieUp(groom, SnakeTie, SnakeBand);
         softenHairline(groom, painted, SnakeSkull);
+        addNapeLocks(groom, painted, comb);
 
         const auto strays = takeFringe(groom, painted, headPoints, SnakeForehead);
         log(std::format("Strand hair: {} strands over the forehead, {} strays left out.", fringeCount, strays.strands.size()));
