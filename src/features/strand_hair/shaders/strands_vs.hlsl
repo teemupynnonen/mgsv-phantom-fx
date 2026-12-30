@@ -136,6 +136,7 @@ Interpolants main(uint vertex : SV_VertexID)
     output.left = isHeadHair ? lerp(0.62, 1.001, sqrt(other.x)) - fraction : 1;
     output.toEye = -view;
     output.fade = g_Object[8].w;
+    output.lean = random.y + other.z - 1;
 
     // The last frame's place, as the game's own velocity shader works it out.
     output.current = output.position.xyw;

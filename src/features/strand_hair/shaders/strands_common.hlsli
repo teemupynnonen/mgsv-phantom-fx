@@ -23,6 +23,7 @@ struct Interpolants
     float open : TEXCOORD5;                     // 1 outermost, towards 0 under more hair
     float left : TEXCOORD6;                     // Of the hair before its own end
     nointerpolation float fade : TEXCOORD1;
+    nointerpolation float lean : TEXCOORD7;     // How far this hair's highlight lies from its neighbours', -1 to 1
     float3 current : TEXCOORD2;                 // Clip x, y, w now and in the last frame, for the motion vectors
     float3 previous : TEXCOORD3;
 };
