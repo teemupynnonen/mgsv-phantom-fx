@@ -267,6 +267,7 @@ private:
     void retuneSelfLight(const GameScene& frame);
     void setPartMaterial(ModelRecord& record, std::uint64_t hash, std::uint32_t part, const scene_description::Material& material);
     void useTextures(const Model& model, bool isUsed, Update& update);
+    void dropGeometry(std::unordered_map<std::uint64_t, ModelRecord>::iterator model);
     void updateModels(GameScene& frame, Update& update); // Takes frame.placements
     void updateCharacters(const GameScene& frame, Update& update);
     void planTerrain(const std::array<float, 3>& eye, const TerrainPatches& drawn, std::uint32_t frameIndex, Update& update);

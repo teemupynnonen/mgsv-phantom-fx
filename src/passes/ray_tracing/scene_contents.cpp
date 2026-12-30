@@ -438,6 +438,24 @@ void SceneContents::useTextures(const Model& model, bool isUsed, Update& update)
         }
 }
 
+// A model's structures and pool room, and its characters', given back for the one that replaces it.
+void SceneContents::dropGeometry(std::unordered_map<std::uint64_t, ModelRecord>::iterator model)
+{
+    std::erase_if(characters, [&](const auto& character) {
+        if (character.second.hash != model->first) return false;
+
+        memory.destroyBlas(character.second.blas);
+        memory.release(character.second.poolOffset, character.second.poolBytes);
+        return true;
+    });
+    const auto& record = model->second;
+    if (record.blas) memory.destroyBlas(*record.blas);
+    for (const auto& variant : record.variants)
+        if (variant.blas) memory.destroyBlas(*variant.blas);
+    if (record.poolOffset) memory.release(*record.poolOffset, record.poolBytes);
+    models.erase(model);
+}
+
 // The frame's models: new ones registered, the placed ones' meshes into the pool and their structures
 // made (as the frame's upload and the memory allow), those not placed for ModelRetentionFrames let go
 // (Update::releasedModels).
@@ -445,9 +463,13 @@ void SceneContents::updateModels(GameScene& frame, Update& update)
 {
     for (const auto& model : frame.newModels)
     {
-        if (!model || models.contains(model->hash)) continue;
+        if (!model) continue;
 
-        useTextures(*model, true, update);
+        const auto held = models.find(model->hash);
+        if (held != models.end() && (!model->isReplacing || held->second.geometry == model)) continue;
+
+        if (held != models.end()) dropGeometry(held);
+        else useTextures(*model, true, update);
         // Kept ModelRetentionFrames from now, placed or not: counted from frame 0, a model the frame's
         // lists did not place was let go as it came, and its file read again the next snapshot.
         auto& record = models[model->hash];

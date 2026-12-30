@@ -531,6 +531,34 @@ void characters()
         "A character past the frame's palette budget waits.");
 }
 
+// A model that replaces the one held under its hash takes its place, on its characters too, and keeps its textures.
+void modelReplaced()
+{
+    TestScene scene;
+    GameFrame lists{.newModels = {model(Soldier, {mesh(0, 0, Paint)}, 1)}, .characters = {listed(7, Soldier)}, .textures = {{Paint}}};
+    scene.run(lists);
+    const auto old = scene.structureWith(Use::Refit, 1);
+
+    lists.textures.clear();
+    lists.newModels = {model(Soldier, {mesh(0, 0, Paint), mesh(1, 0, Paint)}, 1)};
+    scene.run(lists);
+    expect(scene.memory.structures[old].isLive, "The same model come again changes nothing.");
+
+    auto other = *lists.newModels[0];
+    other.isReplacing = true;
+    lists.newModels = {std::make_shared<const Model>(other)};
+    const auto released = scene.memory.releasedOffsets.size();
+    const auto update = scene.run(lists);
+    const auto made = scene.structureWith(Use::Refit, 2);
+    expect(!scene.memory.structures[old].isLive && scene.memory.structures[made].isLive, "The character is made again from the new model.");
+    expect(scene.memory.releasedOffsets.size() == released + 2, "The old model's room and its character's are given back.");
+    expect(update.releasedModels.empty() && update.releasedTextures.empty(), "Neither the model nor its texture is let go.");
+    expect(scene.memory.structures[made].geometries[1].material.texture == 1, "The new meshes have the texture.");
+
+    scene.run(lists);
+    expect(scene.memory.structures[made].isLive, "It replaces only once.");
+}
+
 // Far from the eye, characters take turns: each is posed and refitted every other frame; one near the eye
 // is posed and refitted every frame.
 void characterRefitCadence()
@@ -793,6 +821,7 @@ int main()
         textureReplacement();
         textureRelease();
         characters();
+        modelReplaced();
         characterRefitCadence();
         noNewerLists();
         instanceCap();
