@@ -27,7 +27,7 @@ static const float Shore = 0.035f;     // The water's edge, in noise
 static const float DampReach = 0.16f;  // The soaked ground around it
 static const float NoiseShare = 0.6f; // Of the noise, where the ground has dips
 static const float DipGain = 1.3f;    // Noise a metre of dip counts for
-static const float StoneGain = 3.5f;  // The same for the height of the ground's stones, finer than any dip
+static const float StoneGain = 12.0f; // The same for the height of the ground's stones, finer than any dip
 static const float WaterRoughness = 0.08f;
 
 static const float RingSlope = 0.6f; // The steepest a drop's ring tilts the water
