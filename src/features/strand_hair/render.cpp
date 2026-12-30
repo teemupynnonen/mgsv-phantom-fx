@@ -1,9 +1,11 @@
 // The strands in the hair cards' place; render.hpp describes it.
 #include "features/strand_hair/render.hpp"
 
+#include "d3d11_helpers.hpp"
 #include "features/strand_hair/strand_hair_shaders.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
+#include "passes/relief_target.hpp"
 #include "phantom_fx_settings.hpp"
 #include "ui_redirect.hpp"
 
@@ -15,6 +17,7 @@
 #include <format>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <ranges>
 #include <utility>
 
@@ -70,7 +73,56 @@ std::atomic<std::size_t> nearness{};
 std::atomic<ID3D11Buffer*> cardIndices{}; // The model's index buffer, as the cards' draws bind it: only compared
 std::atomic<std::uint32_t> gBufferDraws{}, velocityDraws{}, cardsHidden{};
 
+std::mutex recordMutex;
+DrawTarget record; // shaders/strand_record.hlsli
+std::atomic<std::uint64_t> presents{}, recordedAt{~0ull};
+
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
+
+// The G-buffer with the strands' record as its fourth target, until this goes out of scope.
+class WithRecord
+{
+public:
+    explicit WithRecord(ID3D11DeviceContext* drawing) : context(drawing)
+    {
+        ID3D11DepthStencilView* bound{};
+        context->OMGetRenderTargets(3, targets.data(), &bound);
+        depth.Attach(bound);
+        for (std::size_t i = 0; i < held.size(); ++i) held[i].Attach(targets[i]);
+        if (!viewportFillsTarget(context) || !isGBuffer(3, targets.data(), bound) || !relief_target::writesWhole(context)) return;
+
+        ComPtr<ID3D11Device> device;
+        context->GetDevice(device.GetAddressOf());
+        const auto [width, height] = sizeOf(targets[0]);
+        std::lock_guard lock(recordMutex);
+        const auto* was = record.texture.Get();
+        ensureDrawTarget(device.Get(), record, width, height, DXGI_FORMAT_R32G32B32A32_UINT, "Creating the strands' record");
+        if (record.texture.Get() != was)
+        {
+            constexpr float none[4]{};
+            context->ClearRenderTargetView(record.target.Get(), none);
+        }
+        target = record.target;
+        targets[3] = target.Get();
+        context->OMSetRenderTargets(4, targets.data(), bound);
+        recordedAt.store(presents.load(std::memory_order_relaxed), std::memory_order_relaxed);
+    }
+
+    ~WithRecord()
+    {
+        if (target) context->OMSetRenderTargets(3, targets.data(), depth.Get());
+    }
+
+    WithRecord(const WithRecord&) = delete;
+    WithRecord& operator=(const WithRecord&) = delete;
+
+private:
+    ID3D11DeviceContext* context;
+    std::array<ID3D11RenderTargetView*, 4> targets{};
+    std::array<ComPtr<ID3D11RenderTargetView>, 3> held;
+    ComPtr<ID3D11RenderTargetView> target;
+    ComPtr<ID3D11DepthStencilView> depth;
+};
 
 std::uint32_t byteOf(float value)
 {
@@ -244,8 +296,8 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         }
 
         const auto name = game_shaders::pixelShaderNameOf(shader.object());
-        const bool isGBuffer = name.starts_with("fox3ddf_hair"), isVelocity = name.starts_with("GBufferMaskedVelocity");
-        if (!isGBuffer && !isVelocity) return false;
+        const bool isLitDraw = name.starts_with("fox3ddf_hair"), isVelocity = name.starts_with("GBufferMaskedVelocity");
+        if (!isLitDraw && !isVelocity) return false;
         cardIndices.store(indices.Get(), std::memory_order_relaxed);
 
         if (static_cast<std::size_t>(card - hair->cards.begin()) != hair->drawing)
@@ -274,7 +326,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         context->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
         context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants.GetAddressOf());
         context->VSSetShaderResources(0, Views, views.data());
-        context->Draw(hair->vertices[nearness.load(std::memory_order_relaxed)], 0);
+        {
+            std::optional<WithRecord> recording;
+            if (isLitDraw) recording.emplace(context);
+            context->Draw(hair->vertices[nearness.load(std::memory_order_relaxed)], 0);
+        }
 
         context->VSSetShaderResources(0, Views, gameViews.data());
         context->VSSetConstantBuffers(ConstantsSlot, 1, gameConstants.GetAddressOf());
@@ -292,6 +348,19 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         logOnce(std::string("Strand hair: the game draws its cards: ") + error.what());
         return false;
     }
+}
+
+ComPtr<ID3D11ShaderResourceView> drawn(std::uint32_t width, std::uint32_t height) noexcept
+{
+    if (presents.load(std::memory_order_relaxed) - recordedAt.load(std::memory_order_relaxed) > 1) return {};
+
+    std::lock_guard lock(recordMutex);
+    return record.width == width && record.height == height ? record.view : nullptr;
+}
+
+void present() noexcept
+{
+    presents.fetch_add(1, std::memory_order_relaxed);
 }
 
 void setDistance(float metres) noexcept
@@ -317,6 +386,11 @@ std::string takeReport()
 
 void detach() noexcept
 {
+    {
+        std::lock_guard lock(recordMutex);
+        record = {};
+        recordedAt = ~0ull;
+    }
     std::lock_guard lock(mutex);
     current.reset();
 }

@@ -315,7 +315,7 @@ what draws it, when that is the feature's own.
 | File | Purpose |
 | --- | --- |
 | `src/passes/velocity_request.hpp` | An effect's request for the engine's velocity passes (SSGI's temporal accumulation); the motion blur hook reads it and sets the engine's flag |
-| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in; it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
+| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in, and the strand hair lit as hair (`src/passes/shaders/sun_light_hair.hlsli`); it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
 | `src/passes/local_light_pass.*` | The game's point and spot light draws, with the lamps' contact shadows and soft shadows composed in: the marking and lighting draws |
 | `src/passes/contact_shadow_trace.*` | Bend Studio's screen-space shadow trace, for the sun's and the lamps' contact shadows. `src/passes/shaders/contact_shadow_trace.cs.hlsl`: Bend's trace ported to FXC |
 | `third_party/bend_sss/bend_sss_cpu.h` | Bend Studio's dispatch layout, unchanged (Apache License 2.0) |
@@ -1240,6 +1240,12 @@ only inside its pixel shader.
 The normal decode adds `1e-7` inside its `rsqrt`, which the disassembly prints as `0.000000`;
 `fxc /dumpbin /Lx` shows every literal in hex. It keeps a normal that faces the camera exactly from
 dividing by zero.
+
+- **Strand hair** (`src/features/strand_hair`, dev builds). The game's light has no notion of a hair, so the strands' G-buffer draw
+  fills a fourth target with each pixel's strand (its way, its colour, its depth; `shaders/strand_record.hlsli`), and the replacement
+  sun shaders light the pixels whose depth still is the strand's as hair (`src/passes/shaders/sun_light_hair.hlsli`): the shine off its
+  surface, the light through it and the light off its far side go to the specular target, which the albedo does not multiply, and
+  the light handed from hair to hair to the diffuse one. The lamps and the sky still light the strands from the G-buffer, as the cards.
 
 ### Sun movement
 

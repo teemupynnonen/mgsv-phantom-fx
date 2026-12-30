@@ -1,5 +1,6 @@
 // The strands into the G-buffer, as the game's hair cards write it (fox3ddf_hair).
 #include "strands_common.hlsli"
+#include "strand_record.hlsli"
 
 cbuffer GameWork : register(b0)
 {
@@ -36,6 +37,7 @@ struct Targets
     float4 albedo : SV_Target0;
     float4 normal : SV_Target1;
     float4 material : SV_Target2;
+    uint4 strand : SV_Target3; // For the sun pass (sun_light_hair.hlsli)
 };
 
 Targets main(Interpolants input)
@@ -69,5 +71,10 @@ Targets main(Interpolants input)
     output.albedo = float4(lerp(input.color * lerp(0.55, 1.0, pow(input.open, 1.2)), g_Material[4].xyz, saturate(edge)), 1);
     output.normal = float4(normal.xy * 0.5 + 0.5, sqrt(saturate(normal.z * 0.5 + 0.5)), specular.z);
     output.material = float4(specular.y, saturate(highlight), g_Material[0].x, translucency);
+    Strand strand;
+    strand.along = along;
+    strand.color = input.color <= 0.04045 ? input.color / 12.92 : pow((input.color + 0.055) / 1.055, 2.4);
+    strand.lean = input.lean;
+    output.strand = PackStrand(strand, input.position.z);
     return output;
 }

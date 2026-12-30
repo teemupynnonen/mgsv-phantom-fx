@@ -3,6 +3,7 @@
 #include "features/strand_hair/groom.hpp"
 #include "features/strand_hair/shading.hpp"
 
+#include <wrl/client.h>
 #include <cstdint>
 #include <span>
 #include <string>
@@ -10,6 +11,7 @@
 
 struct ID3D11Device;
 struct ID3D11DeviceContext;
+struct ID3D11ShaderResourceView;
 
 namespace phantom_fx
 {
@@ -25,7 +27,8 @@ class DrawnShader;
 }
 
 // The strands in the hair cards' place: the game's draws of the cards into the G-buffer and into the motion vectors are
-// taken over, one drawing the strands and the others nothing, so the game lights, shadows and upscales them as its own.
+// taken over, one drawing the strands and the others nothing, so the game shadows and upscales them as its own, and its
+// lamps light them so; the sun pass lights them as hair (drawn).
 namespace phantom_fx::strand_hair::render
 {
 // A card mesh's draws, by their index range, and the head's bone among its bones (-1 when it has none).
@@ -48,7 +51,12 @@ void setDistance(float metres) noexcept;
 // A draw owner, on the game's recording threads.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 
+// For the sun pass at a depth of this size: what it needs to light the strands as hair (shaders/strand_record.hlsli), when they were
+// drawn into the main view this frame or the last, as the game may record its light first; else null.
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> drawn(std::uint32_t width, std::uint32_t height) noexcept;
+
 void configure(const Configuration& configuration) noexcept;
+void present() noexcept;
 // Development: the game's cards instead, to compare; and what was drawn since the last call.
 void show(bool strands) noexcept;
 std::string takeReport();
