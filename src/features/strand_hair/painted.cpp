@@ -223,7 +223,7 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
     Vec3 middle{};
     for (const Vec3& p : head) middle = plus(middle, scaled(p, 1.0f / static_cast<float>(head.size())));
 
-    const auto colors = colorsOf(hair);
+    const auto looks = looksOf(hair);
     std::uint64_t rng = 0xA4093822299F31D0ull;
     for (const Strand& source : painted.strands)
     {
@@ -269,8 +269,10 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
             const float least = length(minus(*skin, middle)) + 0.0005f + 0.0025f * std::min(1.0f, 3 * t);
             if (length(out) < least) point = plus(middle, scaled(normalized(out), least));
             groom.points.push_back(point);
-            const Vec3 &here = colors[beside->firstPoint + below], &next = colors[beside->firstPoint + below + 1];
-            groom.colors.push_back(plus(here, scaled(minus(next, here), at - static_cast<float>(below))));
+            const Look &here = looks[beside->firstPoint + below], &next = looks[beside->firstPoint + below + 1];
+            const float past = at - static_cast<float>(below);
+            groom.looks.push_back({plus(here.color, scaled(minus(next.color, here.color), past)),
+                {here.uv[0] + (next.uv[0] - here.uv[0]) * past, here.uv[1] + (next.uv[1] - here.uv[1]) * past}});
         }
         // The head's vertices are far apart, which leaves steps in what was pushed off them.
         for (int pass = 0; pass < 4; ++pass)
@@ -320,7 +322,7 @@ Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, co
         for (const Strand& site : sites.strands) grown = std::min(grown, length(minus(sites.points[site.firstPoint], p)));
         return grown > skin + over;
     };
-    const auto colors = colorsOf(hair);
+    const auto looks = looksOf(hair);
     Groom fringe, rest;
     fringe.usedTexture = rest.usedTexture = hair.usedTexture;
     rest.rootsTraced = hair.rootsTraced;
@@ -332,7 +334,7 @@ Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, co
         Strand moved = strand;
         moved.firstPoint = static_cast<std::uint32_t>(into.points.size());
         into.points.insert(into.points.end(), first, first + strand.pointCount);
-        into.colors.insert(into.colors.end(), colors.begin() + strand.firstPoint, colors.begin() + strand.firstPoint + strand.pointCount);
+        into.looks.insert(into.looks.end(), looks.begin() + strand.firstPoint, looks.begin() + strand.firstPoint + strand.pointCount);
         into.strands.push_back(moved);
     }
     hair = std::move(rest);

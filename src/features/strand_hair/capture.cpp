@@ -597,7 +597,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         next->carried.push_back({strand.firstPoint, strand.pointCount, scalpWeights[static_cast<std::size_t>(nearest - scalpPositions.begin())]});
     }
     next->lastTick = std::chrono::steady_clock::now();
-    render::setHair(device, groom, std::move(cards));
+    render::setHair(device, groom, shadingOf(simulated, middle, SnakeTie), std::move(cards));
     live = std::move(next);
     tracedModel = tracedModelOf(model, simulated, headBone);
     log(std::format("Strand hair: {} strands in place of {} card meshes, on bone {}.", groom.strands.size(), parts.size(), headBone));

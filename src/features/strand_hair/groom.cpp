@@ -438,7 +438,7 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
             const float share = 0.3f + 0.7f * static_cast<float>(i) / static_cast<float>(sampled.size() - 1);
             const Vec3 ahead = sub(sampled[std::min(i + 1, sampled.size() - 1)].position, sampled[i ? i - 1 : 0].position);
             const Vec3 side = normalize(cross(sampled[i].normal, ahead), {1, 0, 0});
-            groom.colors.push_back(colorAt(i));
+            groom.looks.push_back({colorAt(i), sampled[i].uv});
             groom.points.push_back(add(sampled[i].position, add(mul(sampled[i].normal, off * share), mul(side, aside * share))));
         }
         groom.strands.push_back(strand);
@@ -534,6 +534,7 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
             const Vec3 &normal = sampled[i].normal, outward = sub(sampled[i].position, middle);
             const float side = normal[0] * outward[0] + normal[1] * outward[1] + normal[2] * outward[2] < 0 ? -1.0f : 1.0f;
             groom.points.push_back(add(sampled[i].position, mul(normal, side * lift * t)));
+            groom.looks.push_back({strand.color, isSkin ? Vec2{-1, -1} : sampled[i].uv});
         }
         groom.strands.push_back(strand);
         ++groom.rootsTraced;
@@ -589,7 +590,7 @@ Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& setti
     };
 
     Groom grown = groom;
-    grown.colors = colorsOf(groom);
+    grown.looks = looksOf(groom);
     std::uint64_t random = settings.seed;
     std::vector<Vec3> own;
     for (const Strand& strand : groom.strands)
@@ -604,8 +605,8 @@ Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& setti
         if (around[0] * across[0] + around[1] * across[1] + around[2] * across[2] < -0.3f)
         {
             std::ranges::reverse(own);
-            const auto color = grown.colors.begin() + strand.firstPoint;
-            std::reverse(color, color + strand.pointCount);
+            const auto look = grown.looks.begin() + strand.firstPoint;
+            std::reverse(look, look + strand.pointCount);
         }
 
         const float share = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
@@ -650,18 +651,19 @@ void trim(Groom& groom, const Ponytail& ponytail)
     }
 }
 
-std::vector<Vec3> colorsOf(const Groom& groom)
+std::vector<Look> looksOf(const Groom& groom)
 {
-    if (groom.colors.size() == groom.points.size()) return groom.colors;
+    if (groom.looks.size() == groom.points.size()) return groom.looks;
 
-    std::vector<Vec3> colors(groom.points.size());
+    std::vector<Look> looks(groom.points.size());
     for (const Strand& strand : groom.strands)
         for (std::uint32_t i = 0; i < strand.pointCount; ++i)
         {
             const float t = strand.pointCount > 1 ? static_cast<float>(i) / static_cast<float>(strand.pointCount - 1) : 0;
-            colors[strand.firstPoint + i] = add(mul(strand.color, 1 - t), mul(strand.tipColor, t));
+            looks[strand.firstPoint + i] = {add(mul(strand.color, 1 - t), mul(strand.tipColor, t)),
+                {strand.rootUv[0] + (strand.tipUv[0] - strand.rootUv[0]) * t, strand.rootUv[1] + (strand.tipUv[1] - strand.rootUv[1]) * t}};
         }
-    return colors;
+    return looks;
 }
 
 std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every, float width)
@@ -701,9 +703,9 @@ std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every, float wi
 
 void append(Groom& into, Groom&& from)
 {
-    into.colors = colorsOf(into);
-    const auto colors = colorsOf(from);
-    into.colors.insert(into.colors.end(), colors.begin(), colors.end());
+    into.looks = looksOf(into);
+    const auto looks = looksOf(from);
+    into.looks.insert(into.looks.end(), looks.begin(), looks.end());
     const auto offset = static_cast<std::uint32_t>(into.points.size());
     for (auto& strand : from.strands)
     {

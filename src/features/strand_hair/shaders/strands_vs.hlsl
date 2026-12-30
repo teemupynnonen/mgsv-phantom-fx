@@ -27,6 +27,8 @@ struct Point
     uint color; // sRGB, 8 bits each; the strand's place in the thinning order in the highest
     uint shape; // Fraction along the strand in the low 16 bits; bit 16: its first point, bit 17: its last; its radius from bit 18, 8 bits;
                 // bit 26: head hair, several to a strand; a hash of the strand in the 5 highest
+    uint normal; // Out of its lock, in the head's space, 8 bits each; how open it lies in the highest
+    uint uv;     // Its place on the cards' textures, 16 bits each; all bits set: none
 };
 
 StructuredBuffer<Position> g_Positions : register(t0);
@@ -117,9 +119,13 @@ Interpolants main(uint vertex : SV_VertexID)
     if (!isKept) output.position = float4(2, 2, 2, 1); // Outside the view: the triangle is dropped
     output.color = float3(found.color & 0xFF, (found.color >> 8) & 0xFF, (found.color >> 16) & 0xFF) / 255.0;
     // No two hairs alike, and those that lie deeper get less light.
-    if (isHeadHair) output.color *= lerp(0.88, 1.15, other.y) * lerp(0.75, 1.15, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
-    else output.color *= lerp(0.88, 1.12, other.y);
-    output.normal = ToView(float4(Posed(inHead, 0) - Posed(g_HeadCentre, 0), 0));
+    if (isHeadHair) output.color *= lerp(0.72, 1.3, other.y * other.y) * lerp(0.85, 1.1, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
+    else output.color *= lerp(0.6, 0.85, other.y); // The beard lies open to the light all over, and its cards are darker for it
+    // Hairs on a strand's one side face that way a little.
+    const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * 200;
+    output.normal = ToView(float4(Posed(facing, 0) - Posed(0, 0), 0));
+    output.uv = found.uv == 0xFFFFFFFF ? 0 : float3((found.uv & 0xFFFF) / 65535.0, (found.uv >> 16) / 65535.0, 1);
+    output.open = (found.normal >> 24) / 255.0;
     output.along = along;
     output.toEye = -view;
     output.fade = g_Object[8].w;

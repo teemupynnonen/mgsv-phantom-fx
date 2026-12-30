@@ -2,6 +2,7 @@
 #include "features/strand_hair/groom.hpp"
 #include "features/strand_hair/guides.hpp"
 #include "features/strand_hair/painted.hpp"
+#include "features/strand_hair/shading.hpp"
 
 #include <algorithm>
 #include <array>
@@ -332,6 +333,24 @@ void strandsApartFollowTheirOwn()
     for (std::uint32_t n = 0; n < 40; ++n) expect(close(points[n * 8 + 7][2], n < 20 ? 0.0f : 0.01f), "Strands apart sway with their own guides, by their freedom; the others lie still.");
 }
 
+void shadesByDepth()
+{
+    // A mat of hair twelve millimetres thick over a head below it.
+    Groom hair;
+    for (int layer = 0; layer < 5; ++layer)
+        for (int n = 0; n < 60; ++n)
+        {
+            hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 5, .rootUv = {0.2f, 0}, .tipUv = {0.2f, 1}});
+            for (int i = 0; i < 5; ++i) hair.points.push_back({0.001f * static_cast<float>(n), 0.1f + 0.003f * static_cast<float>(layer), 0.012f * static_cast<float>(i)});
+        }
+    const auto shading = shadingOf(hair, {0.03f, 0, 0.024f}, {0, 0, -1});
+    const std::size_t inner = 30 * 5 + 2, outer = (4 * 60 + 30) * 5 + 2;
+    expect(shading.normals.size() == hair.points.size() && shading.normals[outer][1] > 0.95f && shading.normals[inner][1] > 0.8f, "Hair faces away from the head.");
+    expect(shading.openness[outer] > 0.4f && shading.openness[inner] < shading.openness[outer] * 0.6f, "Hair under other hair is darker.");
+    const auto looks = looksOf(hair);
+    expect(close(looks[2].uv[0], 0.2f) && close(looks[2].uv[1], 0.5f), "A point knows its place on the card.");
+}
+
 void coversTheBareScalp()
 {
     // A flat top of a head, with hair on its left half only.
@@ -518,6 +537,7 @@ int main()
         plantsRootsAndTakesTheFringe();
         strandsFollowTheirGuides();
         strandsApartFollowTheirOwn();
+        shadesByDepth();
         coversTheBareScalp();
         writesDebugObjAndAppends();
         extractsEveryUvIslandInACardMesh();

@@ -36,7 +36,7 @@ struct Position
 
 struct Point
 {
-    std::uint32_t color, shape;
+    std::uint32_t color, shape, normal, uv;
 };
 
 struct Constants
@@ -46,7 +46,7 @@ struct Constants
     Vec3 headCentre;
     float padding;
 };
-static_assert(sizeof(Position) == 24 && sizeof(Point) == 8 && sizeof(Constants) == 32);
+static_assert(sizeof(Position) == 24 && sizeof(Point) == 16 && sizeof(Constants) == 32);
 
 struct Hair
 {
@@ -94,7 +94,7 @@ ComPtr<ID3D11ShaderResourceView> structured(ID3D11Device* device, const std::vec
 }
 }
 
-void setHair(ID3D11Device* device, const Groom& groom, std::vector<Card> cards)
+void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, std::vector<Card> cards)
 {
     const auto drawing = std::ranges::find_if(cards, [](const Card& card) { return card.headSlot >= 0; });
     if (drawing == cards.end()) throw std::runtime_error("no hair card is skinned to the head");
@@ -110,7 +110,13 @@ void setHair(ID3D11Device* device, const Groom& groom, std::vector<Card> cards)
     positions.reserve(groom.points.size());
     for (const Vec3& p : groom.points) positions.push_back({p, p});
     Constants constants{.headSlot = static_cast<std::uint32_t>(drawing->headSlot), .widestRadius = WidestRadius, .tipShare = 0.35f, .leastShare = 0.6f};
-    const auto colors = colorsOf(groom);
+    // The middle of the hair's extent, however much denser the beard is.
+    for (int axis = 0; axis < 3; ++axis)
+    {
+        const auto [least, most] = std::ranges::minmax(groom.points | std::views::transform([axis](const Vec3& p) { return p[axis]; }));
+        constants.headCentre[axis] = (least + most) / 2;
+    }
+    const auto looks = looksOf(groom);
     for (std::size_t s = 0; s < groom.strands.size(); ++s)
     {
         const Strand& strand = groom.strands[s];
@@ -125,15 +131,27 @@ void setHair(ID3D11Device* device, const Groom& groom, std::vector<Card> cards)
             const std::uint32_t index = strand.firstPoint + i;
             const bool isLast = i + 1 == strand.pointCount;
             std::uint32_t color = mixed & 0xFF000000u;
-            for (int c = 0; c < 3; ++c) color |= byteOf(colors[index][c] * shade) << (8 * c);
-            points[index] = {color, i * 65535 / (strand.pointCount - 1) | (i == 0 ? 0x10000u : 0u) | (isLast ? 0x20000u : 0u) | radius | (strand.drawnHairs > 1 ? 1u << 26 : 0u) | mixed >> 3 << 27};
+            for (int c = 0; c < 3; ++c) color |= byteOf(looks[index].color[c] * shade) << (8 * c);
+            Vec3 normal{};
+            float open = 1;
+            if (index < shading.normals.size())
+            {
+                normal = shading.normals[index];
+                open = shading.openness[index];
+            }
+            else
+            {
+                for (int axis = 0; axis < 3; ++axis) normal[axis] = groom.points[index][axis] - constants.headCentre[axis];
+                const float length = std::hypot(normal[0], normal[1], normal[2]);
+                for (float& part : normal) part /= std::max(length, 1e-6f);
+            }
+            std::uint32_t facing = byteOf(open) << 24;
+            for (int axis = 0; axis < 3; ++axis) facing |= byteOf(normal[axis] * 0.5f + 0.5f) << (8 * axis);
+            const Vec2& uv = looks[index].uv;
+            const auto placeOf = [](float value) { return std::min(65534u, static_cast<std::uint32_t>((value - std::floor(value)) * 65535)); };
+            const std::uint32_t place = uv[0] < 0 && uv[1] < 0 ? ~0u : placeOf(uv[0]) | placeOf(uv[1]) << 16;
+            points[index] = {color, i * 65535 / (strand.pointCount - 1) | (i == 0 ? 0x10000u : 0u) | (isLast ? 0x20000u : 0u) | radius | (strand.drawnHairs > 1 ? 1u << 26 : 0u) | mixed >> 3 << 27, facing, place};
         }
-    }
-    // The middle of the hair's extent, however much denser the beard is.
-    for (int axis = 0; axis < 3; ++axis)
-    {
-        const auto [least, most] = std::ranges::minmax(groom.points | std::views::transform([axis](const Vec3& p) { return p[axis]; }));
-        constants.headCentre[axis] = (least + most) / 2;
     }
     // Every strand's first hair, then every second one: a shorter draw has fewer hairs, not fewer strands.
     constexpr std::array<std::uint32_t, 3> HairsAt{1, 3, 6};

@@ -85,10 +85,17 @@ struct Strand
     Vec3 color{}, tipColor{}; // The texture's, as the game keeps it: sRGB, 0..1
 };
 
+// What a point shows of its card's textures.
+struct Look
+{
+    Vec3 color{};      // As Strand::color
+    Vec2 uv{-1, -1};   // Its place on them; negative: on none of the hair cards'
+};
+
 struct Groom
 {
     std::vector<Vec3> points;
-    std::vector<Vec3> colors; // The points', as Strand::color; empty: between their strand's two
+    std::vector<Look> looks; // The points'; empty: between their strand's two ends
     std::vector<Strand> strands;
     std::uint32_t rootsTraced{};
     std::uint32_t cards{};
@@ -129,8 +136,8 @@ struct Ribbons
     std::vector<std::uint16_t> indices;
 };
 std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every = 3, float width = 0.0008f);
-// Each point's colour.
-std::vector<Vec3> colorsOf(const Groom& groom);
+// Each point's.
+std::vector<Look> looksOf(const Groom& groom);
 // Adds `from` onto `into`, offsetting its strand vertex ranges.
 void append(Groom& into, Groom&& from);
 }

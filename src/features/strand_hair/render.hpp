@@ -1,6 +1,7 @@
 #pragma once
 
 #include "features/strand_hair/groom.hpp"
+#include "features/strand_hair/shading.hpp"
 
 #include <cstdint>
 #include <span>
@@ -31,7 +32,7 @@ struct Card
 };
 
 // The render thread: the strands to draw, and the cards they stand in for.
-void setHair(ID3D11Device* device, const Groom& groom, std::vector<Card> cards);
+void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, std::vector<Card> cards);
 // The render thread, once a frame: the strands' points in the head's space. The cards are drawn again when these stop.
 void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points);
 // Instead of it, a frame that has no newer points: they stand still in the motion vectors.

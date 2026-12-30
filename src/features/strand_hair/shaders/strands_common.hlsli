@@ -16,9 +16,11 @@ struct Interpolants
 {
     float4 position : SV_Position;
     float3 color : COLOR;                       // sRGB
-    float3 normal : NORMAL;                     // Out of the head, in view space
+    float3 normal : NORMAL;                     // Out of its lock, in view space
     float3 along : TANGENT;                     // Along the strand, in view space
     float3 toEye : TEXCOORD0;                   // In view space
+    float3 uv : TEXCOORD4;                      // Its place on the cards' textures; z: 1 with one, 0 without
+    float open : TEXCOORD5;                     // 1 outermost, towards 0 under more hair
     nointerpolation float fade : TEXCOORD1;
     float3 current : TEXCOORD2;                 // Clip x, y, w now and in the last frame, for the motion vectors
     float3 previous : TEXCOORD3;
