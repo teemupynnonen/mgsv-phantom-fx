@@ -22,12 +22,13 @@ cbuffer cPuddles : register(b8)
 };
 
 // Where water collects: a share of the noise below, falling as the ground fills.
-static const float DryLevel = 0.85f, FullLevel = 0.6f;
+static const float DryLevel = 0.85f, FullLevel = 0.68f;
 static const float Shore = 0.035f;     // The water's edge, in noise
 static const float DampReach = 0.16f;  // The soaked ground around it
 static const float NoiseShare = 0.6f; // Of the noise, where the ground has dips
 static const float DipGain = 1.3f;    // Noise a metre of dip counts for
 static const float StoneGain = 12.0f; // The same for the height of the ground's stones, finer than any dip
+static const float CreviceGain = 5.0f; // Less below the stones, or the water ran far out between them
 static const float WaterRoughness = 0.08f;
 
 static const float RingSlope = 0.6f; // The steepest a drop's ring tilts the water
@@ -310,7 +311,8 @@ Output main(float4 position : SV_Position)
     const float held = gathered - (1.0f - level) * 0.25f;
     // The water finds the crevices between the ground's stones first and leaves their tops out.
     const float4 relief = Relief.Load(int3(pixel, 0));
-    const float stones = IsRelief(relief, depth) ? clamp(ReliefHeight(relief), -0.06f, 0.06f) * StoneGain : 0.0f;
+    const float height = IsRelief(relief, depth) ? clamp(ReliefHeight(relief), -0.06f, 0.06f) : 0.0f;
+    const float stones = height * (height > 0.0f ? StoneGain : CreviceGain);
     const float soaking = saturate(Water.x * 5.0f) * nearby * open;
     const float pool = smoothstep(waterline, waterline + Shore, held - stones) * soaking;
     const float damp = smoothstep(waterline - DampReach, waterline, held) * soaking * level;
