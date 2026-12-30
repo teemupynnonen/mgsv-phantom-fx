@@ -7,7 +7,7 @@ cbuffer LightPass : register(b0)
 {
     float4 ViewToUv;
     uint4 Shadow; // x: 1 for a spot with a mask, y: 1 with a traced shadow, z: 1 for a spot, w: 1 for the falloff to the 16th power
-    uint4 Volume; // w: the light's place among the traced ones, from 1; 0 when it is not
+    uint4 Volume; // w: the light's place among the traced ones, from 1; 0 without a traced shadow
 };
 
 cbuffer Scene : register(b2)
@@ -34,7 +34,7 @@ Texture2D<float4> g_Mask : register(t4);
 Texture2D<uint4> g_Strands : register(t11);
 Texture3D<float> g_Density : register(t12);
 StructuredBuffer<float4> g_DensityFromView : register(t13);
-Texture2D<uint4> g_Reaching : register(t14); // A bit for each traced light that reaches the strand (light_shadows.hlsl)
+Texture2D<uint4> g_Reaching : register(t14); // A bit for each traced light that reaches the strand (strand_lamps.hlsl)
 
 // What of the light reaches `position`, before the hair and the traced shadow.
 float3 Reaching(float3 position, float3 toLight, float lightDistance)
@@ -67,7 +67,7 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, out fl
     if (!ReadStrand(g_Strands.Load(pixel), depth, strand)) discard;
 
     const uint place = Volume.w - 1;
-    if (Volume.w && Shadow.y && !(g_Reaching.Load(pixel)[place / 32] >> (place % 32) & 1))
+    if (Volume.w && !(g_Reaching.Load(pixel)[place / 32] >> (place % 32) & 1))
     {
         diffuse = specular = 0;
         return;

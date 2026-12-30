@@ -36,7 +36,6 @@ using shared_textures::SharedRow;
 using trace::TraceFrame;
 
 constexpr SharedRow ShareRow{DXGI_FORMAT_R16_FLOAT, binding::LocalLightShadow, "Opening the lights' shadow"};
-constexpr SharedRow StrandLampsRow{DXGI_FORMAT_R32G32B32A32_UINT, binding::StrandLamps, "Opening the strands' lights"};
 
 // The lamp probe as text, and a key that changes when which lights reach the centre pixel, or what
 // blocks them, changes.
@@ -110,8 +109,6 @@ public:
     void gather(const trace::Kick& kick) override
     {
         output.clearWritten();
-        strandOutput.clearWritten();
-        gatheredStrands = runsIn(kick.traces) ? strandOutput.ensure(kick.device, kick.width, kick.height) : nullptr;
         gathered = runsIn(kick.traces) ? output.ensure(kick.device, kick.width, kick.height) : nullptr;
     }
 
@@ -140,7 +137,6 @@ public:
     void bind(const TraceFrame& frame, trace::TraceBindings& bindings) override
     {
         bindings.shared.share(ShareRow, gathered, opened, &output);
-        bindings.shared.share(StrandLampsRow, gatheredStrands, openedStrands, &strandOutput);
         bindings.descriptors.outputTexture(binding::LocalShadowRays, rays.Get(), DXGI_FORMAT_R16G16_FLOAT);
         bindings.descriptors.outputTexture(binding::LocalShadowFirst, firstFilter.Get(), DXGI_FORMAT_R16G16_FLOAT);
         if (isProbedIn(frame.frame)) bindings.descriptors.outputBuffer(binding::LightProbe, probe.Get(), sizeof(GILightProbe), 1);
@@ -177,7 +173,6 @@ public:
     void release() noexcept override
     {
         opened = {};
-        openedStrands = {};
         rays.Reset();
         firstFilter.Reset();
         memoryWidth = memoryHeight = 0;
@@ -189,13 +184,11 @@ public:
 
     void detach() noexcept override
     {
-        gathered = gatheredStrands = nullptr;
+        gathered = nullptr;
         output.reset();
-        strandOutput.reset();
     }
 
     ID3D11ShaderResourceView* writtenShare(UINT width, UINT height) const noexcept { return output.writtenView(width, height); }
-    ID3D11ShaderResourceView* writtenStrandLamps(UINT width, UINT height) const noexcept { return strandOutput.writtenView(width, height); }
 
     std::string probeForOverlay()
     {
@@ -248,9 +241,8 @@ private:
     }
 
     SharedOutput output{DXGI_FORMAT_R16_FLOAT, "Creating the lights' shadow"};
-    SharedOutput strandOutput{DXGI_FORMAT_R32G32B32A32_UINT, "Creating the strands' lights"};
-    ID3D11Texture2D *gathered{}, *gatheredStrands{};
-    OpenedTexture opened, openedStrands;
+    ID3D11Texture2D* gathered{};
+    OpenedTexture opened;
 
     // Before and between the filter's passes (TraceLocalLightShadows, FilterLocalLightShadows), at the render size.
     ComPtr<ID3D12Resource> rays, firstFilter;
@@ -280,11 +272,6 @@ trace::Trace& trace() noexcept
 ID3D11ShaderResourceView* share(UINT width, UINT height) noexcept
 {
     return lampShadowRays.writtenShare(width, height);
-}
-
-ID3D11ShaderResourceView* strandLamps(UINT width, UINT height) noexcept
-{
-    return lampShadowRays.writtenStrandLamps(width, height);
 }
 
 std::string probe()

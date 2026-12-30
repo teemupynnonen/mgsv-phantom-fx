@@ -169,9 +169,14 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
         pickedWeight[k] = 0.0f;
     }
 
+    // The light pass lights the strand hair as hair (light_strands.ps.hlsl), with all but the glows, which it does not draw.
+    float4 packedNormal = g_Normal.Load(int3(did, 0));
+    g_IsFromStrands = IsStrandPixel(packedNormal);
     uint4 nearby = LightsNear(surface.world);
     for (uint i = NextLight(nearby, 0u); i < GI_MAX_LOCAL_LIGHTS; i = NextLight(nearby, i + 1u))
     {
+        if (g_IsFromStrands && g_Frame.localLights[i].glow.x == 0u) continue;
+
         float3 diffuse, specular, toLight;
         if (!LampLightAt(FrameLight(i, true), surface, diffuse, specular, toLight)) continue;
 
@@ -204,7 +209,7 @@ void TraceLampLight(uint2 did : SV_DispatchThreadID)
     float lightDistances = 0.0f, weightSum = 0.0f;
     if (total + ownTotal > 0.0f)
     {
-        PixelSurface shadowSurface = PixelSurfaceAt(did, surface.world, DecodeNormal(g_Normal.Load(int3(did, 0))));
+        PixelSurface shadowSurface = PixelSurfaceAt(did, surface.world, DecodeNormal(packedNormal));
         float2 cone = PixelCone(surface.world, 0.0f);
         [unroll] for (uint k = 0; k <= MaxPickedLights; ++k)
         {

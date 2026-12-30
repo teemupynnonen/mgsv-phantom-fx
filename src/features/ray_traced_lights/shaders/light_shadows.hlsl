@@ -15,39 +15,9 @@
 RWTexture2D<float> g_LocalLightShadow : register(u89);   // What the light pass reads: the filtered share
 RWTexture2D<float2> g_LocalShadowRays : register(u90);   // x: the share the rays found; y: the penumbra's width, pixels; then the second pass's
 RWTexture2D<float2> g_LocalShadowFirst : register(u91);  // The first pass's
-RWTexture2D<uint4> g_StrandLamps : register(u116);        // On the strand hair: a bit for each light that reaches it
 
 // The penumbra the filter may blur across, pixels: at most this wide.
 static const float MaxPenumbraPixels = 64.0f;
-
-// Which lights reach a strand, a ray to each one's centre. One share over them all is no use to hair: it takes light from every
-// side, so a lamp behind the head would shine through it by the share of the lamp in front.
-uint4 LampsReaching(uint2 did, float3 position, float3 normal)
-{
-    Random random = MakeRandom(g_Frame.dimensions.z, did.y * g_Frame.dimensions.x + did.x);
-    PixelSurface surface = PixelSurfaceAt(did, position, normal);
-    float2 cone = PixelCone(position, 0.0f);
-    uint4 reaching = 0u;
-    for (uint i = 0; i < g_Frame.localLightCount.x; ++i)
-    {
-        GILocalLight light = FrameLight(i, true);
-        float3 toLight;
-        float lightDistance;
-        if (luminance(LocalLightAt(light, position, normal, toLight, lightDistance)) <= 0.0f) continue;
-
-        float3 origin, facing;
-        float tolerance;
-        ShadowRayStart(surface, toLight, origin, facing, tolerance);
-        float rayLength = lightDistance - ClearanceTowards(light, toLight);
-        float blocker, transmittance;
-        if (rayLength > 0.0f && SurfaceRayBlocked(origin, facing, tolerance, toLight, rayLength, cone, true, 0.0f, ShadowRayTowards(RayTowardsLamp),
-            random, blocker, transmittance, light.position.xyz))
-            continue;
-
-        reaching[i / 32u] |= 1u << (i % 32u);
-    }
-    return reaching;
-}
 
 [numthreads(8, 8, 1)]
 void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
@@ -62,7 +32,6 @@ void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
         float4 packedNormal = g_Normal.Load(int3(did, 0));
         float3 normal = DecodeNormal(packedNormal);
         g_IsFromStrands = IsStrandPixel(packedNormal);
-        if (g_IsFromStrands) g_StrandLamps[did] = LampsReaching(did, position, normal);
         float3 toLight;
         float lightDistance;
         float total = 0.0f;
@@ -157,7 +126,7 @@ void FilterLocalLightShadows(uint2 did : SV_DispatchThreadID)
         float4 centrePacked = g_Normal.Load(int3(did, 0));
         float3 centreNormal = DecodeNormal(centrePacked);
         float sum = 0.0f, weights = 0.0f, widest = 0.0f;
-        // The strands' share is 1 (LampsReaching has their shadows): not to spread over the skin beside them.
+        // The strands' share is 1 (strand_lamps.hlsl has their shadows): not to spread over the skin beside them.
         for (int y = -1; y <= 1 && !IsStrandPixel(centrePacked); ++y)
             for (int x = -1; x <= 1; ++x)
             {

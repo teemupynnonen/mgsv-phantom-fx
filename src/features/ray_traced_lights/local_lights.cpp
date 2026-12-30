@@ -9,6 +9,7 @@
 #include "features/direct_lighting/direct_lighting.hpp"
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights_shaders.hpp"
+#include "features/ray_traced_lights/strand_lamp_rays.hpp"
 #include "dev/dev.hpp"
 #include "features/strand_hair/render.hpp"
 #include "game_lights.hpp"
@@ -495,8 +496,9 @@ std::optional<Bounds> volumeBoundsOf(const DrawnLight& light)
 // The light once more, within the game's volume for it: on the volume's far faces its shadow into the
 // targets' alpha, none of it where a surface lies short of the near faces, then on the far faces the
 // game's light of its kind with specular scaled by it. Without its volume, a full-screen triangle over
-// its reach. Call with resourceMutex held, the pipeline made.
-void drawAgain(const Light& light)
+// its reach. `isOnlyStrands`: on the strand hair alone, as direct lighting
+// lit the rest. Call with resourceMutex held, the pipeline made.
+void drawAgain(const Light& light, bool isOnlyStrands)
 {
     const auto& drawn = light.drawn;
     const auto reach = light_choice::reachOf(drawn);
@@ -505,8 +507,12 @@ void drawAgain(const Light& light)
     const auto [width, height] = sizeOf(light.targets[0].Get());
     if (!width || !height) return;
 
+    const auto strands = strand_hair::render::drawn(width, height);
+    if (isOnlyStrands && !strands) return;
+
     ID3D11ShaderResourceView* share = light.traced ? lamp_shadow_rays::share(width, height) : nullptr;
-    ++(share ? drawnShadowed : drawnUnshadowed);
+    ID3D11ShaderResourceView* reaching = light.traced ? strand_lamp_rays::reaching(width, height) : nullptr;
+    if (!isOnlyStrands) ++(share ? drawnShadowed : drawnUnshadowed);
 
     const auto& volume = light.volume;
     if (!volume.view) ++drawnWithoutVolume;
@@ -517,7 +523,7 @@ void drawAgain(const Light& light)
     const bool isMasked = drawn.game->twin == Twin::MaskedSpotNA || drawn.game->twin == Twin::MaskedSpot2;
     const PassConstants pass{{viewport.Width / static_cast<float>(width), viewport.Height / static_cast<float>(height),
                                  viewport.TopLeftX / static_cast<float>(width), viewport.TopLeftY / static_cast<float>(height)},
-        {isMasked, share ? 1u : 0u, drawn.game->shape == Shape::Spot, drawn.game->falloff == Falloff::Sixteenth}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, light.traced ? light.place + 1 : 0},
+        {isMasked, share ? 1u : 0u, drawn.game->shape == Shape::Spot, drawn.game->falloff == Falloff::Sixteenth}, {volume.wideIndices ? 1u : 0u, volume.stride, VolumeVertexStart, reaching ? light.place + 1 : 0},
         {drawn.scene.cameraCenterOffset[0], drawn.scene.cameraCenterOffset[1], 0, 0}};
     auto constants = drawn.light;
     if (!drawn.game->specular) constants.specularScale = AddedSpecular;
@@ -564,10 +570,9 @@ void drawAgain(const Light& light)
     immediate->PSSetShaderResources(0, ResourceSlots, resources.data());
     immediate->PSSetSamplers(FirstSampler, SamplerCount, samplers.data());
     immediate->PSSetConstantBuffers(SceneConstants::Slot, 3, lightConstants);
-    if (const auto strands = strand_hair::render::drawn(width, height))
+    if (strands)
     {
-        ID3D11ShaderResourceView* views[]{strands.record.Get(), strands.density.Get(), strands.fromView.Get(),
-            lamp_shadow_rays::strandLamps(width, height)};
+        ID3D11ShaderResourceView* views[]{strands.record.Get(), strands.density.Get(), strands.fromView.Get(), reaching};
         ID3D11ShaderResourceView* none[std::size(views)]{};
         immediate->PSSetShaderResources(StrandSlot, static_cast<UINT>(std::size(views)), views);
         immediate->PSSetShader(strandShader.Get(), nullptr, 0);
@@ -576,6 +581,8 @@ void drawAgain(const Light& light)
         immediate->PSSetShaderResources(StrandSlot, static_cast<UINT>(std::size(none)), none);
         logOnce("Strand hair: the lamps light the strands as hair.");
     }
+    if (isOnlyStrands) return;
+
     immediate->PSSetShader(twinOf(drawn.game->twin), nullptr, 0);
     immediate->OMSetBlendState(shadowed.Get(), nullptr, 0xFFFFFFFF);
     immediate->Draw(withinVolume ? volume.count : 3, 0);
@@ -743,7 +750,8 @@ void drawFrameLights()
             return;
         }
 
-        // Direct lighting lit the lights the kick traced, timed as its own; the others are drawn again, unshadowed.
+        // Direct lighting lit the lights the kick traced, timed as its own; the others are drawn again, unshadowed,
+        // and on the strand hair every one.
         const bool isDirectLighting = addDirectLighting();
         const performance::Timed timed(immediate, performance::Pass::LocalLights);
         immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
@@ -757,7 +765,7 @@ void drawFrameLights()
         else saveForRecord(record, recordBatch, "before");
 
         for (const auto& light : frameLights)
-            if (!isDirectLighting || !light.traced) drawAgain(light);
+            drawAgain(light, isDirectLighting && light.traced);
 
         measureVolumes();
         if (!record.empty()) saveForRecord(record, recordBatch++, "after");

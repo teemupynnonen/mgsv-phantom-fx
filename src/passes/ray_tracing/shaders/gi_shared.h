@@ -121,6 +121,8 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 // The denoiser's material for the game's foliage (the other pixels' is 0), which it takes as strands
 // (gi_denoiser.cpp).
 #define GI_LIGHT_FOLIAGE_MATERIAL 1.0f
+// And the strand hair's for the lamps' denoiser: it takes few of the lamps, and must not darken the skin beside it.
+#define GI_LIGHT_STRAND_MATERIAL 2.0f
 // The light's debug views into g_LightDebug (GIFrameConstants::lightDiagnostics.z): the denoiser's history,
 // or NRD's validation layer.
 #define GI_LIGHT_DEBUG_HISTORY    1u
