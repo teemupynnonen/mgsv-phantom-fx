@@ -129,6 +129,12 @@ private:
     std::array<float, Cells> reaches{};
 };
 
+// Whether a point lies at the side of the head, under the hair of its top: 0 to 1.
+float sidenessOf(const Vec3& p, const CombSettings& settings) noexcept
+{
+    return smooth((std::abs(p[0]) - 0.030f) / 0.02f) * smooth((settings.sideTop - p[1]) / 0.02f) * smooth((p[1] - settings.free - 0.02f) / 0.02f);
+}
+
 // The ponytail's own hairs from the tie on, which those that come off the head follow.
 std::vector<std::vector<Vec3>> leadsOf(const Groom& hair, const Vec3& tie)
 {
@@ -178,12 +184,71 @@ void spread(std::span<const Vec3> path, std::span<Vec3> points)
 }
 }
 
+void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, const SideLocks& settings)
+{
+    if (sites.strands.empty() || hair.strands.empty()) return;
+
+    const Scalp scalp(sites, comb.middle);
+    const auto flat = [](const Vec3& way, const Vec3& normal) { return normalized(minus(way, scaled(normal, dot(way, normal))), way); };
+    const auto looks = looksOf(hair);
+    Groom locks;
+    std::uint64_t random = settings.seed;
+    for (const float side : {-1.0f, 1.0f})
+    {
+        std::vector<Vec3> starts;
+        for (std::uint32_t attempt = 0; attempt < settings.count * 4000 && starts.size() < settings.count; ++attempt)
+        {
+            const Strand& like = hair.strands[static_cast<std::size_t>(unitRandom(random) * static_cast<float>(hair.strands.size()))];
+            if (like.pointCount < 4) continue;
+
+            const std::uint32_t from = 1 + static_cast<std::uint32_t>(unitRandom(random) * static_cast<float>(like.pointCount - 3));
+            const Vec3 start = hair.points[like.firstPoint + from];
+            // Not at the hairline, nor where the back begins.
+            if (start[0] * side <= 0 || start[2] < 0.005f || start[2] > 0.065f || sidenessOf(start, comb) < 0.8f) continue;
+            if (std::ranges::any_of(starts, [&](const Vec3& other) { return length(minus(other, start)) < 0.009f; })) continue;
+
+            starts.push_back(start);
+            const Vec3 normal = scalp.normalAt(start);
+            const Vec3 along = flat(minus(hair.points[like.firstPoint + from + 1], start), normal);
+            // Mostly up and off the way of the rest, seldom down.
+            Vec3 across = flat(cross(normal, along), normal);
+            if ((across[1] < 0) != (unitRandom(random) < 0.25f)) across = scaled(across, -1);
+            const float turn = 0.35f + 0.4f * unitRandom(random), back = 0.5f * unitRandom(random);
+            const float whole = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
+            for (std::uint32_t n = 0; n < settings.strands; ++n)
+            {
+                const float aside = unitRandom(random) * 2 - 1, above = unitRandom(random), own = whole * (0.45f + 0.55f * unitRandom(random));
+                const float stray = 0.24f * (unitRandom(random) - 0.5f);
+                Strand strand = like;
+                strand.firstPoint = static_cast<std::uint32_t>(locks.points.size());
+                Vec3 at = plus(start, scaled(across, aside * settings.thickness));
+                for (std::uint32_t i = 0; i < like.pointCount; ++i)
+                {
+                    const float t = static_cast<float>(i) / static_cast<float>(like.pointCount - 1);
+                    // Along the rest at first, off it, and part of the way back.
+                    const float angle = (turn + stray) * (smooth(t / 0.6f) - back * smooth((t - 0.5f) / 0.5f)) - aside * settings.thickness * 0.8f / whole;
+                    const Vec3 out = scalp.normalAt(at);
+                    if (i) at = plus(at, scaled(flat(plus(scaled(along, std::cos(angle)), scaled(across, std::sin(angle))), out), own / static_cast<float>(like.pointCount - 1)));
+                    // Out from under the rest, over it, and down onto it at the tip.
+                    const float height = 0.001f + (settings.standsOff + above * 0.0015f) * std::sin(std::numbers::pi_v<float> * (0.08f + 0.77f * t));
+                    at = plus(at, scaled(out, height - scalp.heightOf(at)));
+                    locks.points.push_back(at);
+                    locks.looks.push_back(looks[like.firstPoint + i]);
+                }
+                locks.strands.push_back(strand);
+            }
+        }
+    }
+    append(hair, std::move(locks));
+}
+
 void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
 {
     if (sites.strands.empty()) return;
 
     const Scalp scalp(sites, settings.middle);
-    const auto backness = [](const Vec3& p) { return smooth((0.01f - p[2]) / 0.055f); };
+    const auto sideness = [&](const Vec3& p) { return settings.sideReach > 0 ? sidenessOf(p, settings) : 0; };
+    const auto backness = [&](const Vec3& p) { return smooth((0.01f + settings.sideReach * sideness(p) - p[2]) / 0.055f); };
     const auto flat = [](const Vec3& way, const Vec3& normal) { return normalized(minus(way, scaled(normal, dot(way, normal))), way); };
     std::uint64_t random = settings.seed;
     const auto leads = leadsOf(hair, settings.tie);
@@ -218,7 +283,7 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
         const float tied = length(minus(settings.tie, root));
         const bool isShort = unitRandom(random) > 0.7f && tied > 0.04f;
         const float wanted = std::min(0.24f, tied * (isShort ? 0.4f + 0.4f * unitRandom(random) : 1.4f));
-        const float whole = ownLength + (hangs ? 0 : (wanted - ownLength) * backness(root));
+        const float whole = ownLength + (hangs ? 0 : (wanted - ownLength) * std::max(backness(root), sideness(root)));
         // Neighbours lie as one lock: each lock at its own height, and leaning its own way.
         std::uint64_t lock = settings.seed;
         for (const float value : root) lock = mixed(lock ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(value / 0.011f))));

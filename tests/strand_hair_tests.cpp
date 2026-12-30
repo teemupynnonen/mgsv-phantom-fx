@@ -338,6 +338,58 @@ void combsTheBack()
     expect(back > 20 && tied * 2 > back, "Most of it runs through the tie into the ponytail.");
 }
 
+void combsTheSides()
+{
+    // A round head, and at its sides hair that runs back a little way and all ends in one line, 2 cm off it.
+    constexpr float Head = 0.09f;
+    constexpr Vec3 Tie{0, -0.02f, -0.09f};
+    Groom sites, hair;
+    for (int a = 0; a < 60; ++a)
+        for (int b = 1; b < 30; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.10472f, down = static_cast<float>(b) * 0.10472f;
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back({std::sin(down) * std::sin(turn) * Head, std::cos(down) * Head, std::sin(down) * std::cos(turn) * Head});
+        }
+    for (int n = 0; n < 200; ++n)
+    {
+        const float side = n % 2 ? 1.0f : -1.0f, up = 0.0002f * static_cast<float>(n);
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        for (int i = 0; i < 12; ++i)
+        {
+            const float turn = 0.7f + 0.05f * static_cast<float>(i), off = Head + (i ? 0.02f : 0.0f);
+            hair.points.push_back({side * std::sin(turn) * off, up, std::cos(turn) * off});
+        }
+    }
+    const CombSettings comb{.tie = Tie, .free = -0.05f, .loose = 0, .sideReach = 0.08f, .sideTop = 0.07f};
+    combBack(hair, sites, comb);
+    float nearest = 1, furthest = -1, highest = 0;
+    for (const Strand& strand : hair.strands)
+    {
+        const Vec3& tip = hair.points[strand.firstPoint + strand.pointCount - 1];
+        nearest = std::min(nearest, tip[2]);
+        furthest = std::max(furthest, tip[2]);
+        for (std::uint32_t i = 0; i < strand.pointCount; ++i)
+        {
+            const Vec3& p = hair.points[strand.firstPoint + i];
+            if (p[2] < 0.03f && p[2] > -0.05f) highest = std::max(highest, std::hypot(p[0], p[1], p[2]) - Head);
+        }
+    }
+    expect(highest < 0.012f, "The sides lie flat over the head.");
+    expect(furthest - nearest > 0.03f, "They no longer end in one line.");
+
+    const auto before = hair.strands.size();
+    addSideLocks(hair, sites, comb, {.count = 3, .strands = 5});
+    expect(hair.strands.size() == before + 30, "Each side has its few locks.");
+    for (std::size_t s = before; s < hair.strands.size(); ++s)
+        for (std::uint32_t i = 0; i < hair.strands[s].pointCount; ++i)
+        {
+            const Vec3& p = hair.points[hair.strands[s].firstPoint + i];
+            const float height = std::hypot(p[0], p[1], p[2]) - Head;
+            expect(height > -0.002f && height < 0.012f, "Locks lie over the hair, not in the head or off it.");
+        }
+}
+
 void tiesTheHairThroughTheBand()
 {
     const Vec3 Tie{0, 0, -0.1f};
@@ -734,6 +786,7 @@ int main()
         trimsThePonytail();
         letsWispsOutOfThePonytail();
         combsTheBack();
+        combsTheSides();
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();

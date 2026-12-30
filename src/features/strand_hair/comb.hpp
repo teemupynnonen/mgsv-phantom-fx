@@ -16,11 +16,24 @@ struct CombSettings
     float loose{0.11f};                         // The share of hairs that stand off the others, for fullness
     float looseLeast{0.004f}, looseMost{0.013f}; // By how much at their tips, metres
     float sideHeight{0.006f};                   // What hair over the ears stands off at the most
+    float sideReach{};                          // How much further forward than the back the sides are combed too, metres
+    float sideTop{0.555f};                      // Below this height
     std::uint64_t seed{0x9216D5D98979FB1Bull};
 };
 // Lays `hair` at the back flat over the scalp, which `sites`' roots mark, and runs it through the tie and out along the
 // ponytail's own hairs, which stay as they are; what hangs beside the neck still hangs, and the front keeps its own paths.
 void combBack(Groom& hair, const Groom& sites, const CombSettings& settings);
+
+struct SideLocks
+{
+    std::uint32_t count{10}, strands{12};    // Locks to a side, and the hairs in each
+    float shortest{0.030f}, longest{0.055f}; // Metres
+    float thickness{0.0022f};                // Half a lock's at its root; it narrows to the tip
+    float standsOff{0.0048f};                // Its middle off the scalp, metres
+    std::uint64_t seed{0xD1310BA698DFB5ACull};
+};
+// Lets small locks out of the hair combed flat at the sides, that turn off its way and lie over it.
+void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, const SideLocks& settings = {});
 
 // The hairband: a ring the hair goes through.
 struct Band

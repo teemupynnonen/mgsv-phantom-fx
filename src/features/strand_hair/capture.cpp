@@ -503,7 +503,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         plant(groom, painted, SnakeTie[2]);
         plant(fringe, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
-        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight};
+        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .sideReach = 0.08f};
         trim(groom, {.tie = SnakeTie, .length = 0.85f, .taper = 0.95f, .ragged = 0.5f});
         combBack(groom, painted, comb);
         // Where the scalp still shows, more, until it does not.
@@ -518,6 +518,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             append(groom, std::move(filled));
         }
 
+        addSideLocks(groom, painted, comb);
         tieUp(groom, SnakeTie, SnakeBand);
         softenHairline(groom, painted, SnakeSkull);
 
