@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Intel XeSS joins DLSS and FSR.** XeSS is a third **Upscaler** choice, with Native AA and its own quality modes, for
+  any recent GPU and best on Intel Arc. It adds `libxess.dll` beside the add-on.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

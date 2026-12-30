@@ -44,6 +44,7 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 - **DLSS and DLAA:** NVIDIA's upscaler, or anti-aliasing at native resolution.
 - **DLSS Ray Reconstruction:** denoises the ray-traced lighting while it upscales.
 - **FSR:** AMD's upscaler and Native AA for any GPU. FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 elsewhere.
+- **XeSS:** Intel's upscaler and Native AA for any recent GPU, best on Intel Arc.
 - **Frame generation:** DLSS Frame Generation from 2x to 6x on RTX 40 and 50, with NVIDIA Reflex, or FSR frame
   generation at 2x on any GPU.
 - **Unlocked frame rate:** lifts the game's 60 fps cap.
@@ -94,7 +95,7 @@ Each ray-traced effect stays a switch of its own under **Ray traced**.
 ## Requirements
 
 - MGSV: TPP, Steam version 1.0.15.4 (title screen "Ver. 1.15")
-- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12
+- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12. XeSS: any GPU with Shader Model 6.4
 - DLSS Frame Generation: RTX 40 (2x) or RTX 50 (up to 6x), and hardware-accelerated GPU scheduling on
 - HDR: HDR on in Windows display settings
 - [ReShade 6.8+ with full add-on support](https://reshade.me/#download)
@@ -128,7 +129,7 @@ Each ray-traced effect stays a switch of its own under **Ray traced**.
 
 ## Uninstall
 
-Delete `PhantomFX.*`, the `PhantomFX` folder, `nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`, `sl.*.dll` and `amd_fidelityfx_*.dll`. Uninstall ReShade.
+Delete `PhantomFX.*`, the `PhantomFX` folder, `nvngx_dlss.dll`, `nvngx_dlssd.dll`, `nvngx_dlssg.dll`, `sl.*.dll` `amd_fidelityfx_*.dll` and `libxess.dll`. Uninstall ReShade.
 
 ## Bugs
 

@@ -6,9 +6,9 @@
 
 namespace phantom_fx::upscaler
 {
-// NVIDIA DLSS, or AMD FSR: FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 on other GPUs.
-enum class Upscaler : std::uint8_t { Dlss, Fsr, Count };
-// DLAA replaces the game's FXAA at native resolution (FSR's Native AA); the other modes render below
+// NVIDIA DLSS, AMD FSR (FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 on other GPUs) or Intel XeSS.
+enum class Upscaler : std::uint8_t { Dlss, Fsr, Xess, Count };
+// DLAA replaces the game's FXAA at native resolution (Native AA in FSR and XeSS); the other modes render below
 // the output size and upscale. Off leaves the game as it is.
 enum class Mode : std::uint8_t { Off, Dlaa, Quality, Balanced, Performance, UltraPerformance, Custom, Count };
 // Values match NVSDK_NGX_DLSS_Hint_Render_Preset; Default lets the DLSS DLL choose.
@@ -23,7 +23,7 @@ std::string_view label(Preset preset);
 std::string_view label(ReconstructionPreset preset);
 // Quality, Balanced, Performance, Ultra Performance and Custom render below the output size.
 bool upscales(Mode mode);
-// Render width divided by output width, by NVIDIA's ratios or AMD's. DLSS's own optimal sizes take
+// Render width divided by output width, by NVIDIA's ratios, AMD's or Intel's. DLSS's own optimal sizes take
 // precedence when NGX is ready.
 float nominalScale(Upscaler upscaler, Mode mode, float customScale);
 // Texture LOD bias that keeps output-resolution texture detail when rendering below it: AMD's

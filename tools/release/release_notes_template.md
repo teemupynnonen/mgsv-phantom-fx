@@ -13,7 +13,7 @@ Full list: [CHANGELOG.md](https://github.com/teemupynnonen/mgsv-phantom-fx/blob/
 ## Requirements
 
 - MGSV: TPP, Steam version 1.0.15.4 (title screen "Ver. 1.15")
-- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12
+- DLSS: NVIDIA RTX GPU. FSR: any GPU with Direct3D 12. XeSS: any GPU with Shader Model 6.4
 - Ray traced: a GPU with DXR 1.1. Ray traced: Ultra: NVIDIA RTX with DLSS
 - [ReShade 6.8+ with full add-on support](https://reshade.me/#download)
 
