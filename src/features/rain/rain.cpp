@@ -3,6 +3,7 @@
 #include "clock.hpp"
 #include "camera.hpp"
 #include "d3d11_helpers.hpp"
+#include "features/rain/puddle_reflections.hpp"
 #include "features/rain/puddles.hpp"
 #include "features/rain/rain_shaders.hpp"
 #include "features/rain/saved_state.hpp"
@@ -266,6 +267,7 @@ void attach(ID3D11Device* gameDevice) noexcept
     std::lock_guard lock(resourceMutex);
     device = gameDevice;
     puddles::attach(gameDevice);
+    puddle_reflections::attach(gameDevice);
     if (latch.latest().isRunning) ensurePipeline();
 }
 
@@ -274,6 +276,7 @@ void detach() noexcept
     isRunning = false;
     amount = 0;
     puddles::detach();
+    puddle_reflections::detach();
     {
         std::lock_guard lock(resourceMutex);
         streakVertex.Reset();
@@ -407,6 +410,7 @@ void note(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
 {
     if (!puddles::isShowing() || call.indexed) return;
 
+    puddle_reflections::note(context, call, shader);
     const auto* row = shader.row();
     if (!row) return;
     if (row->pass == GamePass::CameraVelocity) return puddles::noteMovingMeshes(context);

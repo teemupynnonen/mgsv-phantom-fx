@@ -48,4 +48,6 @@ void forget(std::uint64_t contextOrList) noexcept;
 void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept;
 // How much of each pixel is water in the frame being run, at this size; null without puddles.
 Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> mask(UINT width, UINT height) noexcept;
+// The same for a draw being recorded, which runs after the puddles are drawn; null while none show.
+Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> recordedMask(UINT width, UINT height) noexcept;
 }

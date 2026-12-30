@@ -15,6 +15,7 @@ set_source_files_properties(src/features/clouds/clouds.cpp PROPERTIES COMPILE_DE
 
 # The puddles' shader likewise.
 set_source_files_properties(src/features/rain/puddles.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_PUDDLES_HLSL=\"${hot_source}/src/features/rain/shaders/puddles.ps.hlsl\"")
+set_source_files_properties(src/features/rain/puddle_reflections.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_PUDDLE_REFLECTIONS_HLSL=\"${hot_source}/src/features/rain/shaders/puddle_reflections.ps.hlsl\"")
 
 # The ground relief's shaders likewise.
 set_source_files_properties(src/features/terrain_parallax/terrain_parallax.cpp PROPERTIES COMPILE_DEFINITIONS "PHANTOM_FX_TERRAIN_HLSL=\"${hot_source}/src/features/terrain_parallax/shaders/terrain.ps.hlsl\";PHANTOM_FX_TERRAIN_NEAR_HLSL=\"${hot_source}/src/features/terrain_parallax/shaders/terrain_near.ps.hlsl\"")

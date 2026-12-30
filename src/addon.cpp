@@ -29,6 +29,7 @@
 #include "features/ray_traced_reflections/reflections.hpp"
 #include "features/ray_traced_reflections/sky_capture.hpp"
 #include "features/photo_mode/photo_mode.hpp"
+#include "features/rain/puddle_reflections.hpp"
 #include "features/rain/rain.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
@@ -101,6 +102,7 @@ void registerDrawOwners()
     drawOwners.add(20, "indirect light pass", indirect_light_pass::draw);
     drawOwners.add(30, "sun light pass", sun_light_pass::draw);
     drawOwners.add(40, "reflections", reflections::draw);
+    drawOwners.add(45, "puddle reflections", rain::puddle_reflections::draw);
     drawOwners.add(50, "sea", sea::draw);
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);

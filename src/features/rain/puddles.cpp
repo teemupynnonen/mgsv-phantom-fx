@@ -373,4 +373,12 @@ ComPtr<ID3D11ShaderResourceView> mask(UINT width, UINT height) noexcept
     std::lock_guard lock(resourceMutex);
     return water.width == width && water.height == height ? water.view : nullptr;
 }
+
+ComPtr<ID3D11ShaderResourceView> recordedMask(UINT width, UINT height) noexcept
+{
+    if (!isShowing()) return nullptr;
+
+    std::lock_guard lock(resourceMutex);
+    return water.width == width && water.height == height ? water.view : nullptr;
+}
 }

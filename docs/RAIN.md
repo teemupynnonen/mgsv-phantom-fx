@@ -126,6 +126,12 @@ material index and the alphas stay the game's.
 - **Reflection.** The game's ground materials reflect next to nothing, so the pools read as
   shadows. The pass also writes how much of a pixel is water (`puddles::mask`), and the guides
   (`guides.cs.hlsl`) give that share water's own reflectance, as they do the sea.
+- **What they mirror.** With traced reflections the water is one more smooth surface to them. Without,
+  the game's screen-space search left the puddles bare (seen in game, 2026-12-30), so
+  `puddle_reflections.*` draws its blend (`GamePass::ReflectionAdd`) with a search of its own on the water:
+  64 steps up to 80 m along the mirrored ray, weighted by water's Fresnel. It takes the upscaler's jitter out,
+  and bends the picture by only a quarter of a ring's tilt, as the whole tilt made the reflections jump
+  about (seen in game, 2026-12-30). Only what is on screen can show.
 - **Rings.** Where drops land the water's normal tilts (`Rings` in `puddles.ps.hlsl`): three grids of cells, one
   widening ring a cell at a time, on the game's clock. They start and stop with the rain (`fallingAfter`) and end
   where a pixel is too long to show one. They widen over about two seconds and their crests are lightened: the upscaler
@@ -146,6 +152,8 @@ terrain's hollows; and a ray that hits the ground sees it dry.
 - `src/features/rain/shaders/` – the streaks' vertex and pixel shaders, and the
   constants they share.
 - `src/features/rain/puddles.{hpp,cpp}`, `shaders/puddles.ps.hlsl` – the puddles.
+- `src/features/rain/puddle_reflections.{hpp,cpp}`, `shaders/puddle_reflections.ps.hlsl` – what they mirror
+  without traced reflections.
 - `src/features/rain/rain_cover.{hpp,cpp}`, `shaders/rain_cover.hlsl`, `shaders/rain_cover.hlsli` – what
   keeps the rain off the ground, traced.
 - `src/features/rain/saved_state.hpp` – the game's bindings, put back after a draw.
