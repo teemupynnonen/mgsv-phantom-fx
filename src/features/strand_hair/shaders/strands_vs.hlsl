@@ -64,7 +64,7 @@ float3 Aside(float3 inHead, float4 random, float4 other, float t)
     apart -= outward * (dot(apart, outward) * 0.3); // Beside each other rather than on end
     const float3 wave = (other.xyz * 2 - 1) * sin(t * lerp(2, 5, random.w) + random.x * 6.28) * 0.0010 * t;
     const float loose = other.w < 0.012 ? lerp(0.003, 0.009, random.y) : 0;
-    return apart * lerp(0.0017, 0.0022, t) + wave + outward * (loose * t * t);
+    return apart * lerp(0.0014, 0.0008, t) + wave + outward * (loose * t * t);
 }
 
 float3 ViewOf(float3 inHead)
@@ -101,7 +101,7 @@ Interpolants main(uint vertex : SV_VertexID)
 
     // A strand is drawn no thinner than that, and fewer of them as that widens them, so the hair stays as dense.
     // Somewhat under a pixel: the frame's jitter and the antialiasing over frames make a finer line of it.
-    const float radiusPerDepth = 0.65 / (abs(g_Scene[5].y) * g_Scene[22].y);
+    const float radiusPerDepth = 0.85 / (abs(g_Scene[5].y) * g_Scene[22].y);
     const float leastRadius = view.z * radiusPerDepth;
     const float rootRadius = ((found.shape >> 18) & 0xFF) / 255.0 * g_WidestRadius;
     const float radius = rootRadius * lerp(1, g_TipShare, fraction * fraction);
@@ -119,14 +119,17 @@ Interpolants main(uint vertex : SV_VertexID)
     if (!isKept) output.position = float4(2, 2, 2, 1); // Outside the view: the triangle is dropped
     output.color = float3(found.color & 0xFF, (found.color >> 8) & 0xFF, (found.color >> 16) & 0xFF) / 255.0;
     // No two hairs alike, and those that lie deeper get less light.
-    if (isHeadHair) output.color *= lerp(0.72, 1.3, other.y * other.y) * lerp(0.85, 1.1, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
+    if (isHeadHair) output.color *= lerp(0.84, 1.0, other.y) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
     else output.color *= lerp(0.6, 0.85, other.y); // The beard lies open to the light all over, and its cards are darker for it
     // Hairs on a strand's one side face that way a little.
-    const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * 200;
+    const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * 80;
     output.normal = ToView(float4(Posed(facing, 0) - Posed(0, 0), 0));
     output.uv = found.uv == 0xFFFFFFFF ? 0 : float3((found.uv & 0xFFFF) / 65535.0, (found.uv >> 16) / 65535.0, 1);
     output.open = (found.normal >> 24) / 255.0;
-    output.along = along;
+    // By the strand's own way, not the hair's, whose waves would each glint apart.
+    output.along = normalize(ViewOf(g_Positions[after].now) - ViewOf(g_Positions[before].now) + 1e-9);
+    // Each hair to a length of its own: ends in a row look cut with scissors.
+    output.left = isHeadHair ? lerp(0.62, 1.001, sqrt(other.x)) - fraction : 1;
     output.toEye = -view;
     output.fade = g_Object[8].w;
 

@@ -119,7 +119,7 @@ Shading shadingOf(const Groom& hair, const Vec3& middle, const Vec3& tie)
                 density.add(places.back(), length / static_cast<float>(steps));
             }
         }
-    density.blur(1);
+    density.blur(2);
 
     // What the light cannot come through: thick hair, little more than hair of a usual thickness, and the head.
     float sum = 0, count = 0;
@@ -142,7 +142,7 @@ Shading shadingOf(const Groom& hair, const Vec3& middle, const Vec3& tie)
         if (p[2] > tie[2])
             for (int k = 1; k < 16; ++k) head.add(along(p, outOfHead(p), -static_cast<float>(k) * Cell), 1);
     for (std::size_t i = 0; i < solid.values.size(); ++i) solid.values[i] = std::max(solid.values[i], std::min(1.0f, head.values[i]));
-    solid.blur(2);
+    solid.blur(4);
 
     std::vector<float> depths;
     for (const Vec3& p : hair.points)

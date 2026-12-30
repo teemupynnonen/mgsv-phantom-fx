@@ -4,23 +4,44 @@
 
 #include <array>
 #include <cstdint>
+#include <limits>
 #include <span>
 #include <vector>
 
-// The few strands that are simulated, and how the others follow them: each moves as far off its rest as the guides about it
-// do, blended. No guide's turning is passed on: about a guide a little way off, it swung a strand on a lever.
+// The hair that hangs free of the head, the few strands of it that are simulated, and how the others follow them. A guide
+// starts where its hair comes loose, so it swings from there; the others move as far off their rest as the guides about them
+// do as far along, blended.
 namespace phantom_fx::strand_hair
 {
+// Where a strand comes loose of the head.
+struct Loose
+{
+    static constexpr float Never = std::numeric_limits<float>::max();
+    std::uint32_t group{};
+    float from{Never};  // Which of its points, and how far to the next
+    float skipped{};    // Metres of loose hair before its first point: it starts further along than the others
+};
+
+// How a group of loose hair sways.
+struct Sway
+{
+    float share{1};      // Of its guides'
+    float most{0.1f};    // Metres off its rest, which it nears but never passes
+    float inward{0.01f}; // The same towards the head, which is in the way
+};
+
+// Loose strands drawn together towards their tips into locks that end in a point, `apart` metres from each other.
+void gather(Groom& hair, std::span<const Loose> loose, float apart, float share);
+
 class Guides
 {
 public:
-    // `count` of `hair`'s strands, spread over it. Every strand has as many points. Those from `apart` on follow none of the
-    // others, nor they them, and every few of them is a guide. `freedom` is how much of its guides' sway each point takes.
-    Guides(const Groom& hair, std::uint32_t count, std::size_t apart, std::vector<float> freedom);
+    // Up to `count` guides for each of the `sways`' groups.
+    Guides(const Groom& hair, std::vector<Loose> loose, std::vector<Sway> sways, std::uint32_t count, const Vec3& middle);
 
     const Groom& groom() const noexcept { return guides; }
-    // `points` for the whole of the hair from the guides' simulated points; no guide moves it further than `most` metres.
-    void follow(std::span<const Vec3> simulated, float most, std::span<Vec3> points) const;
+    // `points` for the whole of the hair from the guides' simulated points.
+    void follow(std::span<const Vec3> simulated, std::span<Vec3> points) const;
 
 private:
     static constexpr std::size_t Followed = 8;
@@ -31,9 +52,12 @@ private:
     };
 
     Groom guides;
-    std::vector<Vec3> rest;
-    std::vector<float> freedoms;
+    std::vector<float> steps; // Metres between a guide's points, by its number
+    std::vector<Vec3> rest, outward;
+    std::vector<float> alongs; // Metres of loose hair before each point; negative: held
     std::vector<Strand> strands;
+    std::vector<Loose> looses;
+    std::vector<Sway> sways;
     std::vector<Follower> followers; // A strand's, by its number
 };
 }

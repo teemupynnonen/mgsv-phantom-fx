@@ -66,6 +66,7 @@ bool isMoving{};
 std::atomic<std::uint64_t> pointsAt{};
 std::atomic<bool> showsStrands{true};
 std::atomic<std::size_t> nearness{};
+std::atomic<ID3D11Buffer*> cardIndices{}; // The model's index buffer, as the cards' draws bind it: only compared
 std::atomic<std::uint32_t> gBufferDraws{}, velocityDraws{}, cardsHidden{};
 
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
@@ -109,7 +110,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     std::vector<Position> positions;
     positions.reserve(groom.points.size());
     for (const Vec3& p : groom.points) positions.push_back({p, p});
-    Constants constants{.headSlot = static_cast<std::uint32_t>(drawing->headSlot), .widestRadius = WidestRadius, .tipShare = 0.35f, .leastShare = 0.6f};
+    Constants constants{.headSlot = static_cast<std::uint32_t>(drawing->headSlot), .widestRadius = WidestRadius, .tipShare = 0.35f, .leastShare = 0.55f};
     // The middle of the hair's extent, however much denser the beard is.
     for (int axis = 0; axis < 3; ++axis)
     {
@@ -124,7 +125,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
 
         // A hash of the strand's number: its place in the thinning, and how light it is among the others.
         const std::uint32_t mixed = (static_cast<std::uint32_t>(s) + 1) * 2654435761u;
-        const float shade = 0.93f + 0.14f * static_cast<float>((mixed >> 8) & 0xFF) / 255;
+        const float shade = 0.97f + 0.06f * static_cast<float>((mixed >> 8) & 0xFF) / 255;
         const std::uint32_t radius = byteOf(strand.radius / WidestRadius) << 18;
         for (std::uint32_t i = 0; i < strand.pointCount; ++i)
         {
@@ -225,9 +226,17 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         const auto card = std::ranges::find_if(hair->cards, [&](const Card& c) { return c.firstIndex == call.first && c.indexCount == call.count; });
         if (card == hair->cards.end()) return false;
 
+        ComPtr<ID3D11Buffer> indices;
+        DXGI_FORMAT indexFormat{};
+        UINT indexOffset{};
+        context->IAGetIndexBuffer(indices.GetAddressOf(), &indexFormat, &indexOffset);
+        // Any shader may draw it, so its index range alone could be another model's.
+        if (card->isSolid) return indices && indices.Get() == cardIndices.load(std::memory_order_relaxed);
+
         const auto name = game_shaders::pixelShaderNameOf(shader.object());
         const bool isGBuffer = name.starts_with("fox3ddf_hair"), isVelocity = name.starts_with("GBufferMaskedVelocity");
         if (!isGBuffer && !isVelocity) return false;
+        cardIndices.store(indices.Get(), std::memory_order_relaxed);
 
         if (static_cast<std::size_t>(card - hair->cards.begin()) != hair->drawing)
         {

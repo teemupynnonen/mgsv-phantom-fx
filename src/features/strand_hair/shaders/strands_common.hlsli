@@ -21,6 +21,7 @@ struct Interpolants
     float3 toEye : TEXCOORD0;                   // In view space
     float3 uv : TEXCOORD4;                      // Its place on the cards' textures; z: 1 with one, 0 without
     float open : TEXCOORD5;                     // 1 outermost, towards 0 under more hair
+    float left : TEXCOORD6;                     // Of the hair before its own end
     nointerpolation float fade : TEXCOORD1;
     float3 current : TEXCOORD2;                 // Clip x, y, w now and in the last frame, for the motion vectors
     float3 previous : TEXCOORD3;
@@ -28,5 +29,6 @@ struct Interpolants
 
 void Fade(Interpolants input)
 {
+    clip(input.left);
     clip(input.fade - g_FadePattern.Load(int3(uint2(input.position.xy) % 8, 0)).x);
 }

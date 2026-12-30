@@ -33,15 +33,15 @@ struct SimulationSettings
     float simulationStrandsFraction{0.1f};
     float hairRadius{0.001f};
     float gravity{9.81f};
-    float bendCompliance{1e-4f}; // Stiffer (1e-7), a strand does not visibly move
+    float bendCompliance{1e-2f}; // Stiffer, the hair's own spring outweighs the pose's
     float stretchCompliance{1e-8f};
     // The pull back to the groomed shape, a 1/360 s step, at the root and the tip: a spring of 360 x its root, in radians a second.
-    float rootPose{0.2f};
-    float tipPose{0.04f};
+    float rootPose{0.002f};
+    float tipPose{0.0004f};
     // The groom already hangs as the game's artists shaped it, so little more gravity is wanted.
-    float gravityFactor{0.15f};
-    // Enough that the tip hardly swings past its rest: at 45 it swings back as far as it trailed, and the hair wobbles.
-    float damping{90.0f};
+    float gravityFactor{0.05f};
+    // Loose hair swings past its rest a time or two before it hangs still.
+    float damping{6.0f};
     float maxDeltaTime{1.0f / 30.0f};
     bool enableCollision{true};
     bool enableLra{true};

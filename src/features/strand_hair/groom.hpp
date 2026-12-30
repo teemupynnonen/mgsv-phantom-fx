@@ -41,7 +41,7 @@ struct UvBox
 struct Settings
 {
     std::uint32_t strands{11000};
-    std::uint32_t pointsPerStrand{8};
+    std::uint32_t pointsPerStrand{12};
     float radius{0.00013f};
     std::uint32_t drawnHairs{6};
     UvBox leftOut{}; // Cards whose texture lies here are not hair of this kind
@@ -51,7 +51,7 @@ struct Settings
     float shortest{0.012f}, longest{0.2f}; // Metres
     float hangsBelow{-1e9f}; // Strands wholly below this height hang: their root is the upper end
     // Off the card's surface and to its side at the tip, a third of it at the root, so a flat card has some depth.
-    float spread{0.0025f};
+    float spread{0.0018f};
     std::uint64_t seed{0x9E3779B97F4A7C15ull};
 };
 
@@ -124,6 +124,7 @@ struct Ponytail
     Vec3 tie{};             // Its middle, where it is tied; what lies further back is the ponytail
     float length{0.72f};    // Of what it was, the longest hairs
     float thickness{0.8f};
+    float taper{1.0f};      // Its thickness at the tip, of that
     float ragged{0.35f};    // The most a hair is shorter than the longest
 };
 void trim(Groom& groom, const Ponytail& ponytail);

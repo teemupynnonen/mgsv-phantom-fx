@@ -116,7 +116,7 @@ void swaysWithTheHead()
     float past = 0;
     for (int i = 0; i < 240; ++i) past = std::max(past, step(x).back()[2] - rest[2]);
     std::cout << "tip swung " << past * 1000 << " mm past its rest\n";
-    expect(past < -trailed * 0.35f, "The tip settles instead of wobbling.");
+    expect(past > 0.002f && past < -trailed * 0.7f, "The tip swings past its rest, and less far than it trailed.");
     expect(std::abs(simulation.localPoints().back()[2] - rest[2]) < 0.003f, "The tip comes back to rest.");
 }
 
@@ -161,7 +161,7 @@ void turnsWithTheHead()
                 furthest = std::max(furthest, std::hypot(points[i][0] - groom.points[i][0], points[i][1] - groom.points[i][1], points[i][2] - groom.points[i][2]));
         }
         std::cout << "tip strayed " << furthest * 1000 << " mm in a slow turn\n";
-        expect(furthest < 0.015f, "No strand flips over as the head turns.");
+        expect(furthest < 0.03f, "No strand flips over as the head turns.");
     }
 }
 

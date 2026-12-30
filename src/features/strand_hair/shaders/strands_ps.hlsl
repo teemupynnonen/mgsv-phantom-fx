@@ -21,7 +21,7 @@ SamplerState g_ShiftSampler : register(s3);
 SamplerState g_Point : register(s8);
 
 // By eye against the cards: strands overlap, so fewer of the glints are seen.
-static const float HighlightGain = 1.9;
+static const float HighlightGain = 2.4;
 
 struct Targets
 {
@@ -35,12 +35,12 @@ Targets main(Interpolants input)
     Fade(input);
 
     const float3 along = normalize(input.along);
-    // Square to the strand and as near out of the head as that allows: the hair is lit as a volume, not as noise.
+    // Out of its lock, and only partly square to the strand: the hair is lit as a volume, not as noise.
     const float3 out_ = normalize(input.normal);
-    const float3 normal = normalize(out_ - along * dot(out_, along) + out_ * 0.05);
+    const float3 normal = normalize(out_ - along * dot(out_, along) + out_ * 0.5);
 
     // Where the strand lies on its card; one that is on none takes the textures' averages, their last mip.
-    const float level = input.uv.z > 0.5 ? 1 : 16;
+    const float level = input.uv.z > 0.5 ? 3 : 16;
     const float3 specular = g_Specular.SampleLevel(g_SpecularSampler, input.uv.xy, level).xyz;
     const float translucency = g_Translucency.SampleLevel(g_TranslucencySampler, input.uv.xy, level).y;
     const float shift = g_Shift.SampleLevel(g_ShiftSampler, input.uv.xy * g_Material[5].xy, level).x * 2 - 1;

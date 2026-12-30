@@ -418,8 +418,18 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
 
         const float off = (unitRandom(random) * 2 - 1) * settings.spread, aside = (unitRandom(random) * 2 - 1) * settings.spread;
         const auto colorAt = [&](std::size_t i) {
-            const auto color = image.sample(sampled[i].uv[0], sampled[i].uv[1]);
-            return Vec3{color[0], color[1], color[2]};
+            // Of the hair painted about it, not of the one line there: neighbours that differ glitter.
+            Vec3 sum{};
+            float weights = 0;
+            for (int y = -2; y <= 2; ++y)
+                for (int x = -2; x <= 2; ++x)
+                {
+                    const auto color = image.sample(sampled[i].uv[0] + static_cast<float>(3 * x) / width, sampled[i].uv[1] + static_cast<float>(3 * y) / height);
+                    const float weight = color[3] + 1e-3f;
+                    sum = add(sum, mul({color[0], color[1], color[2]}, weight));
+                    weights += weight;
+                }
+            return mul(sum, 1 / weights);
         };
         Strand strand;
         strand.firstPoint = static_cast<std::uint32_t>(groom.points.size());
@@ -645,7 +655,8 @@ void trim(Groom& groom, const Ponytail& ponytail)
 
             const float t = std::min(1.0f, -off[2] / Blend), held = t * t * (3 - 2 * t);
             const float along = 1 + (length - 1) * held;
-            off = {off[0] * (1 + (ponytail.thickness - 1) * held), off[1] * along, off[2] * along};
+            const float down = std::min(1.0f, std::hypot(off[1], off[2]) / 0.1f);
+            off = {off[0] * (1 + (ponytail.thickness * (1 + (ponytail.taper - 1) * down * down) - 1) * held), off[1] * along, off[2] * along};
             groom.points[i] = add(ponytail.tie, off);
         }
     }

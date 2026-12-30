@@ -27,7 +27,8 @@ namespace phantom_fx::strand_hair::capture
 {
 // Puts a model of its own among `newModels` for the ray-traced scene: Snake's, with strands for its hair cards.
 void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newModels, ID3D11Device* device, ID3D11DeviceContext* context) noexcept;
-void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& camera, std::span<const scene_description::CharacterInstance> characters) noexcept;
+// The characters of the model observe() replaced get the bone it has more than the game's.
+void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& camera, std::span<scene_description::CharacterInstance> characters) noexcept;
 // Development: what the simulation did since the last call: its cost and how far the strands swayed.
 std::string takeReport();
 // Development: the hair's material from the next step on.

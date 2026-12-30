@@ -22,6 +22,7 @@
 #include <cstdint>
 #include <cstring>
 #include <exception>
+#include <execution>
 #include <filesystem>
 #include <format>
 #include <future>
@@ -57,10 +58,16 @@ constexpr UvBox SnakeHorn[]{{{0.37f, 0.145f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}
 // Above and in front of this is his forehead.
 constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
-// How much of the simulated sway hair takes: next to none where it lies on the head, all of it where it hangs, and more
-// over the forehead, whose short wisps the simulation holds stiff.
-constexpr float LyingFreedom = 0.04f, FringeFreedom = 3.0f;
-constexpr std::uint32_t GuideStrands = 500;
+// His loose hair: the ponytail, what hangs over the nape, and the wisps over the forehead.
+enum LooseGroup : std::uint32_t
+{
+    Tail,
+    Nape,
+    Fringe,
+    LooseGroups
+};
+constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 0.015f}, {.share = 0.35f, .most = 0.015f, .inward = 0.003f}, {.share = 0.8f, .most = 0.03f, .inward = 0.004f}};
+constexpr std::uint32_t GuidesPerGroup = 120;
 // The beard painted on his face, without the nostrils above it.
 constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePaintedWhiskers[]{{{0.25f, 0.46f}, {0.40f, 0.585f}}, {{0.60f, 0.46f}, {0.75f, 0.585f}}};
 constexpr std::uint32_t RetryFrames = 15;
@@ -89,6 +96,7 @@ struct Live
     Vec3 headAt{};
     float heading{}, unfelt{}; // Radians: where the head faces, and how far it turned without the hair feeling it
     std::vector<Vec3> swayed; // The guides' points, eased
+    float swing[2]{}; // Radians the ponytail as a whole hangs off its rest: up, and to the side
     std::vector<Vec3> rest;
     // The strands past the simulated ones, a beard's: carried by the face's bones, each by its root's.
     struct Carried
@@ -97,8 +105,7 @@ struct Live
         std::array<SkinWeight, 4> weights{};
     };
     std::vector<Carried> carried;
-    // The points where hair lies on the head, hangs behind it, and hangs over the forehead.
-    std::array<std::vector<std::uint32_t>, 3> regions;
+    std::array<std::vector<std::uint32_t>, LooseGroups> tips; // The loose strands' last points
     std::vector<Vec3> lastPoints;
     std::vector<Vec3> points; // The last step's
     // The step that runs beside the frame. The simulation is its alone until it is done; last, so it is waited for first.
@@ -106,13 +113,13 @@ struct Live
 };
 std::unique_ptr<Live> live;
 
-// Of the head's way through the world, what the hair feels: all of it, damped against the world, is a gale at a run.
-constexpr float InertiaShare = 0.1f;
+// Of the body's way through the world, what the hair feels: all of it, damped against the world, is a gale at a run. And of
+// the head's own way about the body, its nods and the bob of a step.
+constexpr float BodyShare = 0.2f, HeadShare = 0.7f;
 // The same of its turning left and right, which whips what hangs away from the axis; a turn in one frame is felt over several.
-constexpr float TurnShare = 0.4f, MostTurnRate = 3.0f; // Radians a second
+constexpr float TurnShare = 0.8f, MostTurnRate = 6.0f; // Radians a second
 // Seconds over which hair takes up its sway: a step at a run's start or stop would show as a jerk.
-constexpr float SwaySeconds = 0.08f;
-constexpr float MostSwayMetres = 0.025f;
+constexpr float SwaySeconds = 0.02f;
 // A head that moved further in a frame was put there (a cutscene, a checkpoint), not carried.
 constexpr float TeleportMetres = 1.0f;
 // And one this far from the origin takes a new one.
@@ -123,7 +130,7 @@ struct Report
     std::uint32_t steps{}, teleports{}, late{};
     double milliseconds{}, mostMilliseconds{};
     float mostSway{}, meanSway{}, mostMeanSway{}, wideSway{}, headPath{};
-    std::array<float, 3> regionSway{}, regionJump{}; // The most, averaged over the region; the jump is from step to step
+    std::array<float, LooseGroups> tipSway{}, tipJump{}; // The most, averaged over the group; the jump is from step to step
 };
 std::mutex reportMutex;
 Report report;
@@ -283,14 +290,23 @@ std::filesystem::path addonDirectory()
     return std::filesystem::path(path).parent_path();
 }
 
-// `model` with ribbons of `hair` in its hair cards' place, all on the head's bone: what sways, sways too little to show in a
-// shadow.
+// The solid piece inside the ponytail, which its cards hid; the strands swing off it.
+bool isTailCore(const ModelPart& part)
+{
+    const auto behind = std::ranges::count_if(part.vertices, [](const Vec3& p) { return p[2] < SnakeTie[2]; });
+    return part.role == scene_description::MeshRole::Solid && part.baseTexture == SnakeHeadTexture && static_cast<std::size_t>(behind) * 2 > part.vertices.size();
+}
+
+// `model` with ribbons of `hair` in its hair cards' place, on the head's bone; the ponytail on one more, past the model's own,
+// which placeSwing sets. The rest sways too little to show in a shadow.
 std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair, std::uint32_t headBone)
 {
     const auto ribbons = ribbonsOf(hair);
     auto traced = std::make_shared<Model>(model);
     traced->isReplacing = true;
+    traced->bones = model.bones + 1;
     std::size_t next = 0;
+    std::erase_if(traced->parts, [](const ModelPart& part) { return isTailCore(part); });
     for (auto& part : traced->parts)
     {
         if (part.role != scene_description::MeshRole::Hair) continue;
@@ -304,8 +320,13 @@ std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair
         part.uvs.clear();
         for (const Vec2& uv : mesh.uvs)
             part.uvs.push_back(DirectX::PackedVector::XMConvertFloatToHalf(uv[0]) | static_cast<std::uint32_t>(DirectX::PackedVector::XMConvertFloatToHalf(uv[1])) << 16);
-        part.bones.assign(mesh.positions.size(), headBone);
-        part.weights.assign(mesh.positions.size(), 0xFF);
+        part.bones.assign(mesh.positions.size(), headBone | std::uint64_t{model.bones} << 16);
+        part.weights.clear();
+        for (const Vec3& p : mesh.positions)
+        {
+            const auto hanging = static_cast<std::uint32_t>(std::lround(std::clamp((SnakeTie[2] - p[2]) / 0.02f, 0.0f, 1.0f) * 255));
+            part.weights.push_back((255 - hanging) | hanging << 8);
+        }
     }
     if (next < ribbons.size()) throw std::runtime_error("the strands do not fit the hair cards' meshes");
     return traced;
@@ -484,7 +505,25 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         return Result::Failed;
     }
 
-    trim(groom, {.tie = SnakeTie, .length = 0.9f, .ragged = 0.5f});
+    trim(groom, {.tie = SnakeTie, .length = 0.95f, .taper = 0.95f, .ragged = 0.5f});
+    std::vector<Loose> loose(groom.strands.size());
+    for (std::size_t s = 0; s < groom.strands.size(); ++s)
+    {
+        const Strand& strand = groom.strands[s];
+        const Vec3* points = groom.points.data() + strand.firstPoint;
+        // Where along it a strand passes `from`, going down along that axis.
+        const auto passes = [&](int axis, float from) {
+            if (points[0][axis] < from) return 0.0f;
+            for (std::uint32_t i = 1; i < strand.pointCount; ++i)
+                if (points[i][axis] < from) return static_cast<float>(i - 1) + (points[i - 1][axis] - from) / (points[i - 1][axis] - points[i][axis]);
+            return Loose::Never;
+        };
+        if (s >= fringeFirst) loose[s] = {.group = Fringe, .from = 0};
+        else if (const float tied = passes(2, SnakeTie[2]); tied != Loose::Never)
+            loose[s] = {.group = Tail, .from = tied, .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
+        else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never) loose[s] = {.group = Nape, .from = freed};
+    }
+    gather(groom, loose, 0.008f, 0.65f);
     const Groom simulated = groom;
     log(std::format("Strand hair: {} strands of hair, {} of beard.", simulated.strands.size(), beard.strands.size()));
     append(groom, std::move(beard));
@@ -552,21 +591,20 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         cards.push_back({part->firstIndex, part->indexCount, slot == part->boneGroup.end() ? -1 : static_cast<int>(slot - part->boneGroup.begin())});
     }
 
+    for (const ModelPart* part : paintedParts)
+        if (isTailCore(*part))
+        {
+            cards.push_back({part->firstIndex, part->indexCount, -1, true});
+            log(std::format("Strand hair: mesh {} is the ponytail's core, left out.", part->mesh));
+        }
+
     SimulationSettings simulationSettings;
     simulationSettings.simulationStrandsFraction = 1.0f;
     auto next = std::make_unique<Live>();
-    std::vector<float> freedom(simulated.points.size());
     for (std::size_t s = 0; s < simulated.strands.size(); ++s)
-        for (std::uint32_t i = simulated.strands[s].firstPoint; i < simulated.strands[s].firstPoint + simulated.strands[s].pointCount; ++i)
-        {
-            const Vec3& p = simulated.points[i];
-            // Over the last three centimetres above where it hangs free, or the last one before the tie.
-            const float hangs = std::clamp(std::max((SnakeFreeHeight + 0.03f - p[1]) / 0.03f, (SnakeTie[2] + 0.005f - p[2]) / 0.01f), 0.0f, 1.0f);
-            const bool isFringe = s >= fringeFirst;
-            freedom[i] = isFringe ? FringeFreedom : LyingFreedom + (1 - LyingFreedom) * hangs * hangs * (3 - 2 * hangs);
-            next->regions[isFringe ? 2 : hangs > 0 ? 1 : 0].push_back(i);
-        }
-    next->guides = std::make_unique<Guides>(simulated, GuideStrands, fringeFirst, std::move(freedom));
+        if (loose[s].from != Loose::Never) next->tips[loose[s].group].push_back(simulated.strands[s].firstPoint + simulated.strands[s].pointCount - 1);
+    log(std::format("Strand hair: loose are {} strands of the ponytail, {} over the nape, {} over the forehead.", next->tips[Tail].size(), next->tips[Nape].size(), next->tips[Fringe].size()));
+    next->guides = std::make_unique<Guides>(simulated, std::move(loose), std::vector<Sway>(std::begin(SnakeSways), std::end(SnakeSways)), GuidesPerGroup, middle);
     // The hair hangs from the head alone: the cards' own bones swing as the game animates them, and would swing it twice. Each
     // guide has a triangle of its own at its root, which sets which way it stands: the game's meshes have slivers that set none.
     ScalpMesh scalp{.joints = std::max(1u, model.bones)};
@@ -620,8 +658,7 @@ void carry(Live& hair, const Matrix& head, std::span<Matrix> joints)
                 for (int k = 0; k < 3; ++k) inHead[r * 4 + c] += scale * head[k * 4 + r] * (joint[k * 4 + c] - (c == 3 ? head[k * 4 + 3] : 0));
         joint = inHead;
     }
-    for (const auto& strand : hair.carried)
-    {
+    std::for_each(std::execution::par, hair.carried.begin(), hair.carried.end(), [&](const Live::Carried& strand) {
         Matrix place{};
         for (const auto& weight : strand.weights)
             if (weight.weight > 0 && weight.joint < joints.size())
@@ -631,6 +668,33 @@ void carry(Live& hair, const Matrix& head, std::span<Matrix> joints)
             const Vec3& p = hair.rest[i];
             for (int r = 0; r < 3; ++r) hair.points[i][r] = place[r * 4] * p[0] + place[r * 4 + 1] * p[1] + place[r * 4 + 2] * p[2] + place[r * 4 + 3];
         }
+    });
+}
+
+// The ponytail's bone for the traced model: the head's, turned about the tie as the ponytail hangs. Every character of the
+// model gets one, as the scene poses none with fewer bones than its model has.
+void placeSwing(std::span<scene_description::CharacterInstance> characters)
+{
+    for (auto& character : characters)
+    {
+        if (!tracedModel || character.hash != tracedModel->hash || character.palette.size() != (tracedModel->bones - std::size_t{1}) * 12) continue;
+
+        const std::uint32_t headBone = live ? live->headBone : 0;
+        Matrix turned{1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+        if (live && character.id == live->character)
+        {
+            // Up about the sideways axis, then aside about the vertical; the ponytail points backwards.
+            const float cu = std::cos(live->swing[0]), su = std::sin(live->swing[0]), ca = std::cos(live->swing[1]), sa = std::sin(live->swing[1]);
+            turned = {ca, -sa * su, -sa * cu, 0, 0, cu, -su, 0, sa, ca * su, ca * cu, 0, 0, 0, 0, 1};
+            for (int r = 0; r < 3; ++r)
+                turned[r * 4 + 3] = SnakeTie[r] - turned[r * 4] * SnakeTie[0] - turned[r * 4 + 1] * SnakeTie[1] - turned[r * 4 + 2] * SnakeTie[2];
+        }
+        std::array<float, 12> bone{};
+        const float* head = character.palette.data() + std::size_t{headBone} * 12;
+        for (int r = 0; r < 3; ++r)
+            for (int c = 0; c < 4; ++c)
+                for (int k = 0; k < 4; ++k) bone[r * 4 + c] += head[r * 4 + k] * turned[k * 4 + c];
+        character.palette.insert(character.palette.end(), bone.begin(), bone.end());
     }
 }
 
@@ -663,17 +727,31 @@ void finishStep(ID3D11DeviceContext* immediate)
     report.mostMeanSway = std::max(report.mostMeanSway, report.meanSway);
     report.wideSway = *wide;
     report.mostSway = std::max(report.mostSway, most);
-    for (std::size_t region = 0; region < live->regions.size(); ++region)
+    for (std::size_t group = 0; group < LooseGroups; ++group)
     {
         float sway = 0, jump = 0;
-        for (const std::uint32_t i : live->regions[region])
+        for (const std::uint32_t i : live->tips[group])
         {
             sway += distanceOf(points[i], live->rest[i]);
             if (!live->lastPoints.empty()) jump += distanceOf(points[i], live->lastPoints[i]);
         }
-        const float count = static_cast<float>(std::max<std::size_t>(1, live->regions[region].size()));
-        report.regionSway[region] = std::max(report.regionSway[region], sway / count);
-        report.regionJump[region] = std::max(report.regionJump[region], jump / count);
+        const float count = static_cast<float>(std::max<std::size_t>(1, live->tips[group].size()));
+        report.tipSway[group] = std::max(report.tipSway[group], sway / count);
+        report.tipJump[group] = std::max(report.tipJump[group], jump / count);
+    }
+    if (!live->tips[Tail].empty())
+    {
+        Vec3 now{}, then{};
+        for (const std::uint32_t i : live->tips[Tail])
+            for (int axis = 0; axis < 3; ++axis)
+            {
+                now[axis] += (points[i][axis] - SnakeTie[axis]) / static_cast<float>(live->tips[Tail].size());
+                then[axis] += (live->rest[i][axis] - SnakeTie[axis]) / static_cast<float>(live->tips[Tail].size());
+            }
+        const auto up = [](const Vec3& p) { return std::atan2(p[1], std::hypot(p[0], p[2])); };
+        const auto aside = [](const Vec3& p) { return std::atan2(p[0], -p[2]); };
+        live->swing[0] = up(now) - up(then);
+        live->swing[1] = aside(now) - aside(then);
     }
     live->lastPoints = points;
 }
@@ -719,8 +797,9 @@ void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newMo
 }
 
 void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& camera,
-    std::span<const scene_description::CharacterInstance> characters) noexcept
+    std::span<scene_description::CharacterInstance> characters) noexcept
 {
+    placeSwing(characters);
     if (!live || !live->simulation) return;
 
     try
@@ -805,14 +884,15 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
         if (!isTeleported) live->unfelt += turn - std::clamp(turn * TurnShare, -MostTurnRate * deltaTime, MostTurnRate * deltaTime);
         live->unfelt = std::remainder(live->unfelt, 6.2831853f);
 
+        Vec3 felt{};
         for (int axis = 0; axis < 3; ++axis)
         {
-            const float left = at[axis] * (1 - InertiaShare);
-            head[axis * 4 + 3] -= left;
-            for (Matrix& joint : joints) joint[axis * 4 + 3] -= left;
+            const float body = chosen->transform[axis * 4 + 3] - (*live->origin)[axis];
+            felt[axis] = body * BodyShare + (at[axis] - body) * HeadShare;
+            head[axis * 4 + 3] += felt[axis] - at[axis];
+            for (Matrix& joint : joints) joint[axis * 4 + 3] += felt[axis] - at[axis];
         }
         // About the head's place: about the origin, a turn would carry it off.
-        const Vec3 felt{at[0] * InertiaShare, at[1] * InertiaShare, at[2] * InertiaShare};
         turnAbout(head, felt, -live->unfelt);
         for (Matrix& joint : joints) turnAbout(joint, felt, -live->unfelt);
         live->simulation->setWorldTransform(head);
@@ -830,7 +910,7 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
             const float taken = 1 - std::exp(-deltaTime / SwaySeconds);
             for (std::size_t i = 0; i < simulated.size(); ++i)
                 for (int axis = 0; axis < 3; ++axis) step->swayed[i][axis] += (simulated[i][axis] - step->swayed[i][axis]) * taken;
-            step->guides->follow(step->swayed, MostSwayMetres, step->points);
+            step->guides->follow(step->swayed, step->points);
             carry(*step, head, joints);
             return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
         });
@@ -848,11 +928,11 @@ std::string takeReport()
     const Report taken = std::exchange(report, {});
     return std::format("{} steps beside the frame, {:.2f} ms each ({:.2f} at most), {} frames without a new one, {} teleports; the head moved {:.3f} m; "
                        "off the groom now {:.1f} mm on average (95% within {:.1f}), {:.1f} at the most moved, one point {:.1f}; "
-                       "at the most, and from one step to the next: on the head {:.2f} {:.2f}, hanging {:.2f} {:.2f}, over the forehead {:.2f} {:.2f}",
+                       "tips at the most, and from one step to the next: the ponytail's {:.2f} {:.2f}, the nape's {:.2f} {:.2f}, the forehead's {:.2f} {:.2f}",
         taken.steps, taken.steps ? taken.milliseconds / taken.steps : 0, taken.mostMilliseconds, taken.late, taken.teleports, taken.headPath,
         taken.meanSway * 1000, taken.wideSway * 1000, taken.mostMeanSway * 1000, taken.mostSway * 1000,
-        taken.regionSway[0] * 1000, taken.regionJump[0] * 1000, taken.regionSway[1] * 1000, taken.regionJump[1] * 1000, taken.regionSway[2] * 1000,
-        taken.regionJump[2] * 1000);
+        taken.tipSway[0] * 1000, taken.tipJump[0] * 1000, taken.tipSway[1] * 1000, taken.tipJump[1] * 1000, taken.tipSway[2] * 1000,
+        taken.tipJump[2] * 1000);
 }
 
 void shake(float degrees, float metres, float hertz)
