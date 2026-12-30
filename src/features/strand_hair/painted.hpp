@@ -38,6 +38,8 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
 // Moves each strand of `hair` in front of `furthestBack` so that it starts at one of `sites`' roots within `reach`, its tip left in
 // place: one that started off the head would hover.
 void plant(Groom& hair, const Groom& sites, float furthestBack, float reach = 0.045f);
+// Thins `hair` out, and makes it finer, towards the edge of where `sites` grow: `reach` metres in it is whole. `middle` is the head's.
+void softenHairline(Groom& hair, const Groom& sites, const Vec3& middle, float reach = 0.014f);
 // Takes out of `hair`, and returns, the strands that hang over the bare skin of the face: with a point in front of and above
 // `face` that is further from every one of `sites`' roots than from the head by more than `over`.
 Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, const Vec3& face, float over = 0.01f);

@@ -472,7 +472,9 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const bool isHorn = std::ranges::any_of(SnakeHorn, [&](const UvBox& box) {
                 return strand.rootUv[0] >= box.from[0] && strand.rootUv[0] < box.to[0] && strand.rootUv[1] >= box.from[1] && strand.rootUv[1] < box.to[1];
             });
-            return isHorn || (root[1] < SnakeScalpHeight && root[2] > SnakeScalpDepth);
+            // Ragged: a straight edge would show as the edge of a wig.
+            const float ragged = 0.012f * static_cast<float>((strand.firstPoint * 2654435761u) >> 16 & 0xFF) / 255;
+            return isHorn || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth);
         });
         std::vector<Vec3> grown;
         for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
@@ -504,6 +506,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         }
 
         tieUp(groom, SnakeTie, SnakeBand);
+        softenHairline(groom, painted, SnakeSkull);
 
         const auto strays = takeFringe(groom, painted, headPoints, SnakeForehead);
         log(std::format("Strand hair: {} strands over the forehead, {} strays left out.", fringeCount, strays.strands.size()));

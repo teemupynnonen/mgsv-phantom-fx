@@ -67,7 +67,7 @@ Targets main(Interpolants input)
     const float edge = pow(max(saturate(1 - dot(normal, toEye)), 1e-4), g_Material[3].x) * highlight * g_Material[4].w;
 
     Targets output;
-    output.albedo = float4(lerp(input.color * lerp(0.3, 1.0, pow(input.open, 1.2)) * (1 + inner), g_Material[4].xyz, saturate(edge)), 1);
+    output.albedo = float4(lerp(input.color * lerp(0.42, 1.0, pow(input.open, 1.2)) * (1 + inner), g_Material[4].xyz, saturate(edge)), 1);
     output.normal = float4(normal.xy * 0.5 + 0.5, sqrt(saturate(normal.z * 0.5 + 0.5)), specular.z);
     output.material = float4(specular.y, saturate(highlight), g_Material[0].x, translucency);
     return output;

@@ -126,7 +126,9 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
 
         // A hash of the strand's number: its place in the thinning, and how light it is among the others.
         const std::uint32_t mixed = (static_cast<std::uint32_t>(s) + 1) * 2654435761u;
-        const float shade = 0.97f + 0.06f * static_cast<float>((mixed >> 8) & 0xFF) / 255;
+        // Head hair's strands differ, or in even light they run together into one mass.
+        const float spread = strand.drawnHairs > 1 ? 0.7f : 0.06f;
+        const float shade = 1 + spread * (static_cast<float>((mixed >> 8) & 0xFF) / 255 - 0.5f);
         const std::uint32_t radius = byteOf(strand.radius / WidestRadius) << 18;
         for (std::uint32_t i = 0; i < strand.pointCount; ++i)
         {

@@ -387,6 +387,34 @@ void tiesTheHairThroughTheBand()
     }
 }
 
+void softensTheHairline()
+{
+    Groom sites;
+    for (int x = 0; x < 60; ++x)
+        for (int y = 0; y < 60; ++y)
+        {
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 2, .radius = 0.0001f});
+            sites.points.push_back({0.001f * static_cast<float>(x), 0.001f * static_cast<float>(y), 0});
+            sites.points.push_back({0.001f * static_cast<float>(x), 0.001f * static_cast<float>(y), 0.01f});
+        }
+    Groom hair = sites;
+    softenHairline(hair, sites, {0.03f, 0.03f, -1});
+    int edge = 0, inside = 0;
+    for (const Strand& strand : hair.strands)
+    {
+        const Vec3& root = hair.points[strand.firstPoint];
+        if (root[1] < 0.02f || root[1] > 0.04f) continue;
+        if (root[0] < 0.0005f)
+        {
+            ++edge;
+            expect(strand.radius < 0.00008f, "Hair at the edge is finer.");
+        }
+        if (root[0] > 0.0285f && root[0] < 0.0315f) ++inside;
+    }
+    expect(inside > 57, "Hair inside stays whole.");
+    expect(edge * 3 < inside / 2, "Hair at the edge thins out.");
+}
+
 void plantsRootsAndTakesTheFringe()
 {
     // A face in the plane z = 0.1, with hair growing above y = 0.1 only.
@@ -687,6 +715,7 @@ int main()
         letsWispsOutOfThePonytail();
         combsTheBack();
         tiesTheHairThroughTheBand();
+        softensTheHairline();
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();

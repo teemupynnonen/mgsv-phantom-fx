@@ -123,10 +123,10 @@ Interpolants main(uint vertex : SV_VertexID)
     if (!isKept) output.position = float4(2, 2, 2, 1); // Outside the view: the triangle is dropped
     output.color = float3(found.color & 0xFF, (found.color >> 8) & 0xFF, (found.color >> 16) & 0xFF) / 255.0;
     // No two hairs alike, and those that lie deeper get less light.
-    if (isHeadHair) output.color *= lerp(0.84, 1.0, other.y) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
+    if (isHeadHair) output.color *= lerp(0.72, 1.2, other.y) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
     else output.color *= lerp(0.52, 1.5, other.y * other.y); // Most of the beard dark, with lighter hairs among it, as its cards have
     // Hairs on a strand's one side face that way a little.
-    const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * 80;
+    const float3 facing = float3(found.normal & 0xFF, (found.normal >> 8) & 0xFF, (found.normal >> 16) & 0xFF) / 127.5 - 1 + offset * (isHeadHair ? 200 : 80);
     output.normal = ToView(float4(Posed(facing, 0) - Posed(0, 0), 0));
     output.uv = found.uv == 0xFFFFFFFF ? 0 : float3((found.uv & 0xFFFF) / 65535.0, (found.uv >> 16) / 65535.0, 1);
     output.open = isHeadHair ? (found.normal >> 24) / 255.0 : BeardOpenness;
@@ -134,6 +134,8 @@ Interpolants main(uint vertex : SV_VertexID)
     output.along = normalize(ViewOf(g_Positions[after].now) - ViewOf(g_Positions[before].now) + 1e-9);
     // Each hair to a length of its own: ends in a row look cut with scissors.
     output.left = isHeadHair ? lerp(0.62, 1.001, sqrt(other.x)) - fraction : 1;
+    // And from a start of its own: roots in a row look like the edge of a wig.
+    output.begun = isHeadHair ? fraction - 0.10 * other.z : 1;
     output.toEye = -view;
     output.fade = g_Object[8].w;
     output.lean = random.y + other.z - 1;

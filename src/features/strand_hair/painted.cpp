@@ -2,6 +2,8 @@
 #include "features/strand_hair/painted.hpp"
 
 #include <algorithm>
+#include <numbers>
+#include <array>
 #include <cmath>
 #include <cstddef>
 #include <limits>
@@ -310,6 +312,39 @@ void plant(Groom& hair, const Groom& sites, float furthestBack, float reach)
             point = plus(point, scaled(apart, left * left));
         }
     }
+}
+
+void softenHairline(Groom& hair, const Groom& sites, const Vec3& middle, float reach)
+{
+    constexpr int Sectors = 8;
+    std::uint64_t rng = 0x3BD39E10CB0EF593ull;
+    std::erase_if(hair.strands, [&](Strand& strand) {
+        const Vec3& root = hair.points[strand.firstPoint];
+        const Vec3 out = normalized(minus(root, middle));
+        const Vec3 across = normalized(minus({1, 0, 0}, scaled(out, out[0]))), up{out[1] * across[2] - out[2] * across[1], out[2] * across[0] - out[0] * across[2], out[0] * across[1] - out[1] * across[0]};
+        // The ways from it that hair still grows towards; how densely differs all over the head, and tells nothing.
+        std::array<bool, Sectors> grows{};
+        bool isOnScalp = false;
+        for (const Strand& site : sites.strands)
+        {
+            const Vec3 off = minus(sites.points[site.firstPoint], root);
+            const float far = length(off);
+            if (far > reach) continue;
+
+            isOnScalp = true;
+            if (far < 0.5f * reach) continue;
+            const auto dot = [&](const Vec3& axis) { return off[0] * axis[0] + off[1] * axis[1] + off[2] * axis[2]; };
+            const float turn = std::atan2(dot(up), dot(across)) / (2 * std::numbers::pi_v<float>) + 0.5f;
+            grows[std::min(Sectors - 1, static_cast<int>(turn * Sectors))] = true;
+        }
+        const float chance = randomUnit(rng);
+        if (!isOnScalp) return false;
+
+        // Three or four of them at the edge.
+        const float edge = std::min(1.0f, static_cast<float>(std::ranges::count(grows, false)) / (Sectors * 0.375f));
+        strand.radius *= 1 - 0.4f * edge;
+        return chance < 0.8f * edge * edge;
+    });
 }
 
 Groom takeFringe(Groom& hair, const Groom& sites, std::span<const Vec3> head, const Vec3& face, float over)
