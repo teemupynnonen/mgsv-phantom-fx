@@ -15,6 +15,8 @@
 #include "devkit/commands.hpp"
 #include "devkit/extension.hpp"
 #include "features/global_illumination/river_light.hpp"
+#include "features/strand_hair/capture.hpp"
+#include "features/strand_hair/render.hpp"
 #include "game_loop.hpp"
 #include "log.hpp"
 #include "passes/ray_tracing/engine_scene.hpp"
@@ -601,6 +603,23 @@ void enhancements(DevKitScript*, std::string_view rest)
     if (core::enhancementsOn() != isOn) core::setEnhancements(isOn);
 }
 
+// strand_hair [0|1]: the game's cards or the strands, and what the strands did since the last line.
+// strand_hair tune <bend compliance> <root pose> <tip pose> <damping> <gravity>: SimulationSettings, until the game closes.
+void strandHair(DevKitScript* script, std::string_view rest)
+{
+    if (rest == "0" || rest == "1") strand_hair::render::show(rest == "1");
+    std::istringstream arguments{std::string(rest)};
+    std::string what;
+    strand_hair::SimulationSettings settings;
+    if (arguments >> what && what == "tune")
+    {
+        if (arguments >> settings.bendCompliance >> settings.rootPose >> settings.tipPose >> settings.damping >> settings.gravityFactor)
+            strand_hair::capture::tune(settings);
+        else say(script, "error: strand_hair tune <bend compliance> <root pose> <tip pose> <damping> <gravity>\n");
+    }
+    say(script, strand_hair::render::takeReport() + "\n" + strand_hair::capture::takeReport() + "\n");
+}
+
 void reveal(DevKitScript* script, std::string_view rest)
 {
     // The scene reads its models again with what it takes: restarted by the enhancements switch, and left on for the
@@ -844,6 +863,7 @@ void plug()
     add("glowlights", &handle<glowLightsLine>);
     add("sprites_text", &handle<spritesText>);
     add("enhancements", &handle<enhancements>);
+    add("strand_hair", &handle<strandHair>);
     add("reveal", &handle<reveal>);
     add("reveal_now", &handle<revealNow>);
     add("setting", &handle<setting>);

@@ -1,0 +1,126 @@
+#pragma once
+
+#include <array>
+#include <cstdint>
+#include <span>
+#include <vector>
+
+// Builds a strand groom from the game's card hair: strands start anywhere on the cards' opaque hair, are traced both ways
+// along the hair painted there until it ends, and are rooted at the end nearer the scalp.
+namespace phantom_fx::strand_hair
+{
+using Vec2 = std::array<float, 2>;
+using Vec3 = std::array<float, 3>;
+
+// A hair card mesh in bind pose, its UVs indexing the alpha texture directly.
+struct CardMesh
+{
+    std::uint16_t mesh{};
+    std::span<const Vec3> positions;
+    std::span<const Vec2> uvs;
+    std::span<const std::uint32_t> indices;
+};
+
+// RGBA8 texture, row-major; invalid when the texture could not be decoded, when strands take the card whole.
+struct AlphaImage
+{
+    std::uint32_t width{}, height{};
+    std::span<const std::uint8_t> rgba;
+
+    bool valid() const noexcept;
+    // Bilinear sample, wrapped, 0..1 per channel; white when invalid.
+    std::array<float, 4> sample(float u, float v) const noexcept;
+};
+
+// A part of a texture, by its corners.
+struct UvBox
+{
+    Vec2 from{}, to{};
+};
+
+struct Settings
+{
+    std::uint32_t strands{11000};
+    std::uint32_t pointsPerStrand{8};
+    float radius{0.00013f};
+    std::uint32_t drawnHairs{6};
+    UvBox leftOut{}; // Cards whose texture lies here are not hair of this kind
+    float alphaThreshold{0.35f};
+    float stepTexels{3.0f};
+    std::uint32_t maxGapSteps{2};
+    float shortest{0.012f}, longest{0.2f}; // Metres
+    // Off the card's surface and to its side at the tip, a third of it at the root, so a flat card has some depth.
+    float spread{0.0025f};
+    std::uint64_t seed{0x9E3779B97F4A7C15ull};
+};
+
+// Short hair painted across its cards, growing down the texture.
+struct BeardSettings
+{
+    std::uint32_t strands{2500};
+    std::uint32_t pointsPerStrand{4};
+    float radius{0.00009f};
+    // Hair painted on skin instead of on a card: it grows where the texture is darker than this, the denser the darker. 0: a card.
+    float skinLuma{};
+    float alphaThreshold{0.35f};
+    float stepTexels{1.5f};
+    float shortest{0.004f}, longest{0.009f}; // Metres
+    float tilt{0.35f};                       // Radians either way from the painted direction
+    float lift{0.0025f};                     // The most a tip stands off its card
+    std::uint64_t seed{0x13198A2E03707344ull};
+};
+
+struct Strand
+{
+    std::uint32_t firstPoint{};
+    std::uint32_t pointCount{};
+    std::uint16_t mesh{};
+    std::uint32_t sourceTriangle{};
+    Vec2 rootUv{};
+    Vec2 tipUv{};
+    Vec2 solidUv{}; // Where along it the texture is the most opaque
+    float radius{0.0003f}; // At the root, metres
+    std::uint32_t drawnHairs{1}; // How many the renderer grows along it
+    Vec3 color{}, tipColor{}; // The texture's, as the game keeps it: sRGB, 0..1
+};
+
+struct Groom
+{
+    std::vector<Vec3> points;
+    std::vector<Vec3> colors; // The points', as Strand::color; empty: between their strand's two
+    std::vector<Strand> strands;
+    std::uint32_t rootsTraced{};
+    std::uint32_t cards{};
+    bool usedTexture{};
+};
+
+// `scalp` is points on the head under the cards. Empty without a texture.
+Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::span<const Vec3> scalp, const Settings& settings = {});
+// The strands of the cards whose texture lies in `box`; of skin, of what is painted in it.
+Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, const UvBox& box, std::span<const Vec3> scalp, const BeardSettings& settings = {});
+struct RegrowSettings
+{
+    float reach{0.012f};                     // Metres over which strands lean the way their neighbours run
+    float shortest{0.55f}, longest{1.0f};     // Of the length each had
+    float ownPath{0.55f};                    // How much of its own path it keeps
+    float rootJitter{0.003f}, height{0.0012f}; // Metres: along the scalp, and off it
+    std::uint64_t seed{0x452821E638D01377ull};
+};
+
+// The groom grown anew along the way its strands run together, each to a length of its own: so the cards it was traced from
+// no longer show, as flat sheets that all end on one edge. `middle` is the head's.
+Groom regrow(const Groom& groom, const Vec3& middle, const RegrowSettings& settings = {});
+// Every `every`th strand as a flat ribbon `width` metres wide, for what traces rays and cannot take every hair. In as many
+// meshes as 16-bit indices need.
+struct Ribbons
+{
+    std::vector<Vec3> positions;
+    std::vector<Vec2> uvs;
+    std::vector<std::uint16_t> indices;
+};
+std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every = 3, float width = 0.0008f);
+// Each point's colour.
+std::vector<Vec3> colorsOf(const Groom& groom);
+// Adds `from` onto `into`, offsetting its strand vertex ranges.
+void append(Groom& into, Groom&& from);
+}

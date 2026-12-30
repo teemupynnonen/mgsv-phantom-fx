@@ -247,6 +247,26 @@ configure_file(src/version.rc.in "${CMAKE_BINARY_DIR}/version.rc" @ONLY)
 file(GLOB DXC_SDK_DIRS LIST_DIRECTORIES true "C:/Program Files (x86)/Windows Kits/10/bin/10.*/x64")
 list(SORT DXC_SDK_DIRS COMPARE NATURAL ORDER DESCENDING)
 find_program(DXC_EXECUTABLE dxc HINTS "$ENV{WindowsSdkVerBinPath}x64" ${DXC_SDK_DIRS} REQUIRED)
+
+# Jolt Physics, pinned, with its Direct3D 12 compute backend for the hair simulation. CPU compute lets the tests run
+# without a GPU; the hair shaders compile through DXC alongside the ray tracing kernels.
+FetchContent_Declare(jolt
+    GIT_REPOSITORY https://github.com/jrouwe/JoltPhysics.git
+    GIT_TAG 89f6709ac5f0b6fdcde58a0adab966ca74ed3fda
+    GIT_SHALLOW TRUE
+    SOURCE_SUBDIR Build
+)
+set(JPH_BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
+set(ENABLE_ALL_WARNINGS OFF CACHE BOOL "" FORCE)
+set(INTERPROCEDURAL_OPTIMIZATION OFF CACHE BOOL "" FORCE)
+set(JPH_USE_DX12 ON CACHE BOOL "" FORCE)
+set(JPH_USE_VK OFF CACHE BOOL "" FORCE)
+set(JPH_USE_MTL OFF CACHE BOOL "" FORCE)
+set(JPH_USE_WGPU OFF CACHE BOOL "" FORCE)
+set(JPH_USE_CPU_COMPUTE ON CACHE BOOL "" FORCE)
+set(DXC_COMPILER "${DXC_EXECUTABLE}" CACHE FILEPATH "" FORCE)
+FetchContent_MakeAvailable(jolt)
+
 set(GI_SHADER_DIR "${CMAKE_BINARY_DIR}/gi_shaders")
 set(GI_SHADER_SHARED "${CMAKE_SOURCE_DIR}/src/passes/ray_tracing/shaders")
 set(GI_SHADER_INCLUDES "${GI_SHADER_SHARED}/gi_shared.h" "${GI_SHADER_SHARED}/gi_common.hlsli" "${GI_SHADER_SHARED}/gi_shadow.hlsli"
@@ -357,6 +377,7 @@ include("${PHANTOM_FX_CORE_CMAKE_DIR}/phantom_shaders.cmake")
 # The add-on uses ReShade's ImGui through the overlay function table, so none is linked.
 add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/features/upscaling/upscaler.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/features/upscaling/ui_fill_watch.cpp src/menu.cpp src/menu_budget.cpp src/fxui/fxui.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
     src/features/motion_blur/motion_blur.cpp src/features/upscaling/fxaa.cpp src/features/upscaling/bloom_area.cpp src/features/frame_rate/frame_rate.cpp src/render_scale.cpp src/ui_redirect.cpp src/resource_dump.cpp
+    src/features/strand_hair/groom.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp src/features/strand_hair/simulation.cpp src/features/strand_hair/render.cpp
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
@@ -379,7 +400,7 @@ endif()
 target_include_directories(phantom_fx PRIVATE src "${GI_SHADER_DIR}")
 target_include_directories(phantom_fx SYSTEM PRIVATE "${RESHADE_DIR}/include" "${RESHADE_DIR}/imgui" "${STREAMLINE_DIR}/include" third_party
     "${FIDELITYFX_DIR}" "${XESS_DIR}/include")
-target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD d3d11 d3d12 dxgi d3dcompiler)
+target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD Jolt d3d11 d3d12 dxgi d3dcompiler)
 target_compile_features(phantom_fx PRIVATE cxx_std_20)
 target_compile_definitions(phantom_fx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX ImTextureID=ImU64 PHANTOM_FX_VERSION="${PROJECT_VERSION}"
     PHANTOM_FX_COMMIT="${PHANTOM_FX_COMMIT}"
@@ -517,6 +538,9 @@ set(PHANTOM_FX_SHADERS
     sky_draw_1_1_1|src/features/volumetric_fog/shaders/sky_draw_1_1_1.ps.hlsl|ps_5_0
     cloud_wind|src/features/clouds/shaders/cloud_wind.cs.hlsl|cs_5_0
     cloud_view_copy|src/features/clouds/shaders/cloud_view_copy.cs.hlsl|cs_5_0
+    strands_vs|src/features/strand_hair/shaders/strands_vs.hlsl|vs_5_0
+    strands_ps|src/features/strand_hair/shaders/strands_ps.hlsl|ps_5_0
+    strands_velocity_ps|src/features/strand_hair/shaders/strands_velocity_ps.hlsl|ps_5_0
 )
 foreach(shader IN LISTS PHANTOM_FX_SHADERS)
     string(REPLACE "|" ";" fields "${shader}")
@@ -590,6 +614,20 @@ if(BUILD_TESTING)
     target_compile_features(scene_description_tests PRIVATE cxx_std_20)
     target_compile_options(scene_description_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME scene_description COMMAND scene_description_tests)
+
+    add_executable(strand_hair_tests tests/strand_hair_tests.cpp src/features/strand_hair/groom.cpp src/features/strand_hair/guides.cpp src/features/strand_hair/painted.cpp src/features/strand_hair/debug_mesh.cpp)
+    target_include_directories(strand_hair_tests PRIVATE src)
+    target_compile_features(strand_hair_tests PRIVATE cxx_std_20)
+    target_compile_options(strand_hair_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    add_test(NAME strand_hair COMMAND strand_hair_tests)
+
+    add_executable(strand_hair_simulation_tests tests/strand_hair_simulation_tests.cpp src/features/strand_hair/simulation.cpp)
+    target_include_directories(strand_hair_simulation_tests PRIVATE src)
+    target_link_libraries(strand_hair_simulation_tests PRIVATE Jolt d3d12 dxgi d3dcompiler dxguid)
+    target_compile_features(strand_hair_simulation_tests PRIVATE cxx_std_20)
+    target_compile_definitions(strand_hair_simulation_tests PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX)
+    target_compile_options(strand_hair_simulation_tests PRIVATE /W4 /WX /permissive- /utf-8)
+    add_test(NAME strand_hair_simulation COMMAND strand_hair_simulation_tests)
 
     add_executable(scene_contents_tests tests/scene_contents_tests.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/scene_description.cpp)
     target_include_directories(scene_contents_tests PRIVATE src)

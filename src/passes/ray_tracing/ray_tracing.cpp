@@ -10,6 +10,7 @@
 #include "dev_tools.hpp"
 #if PHANTOM_FX_DEV_TOOLS
 #include "dev/sprite_record.hpp"
+#include "features/strand_hair/capture.hpp"
 #endif
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/direct_lighting/lamp_rays.hpp"
@@ -762,6 +763,10 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     endStep(ModelsStep);
     gi_textures::update(device.Get(), immediate.Get(), frame.newTextures);
     endStep(TexturesStep);
+#if PHANTOM_FX_DEV_TOOLS
+    strand_hair::capture::observe(engineScene.newModels, device.Get(), immediate.Get());
+    strand_hair::capture::tick(immediate.Get(), *sceneCamera, engineScene.characters);
+#endif
     if (const auto terrain = engine_scene::takeTerrain()) copyTerrain(*terrain, frame);
     if (const auto source = gi_inputs::patchMeshSource()) readPatchMesh(*source);
     for (const auto& drawn : gi_inputs::takeDrawnPatches(*sceneCamera))

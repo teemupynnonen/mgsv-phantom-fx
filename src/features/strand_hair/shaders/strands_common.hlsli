@@ -1,0 +1,30 @@
+// The strands drawn in the hair cards' place, in the card draw's own state: the game's constants and textures are the
+// ones it bound for the card (docs/DEVELOPMENT.md, "Constant buffers").
+cbuffer GameScene : register(b2)
+{
+    float4 g_Scene[30]; // c4-c7 projection, c12-c15 previous object to world, c16-c19 previous projection x view
+};
+
+cbuffer GameObject : register(b5)
+{
+    float4 g_Object[13]; // c0-c3 object to view, c8.w the fade
+};
+
+Texture2D<float4> g_FadePattern : register(t15); // 8 x 8, the game's ordered fade
+
+struct Interpolants
+{
+    float4 position : SV_Position;
+    float3 color : COLOR;                       // sRGB
+    float3 normal : NORMAL;                     // Out of the head, in view space
+    float3 along : TANGENT;                     // Along the strand, in view space
+    float3 toEye : TEXCOORD0;                   // In view space
+    nointerpolation float fade : TEXCOORD1;
+    float3 current : TEXCOORD2;                 // Clip x, y, w now and in the last frame, for the motion vectors
+    float3 previous : TEXCOORD3;
+};
+
+void Fade(Interpolants input)
+{
+    clip(input.fade - g_FadePattern.Load(int3(uint2(input.position.xy) % 8, 0)).x);
+}

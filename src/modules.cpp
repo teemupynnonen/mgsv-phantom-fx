@@ -20,6 +20,10 @@
 #include "features/photo_mode/photo_mode.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
+#if PHANTOM_FX_DEV_TOOLS
+#include "features/strand_hair/capture.hpp"
+#endif
+#include "features/strand_hair/render.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
@@ -84,6 +88,10 @@ constexpr Module Modules[]{
     {.attach = sea::attach, .configure = sea::configure, .present = sea::present, .detach = sea::detach},
     {.attach = withDevice<water_caustics::attach>, .configure = water_caustics::configure, .present = water_caustics::present, .detach = water_caustics::detach},
     {.attach = withDevice<terrain_parallax::attach>, .configure = terrain_parallax::configure, .present = terrain_parallax::present, .detach = terrain_parallax::detach},
+#if PHANTOM_FX_DEV_TOOLS
+    {.detach = strand_hair::capture::detach},
+#endif
+    {.detach = strand_hair::render::detach},
     {.attach = withDevice<model_parallax::attach>, .configure = model_parallax::configure, .present = model_parallax::present, .detach = model_parallax::detach},
     {.present = relief_target::present, .detach = relief_target::detach},
 

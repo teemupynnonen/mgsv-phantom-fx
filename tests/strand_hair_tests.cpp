@@ -1,0 +1,461 @@
+#include "features/strand_hair/debug_mesh.hpp"
+#include "features/strand_hair/groom.hpp"
+#include "features/strand_hair/guides.hpp"
+#include "features/strand_hair/painted.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <filesystem>
+#include <fstream>
+#include <iostream>
+#include <sstream>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace
+{
+using namespace phantom_fx::strand_hair;
+
+void expect(bool condition, const char* message)
+{
+    if (!condition) throw std::runtime_error(message);
+}
+
+bool close(float a, float b, float tolerance = 1e-4f)
+{
+    return std::abs(a - b) <= tolerance;
+}
+
+struct CardData
+{
+    std::vector<Vec3> positions{{0, 0, 0}, {0.1f, 0, 0}, {0, 0.2f, 0}, {0.1f, 0.2f, 0}};
+    std::vector<Vec2> uvs{{0, 0}, {1, 0}, {0, 1}, {1, 1}};
+    std::vector<std::uint32_t> indices{0, 1, 2, 1, 3, 2};
+
+    CardMesh mesh(std::uint16_t id = 0) const
+    {
+        return CardMesh{.mesh = id, .positions = positions, .uvs = uvs, .indices = indices};
+    }
+};
+
+struct ImageData
+{
+    std::uint32_t width{}, height{};
+    std::vector<std::uint8_t> rgba;
+
+    AlphaImage image() const
+    {
+        return AlphaImage{.width = width, .height = height, .rgba = rgba};
+    }
+};
+
+// Three vertical hair strands painted on the card, cut off at `tipV`; `fromTop` puts their roots at v = 1.
+ImageData stripedImage(bool fromTop)
+{
+    constexpr std::uint32_t Width = 64, Height = 64;
+    ImageData image{Width, Height, std::vector<std::uint8_t>(std::size_t{Width} * Height * 4)};
+    for (std::uint32_t y = 0; y < Height; ++y)
+        for (std::uint32_t x = 0; x < Width; ++x)
+        {
+            const float v = (static_cast<float>(y) + 0.5f) / static_cast<float>(Height);
+            const bool inBand = fromTop ? v >= 0.4f : v <= 0.6f;
+            const bool inStrand = (x >= 10 && x < 15) || (x >= 30 && x < 35) || (x >= 50 && x < 55);
+            auto& pixel = image.rgba[(static_cast<std::size_t>(y) * Width + x) * 4];
+            if (inBand && inStrand)
+            {
+                pixel = 255;
+                image.rgba[(static_cast<std::size_t>(y) * Width + x) * 4 + 1] = 255;
+                image.rgba[(static_cast<std::size_t>(y) * Width + x) * 4 + 2] = 255;
+                image.rgba[(static_cast<std::size_t>(y) * Width + x) * 4 + 3] = 255;
+            }
+        }
+    return image;
+}
+
+// The head's side of the card, below its lower edge.
+const std::vector<Vec3> Below{{0.05f, -0.05f, 0}};
+const std::vector<Vec3> Above{{0.05f, 0.25f, 0}};
+
+Settings flatSettings()
+{
+    Settings settings;
+    settings.strands = 200;
+    settings.pointsPerStrand = 8;
+    settings.spread = 0;
+    return settings;
+}
+
+void tracesTheHairPaintedOnACard()
+{
+    const CardData card;
+    const auto image = stripedImage(false);
+    const std::array cards{card.mesh(18)};
+    const auto settings = flatSettings();
+    const auto groom = extract(cards, image.image(), Below, settings);
+    expect(groom.usedTexture && groom.cards == 1 && groom.strands.size() == settings.strands, "The card's hair is covered with strands.");
+    expect(groom.points.size() == groom.strands.size() * settings.pointsPerStrand, "Every strand has its points.");
+    for (const auto& strand : groom.strands)
+    {
+        const auto& root = groom.points[strand.firstPoint];
+        const auto& tip = groom.points[strand.firstPoint + strand.pointCount - 1];
+        expect(strand.mesh == 18 && strand.sourceTriangle < 2, "A strand names the mesh and triangle it was found on.");
+        expect(root[1] < 0.02f && tip[1] > 0.09f && tip[1] < 0.14f, "Wherever it was found, a strand runs from one end of the hair to the other.");
+        expect(std::abs(root[0] - tip[0]) < 0.01f && close(root[2], 0) && close(tip[2], 0), "It follows the painted hair on the card.");
+        expect(strand.color[0] > 0.3f && strand.tipColor[0] > 0.3f, "Strands take their colour from the card's texture.");
+    }
+
+    const auto again = extract(cards, image.image(), Below, settings);
+    expect(again.points == groom.points, "The same seed makes the same points.");
+    expect(extract(cards, {}, Below, settings).strands.empty(), "Without a texture there is no hair to trace.");
+}
+
+void rootsStrandsAtTheScalp()
+{
+    const CardData card;
+    const auto image = stripedImage(false);
+    const std::array cards{card.mesh()};
+    const auto groom = extract(cards, image.image(), Above, flatSettings());
+    expect(!groom.strands.empty(), "The card yields strands.");
+    for (const auto& strand : groom.strands)
+        expect(groom.points[strand.firstPoint][1] > groom.points[strand.firstPoint + strand.pointCount - 1][1] + 0.05f,
+            "With the head above the card, strands hang from its upper end.");
+}
+
+// As most of the crown's cards: no edge of the card is opaque.
+void findsHairThatTouchesNoEdge()
+{
+    const CardData card;
+    ImageData image{128, 128, std::vector<std::uint8_t>(128u * 128u * 4, 0)};
+    for (int i = 0; i < 70; ++i)
+        for (int w = 0; w < 5; ++w) image.rgba[(static_cast<std::size_t>(30 + i) * 128 + 30 + i + w) * 4 + 3] = 255;
+    const std::array cards{card.mesh()};
+    const auto groom = extract(cards, image.image(), Below, flatSettings());
+    expect(groom.strands.size() > 80, "Hair in the middle of a card is found.");
+    for (const auto& strand : groom.strands)
+    {
+        const float across = strand.tipUv[0] - strand.rootUv[0], up = strand.tipUv[1] - strand.rootUv[1];
+        expect(up > 0.25f && std::abs(across - up) < 0.12f, "A strand follows hair painted at an angle.");
+    }
+}
+
+void spreadsStrandsOffTheCard()
+{
+    const CardData card;
+    const auto image = stripedImage(false);
+    const std::array cards{card.mesh()};
+    auto settings = flatSettings();
+    settings.spread = 0.01f;
+    float most = 0;
+    for (const auto& point : extract(cards, image.image(), Below, settings).points) most = std::max(most, std::abs(point[2]));
+    expect(most > 0.005f && most <= settings.spread + 1e-5f, "Strands leave the card by no more than the spread.");
+}
+
+void growsABeardDownItsCards()
+{
+    const CardData card;
+    const ImageData image{128, 128, std::vector<std::uint8_t>(128u * 128u * 4, 255)};
+    const std::array cards{card.mesh()};
+    const UvBox all{{0, 0}, {1.01f, 1.01f}}, none{{0.9f, 0.9f}, {1, 1}};
+    BeardSettings settings;
+    settings.strands = 300;
+    const auto groom = extractBeard(cards, image.image(), all, Below, settings);
+    expect(groom.strands.size() == settings.strands, "An opaque card is covered with beard.");
+    for (const auto& strand : groom.strands)
+    {
+        const float across = strand.tipUv[0] - strand.rootUv[0], down = strand.tipUv[1] - strand.rootUv[1];
+        expect(down > 0 && std::abs(across) < down, "A beard's strands grow down the texture.");
+        const auto &root = groom.points[strand.firstPoint], &tip = groom.points[strand.firstPoint + strand.pointCount - 1];
+        const float far = std::hypot(tip[0] - root[0], tip[1] - root[1], tip[2] - root[2]);
+        expect(far >= settings.shortest * 0.5f && far < settings.longest * 1.5f, "They stay short.");
+    }
+    expect(extractBeard(cards, image.image(), none, Below, settings).strands.empty(), "Cards elsewhere on the texture have no beard.");
+    auto hair = flatSettings();
+    hair.leftOut = all;
+    expect(extract(cards, image.image(), Below, hair).strands.empty(), "The beard's cards are left out of the hair.");
+}
+
+void combsPaintedHairAsTheHairBeside()
+{
+    Groom hair, painted;
+    hair.strands.push_back({.firstPoint = 0, .pointCount = 4});
+    hair.points = {{0, 0.1f, 0}, {0, 0.1f, 0.02f}, {0, 0.1f, 0.04f}, {0, 0.1f, 0.06f}};
+    painted.strands.push_back({.firstPoint = 0, .pointCount = 2});
+    painted.strands.push_back({.firstPoint = 2, .pointCount = 2});
+    painted.points = {{0.02f, 0.1f, 0}, {0.02f, 0.1f, 0}, {0.5f, 0.1f, 0}, {0.5f, 0.1f, 0}};
+    const std::vector<Vec3> head{{0, 0.1f, 0.03f}, {0, -0.1f, 0}, {0.1f, 0, 0}, {-0.1f, 0, 0}};
+    const auto groom = combInto(painted, hair, head);
+    expect(groom.strands.size() == 1 && groom.points.size() == 4, "Only roots near the hair grow.");
+    expect(groom.points[3][2] > groom.points[0][2] + 0.04f, "A strand runs the way of the one beside it.");
+    for (const auto& point : groom.points) expect(std::hypot(point[0], point[1], point[2] - 0.0075f) > 0.1f, "It stays off the head.");
+}
+
+void regrowsStrandsOffTheirCards()
+{
+    // A sheet of level strands that all end on one line, one of them rooted at its wrong end.
+    Groom sheet;
+    for (std::uint32_t s = 0; s < 60; ++s)
+    {
+        sheet.strands.push_back({.firstPoint = s * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i) sheet.points.push_back({0.01f * static_cast<float>(s == 30 ? 7 - i : i), 0.1f, 0.001f * static_cast<float>(s)});
+    }
+    const auto grown = regrow(sheet, {0, 0, 0});
+    expect(grown.strands.size() == sheet.strands.size() && grown.points.size() == sheet.points.size(), "Every strand grows again.");
+    float nearest = 1, furthest = 0;
+    for (const auto& strand : grown.strands)
+    {
+        const auto &root = grown.points[strand.firstPoint], &tip = grown.points[strand.firstPoint + strand.pointCount - 1];
+        expect(tip[0] > root[0] + 0.03f && std::abs(tip[1] - root[1]) < 0.01f, "It runs the way the hair about it does.");
+        nearest = std::min(nearest, tip[0]);
+        furthest = std::max(furthest, tip[0]);
+    }
+    expect(furthest - nearest > 0.02f, "The strands no longer end on one line.");
+}
+
+void makesRibbonsForRays()
+{
+    Groom groom;
+    for (std::uint32_t n = 0; n < 9000; ++n)
+    {
+        groom.strands.push_back({.firstPoint = n * 8, .pointCount = 8, .solidUv = {0.25f, 0.75f}});
+        for (int i = 0; i < 8; ++i) groom.points.push_back({0.01f * static_cast<float>(i), 0.1f, 0});
+    }
+    const auto meshes = ribbonsOf(groom, 1, 0.001f);
+    expect(meshes.size() == 2, "Strands past 16-bit indices go into another mesh.");
+    std::size_t triangles = 0;
+    for (const auto& mesh : meshes)
+    {
+        expect(mesh.positions.size() <= 65535 && mesh.uvs.size() == mesh.positions.size(), "Every vertex has its place on the texture.");
+        for (const auto index : mesh.indices) expect(index < mesh.positions.size(), "A ribbon's triangles stay in its mesh.");
+        triangles += mesh.indices.size() / 3;
+        expect(close(std::hypot(mesh.positions[0][0] - mesh.positions[1][0], mesh.positions[0][1] - mesh.positions[1][1], mesh.positions[0][2] - mesh.positions[1][2]), 0.001f),
+            "A ribbon is as wide as asked.");
+        expect(mesh.uvs[0] == Vec2{0.25f, 0.75f}, "It lies where its strand's texture is solid.");
+    }
+    expect(triangles == 9000 * 8, "Four stretches a strand.");
+}
+
+void strandsFollowTheirGuides()
+{
+    Groom hair;
+    for (std::uint32_t n = 0; n < 200; ++n)
+    {
+        hair.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i) hair.points.push_back({0.001f * static_cast<float>(n), -0.01f * static_cast<float>(i), 0});
+    }
+    const Guides guides(hair, 20);
+    expect(guides.groom().strands.size() == 20, "A few strands guide the rest.");
+    std::vector<Vec3> points(hair.points.size());
+    auto simulated = guides.groom().points;
+    guides.follow(simulated, 0.02f, points);
+    expect(points == hair.points, "Guides at rest leave the hair at rest.");
+
+    // Every guide sways the same way, one of them far too far.
+    for (std::size_t p = 0; p < simulated.size(); ++p) simulated[p][2] += 0.001f * static_cast<float>(p % 8) * (p / 8 == 10 ? 100.0f : 1.0f);
+    guides.follow(simulated, 0.02f, points);
+    for (std::uint32_t n = 0; n < 200; ++n)
+    {
+        expect(close(points[n * 8][2], 0), "Roots stay on the head.");
+        expect(points[n * 8 + 7][2] > 0.0069f && points[n * 8 + 7][2] < 0.0201f, "Tips sway with their guides, within the most.");
+        if (n) expect(std::abs(points[n * 8 + 7][2] - points[n * 8 - 1][2]) < 0.002f, "Strands side by side move alike.");
+    }
+}
+
+void coversTheBareScalp()
+{
+    // A flat top of a head, with hair on its left half only.
+    const std::vector<Vec3> corners{{-0.05f, 0.1f, -0.05f}, {0.05f, 0.1f, -0.05f}, {0.05f, 0.1f, 0.05f}, {-0.05f, 0.1f, 0.05f}, {0, -0.1f, 0}};
+    const std::vector<Vec2> uvs(5, Vec2{0.1f, 0.1f});
+    const std::vector<std::uint32_t> indices{0, 1, 2, 0, 2, 3};
+    const std::array meshes{PaintedMesh{.positions = corners, .uvs = uvs, .indices = indices}};
+    Groom hair, sites;
+    for (std::uint32_t n = 0; n < 50; ++n)
+    {
+        hair.strands.push_back({.firstPoint = n * 2, .pointCount = 2});
+        hair.points.push_back({-0.05f + 0.001f * static_cast<float>(n), 0.1f, -0.05f});
+        hair.points.push_back({-0.05f + 0.001f * static_cast<float>(n), 0.1f, 0.05f});
+    }
+    for (const float x : {-0.03f, 0.03f})
+    {
+        sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 2});
+        sites.points.insert(sites.points.end(), 2, {x, 0.1f, 0});
+    }
+    const auto bare = bareOf(sites, hair, 5);
+    expect(bare.strands.size() == 1 && bare.points[0][0] > 0, "Only where there is no hair does the scalp show.");
+
+    // The middle is under the top, as a head's is.
+    Groom sunk;
+    for (int n = -3; n <= 3; ++n) sunk.points.push_back({0.01f * static_cast<float>(n), 0.096f, 0.005f});
+    sunk.points.push_back({0, 0.12f, 0});
+    liftOff(sunk, meshes, {}, -0.2f, 0.002f);
+    expect(close(sunk.points.back()[1], 0.12f), "Hair off the head stays where it is.");
+    sunk.points.pop_back();
+    for (const auto& point : sunk.points) expect(point[1] > 0.0995f && point[1] < 0.11f, "Hair in the head is lifted onto it.");
+}
+
+void writesDebugObjAndAppends()
+{
+    const CardData card;
+    const auto image = stripedImage(false);
+    auto settings = flatSettings();
+    settings.strands = 4;
+    const std::array cards{card.mesh()};
+    const auto groom = extract(cards, image.image(), Below, settings);
+
+    std::ostringstream text;
+    expect(writeObj(groom, text), "The OBJ writer succeeds.");
+    std::istringstream lines(text.str());
+    std::size_t vertices = 0, polylines = 0;
+    for (std::string line; std::getline(lines, line);)
+    {
+        if (line.starts_with("v ")) ++vertices;
+        else if (line.starts_with("l "))
+        {
+            ++polylines;
+            std::istringstream indices(line.substr(2));
+            std::size_t index = 0, count = 0;
+            while (indices >> index)
+            {
+                expect(index >= 1 && index <= groom.points.size(), "OBJ indices are one-based and in range.");
+                ++count;
+            }
+            expect(count == settings.pointsPerStrand, "Each OBJ line has the strand's points.");
+        }
+    }
+    expect(vertices == groom.points.size() && polylines == groom.strands.size(), "The OBJ holds every point and strand.");
+
+    Groom first = groom;
+    const std::array cards19{card.mesh(19)};
+    Groom second = extract(cards19, image.image(), Below, settings);
+    const auto offset = static_cast<std::uint32_t>(first.points.size());
+    append(first, std::move(second));
+    expect(first.strands.size() == groom.strands.size() * 2 && first.points.size() == groom.points.size() * 2, "Append keeps both grooms.");
+    expect(first.strands[groom.strands.size()].firstPoint == offset && first.strands.back().mesh == 19, "Append offsets the second groom's vertices.");
+
+    const auto file = std::filesystem::temp_directory_path() / "phantom_fx_strand_hair_test.obj";
+    expect(writeObj(groom, file), "The OBJ file can be written.");
+    std::error_code error;
+    const auto size = std::filesystem::file_size(file, error);
+    std::filesystem::remove(file, error);
+    expect(!error && size > 0, "The OBJ file is not empty.");
+}
+
+void extractsEveryUvIslandInACardMesh()
+{
+    CardData card;
+    // Two separately UV-mapped quads in one mesh, as a hair-card mesh from the atlas has.
+    card.positions = {{0, 0, 0}, {0.1f, 0, 0}, {0, 0.2f, 0}, {0.1f, 0.2f, 0}, {0.2f, 0, 0}, {0.3f, 0, 0}, {0.2f, 0.2f, 0}, {0.3f, 0.2f, 0}};
+    card.uvs = {{0, 0}, {0.4f, 0}, {0, 0.5f}, {0.4f, 0.5f}, {0.6f, 0.5f}, {1, 0.5f}, {0.6f, 1}, {1, 1}};
+    card.indices = {0, 1, 2, 1, 3, 2, 4, 5, 6, 5, 7, 6};
+
+    ImageData image{128, 128, std::vector<std::uint8_t>(128u * 128u * 4, 0)};
+    const auto paint = [&](int x0, int x1, int y0, int y1) {
+        for (int y = y0; y < y1; ++y)
+            for (int x = x0; x < x1; ++x)
+                image.rgba[(static_cast<std::size_t>(y) * 128 + x) * 4 + 3] = 255;
+    };
+    // Island one: roots at v = 0, strands to v = 0.4, columns inside u = 0..0.4.
+    paint(10, 16, 0, 52);
+    paint(30, 36, 0, 52);
+    // Island two: roots at v = 1, strands down to v = 0.6, columns inside u = 0.6..1.
+    paint(80, 86, 76, 128);
+    paint(105, 111, 76, 128);
+
+    const std::array cards{card.mesh()};
+    const auto groom = extract(cards, image.image(), Below, flatSettings());
+    expect(groom.cards == 2, "Each UV island is a card of its own.");
+    int first = 0, second = 0;
+    for (const auto& strand : groom.strands)
+    {
+        const auto& root = groom.points[strand.firstPoint];
+        const auto& tip = groom.points[strand.firstPoint + strand.pointCount - 1];
+        ++(root[0] < 0.15f ? first : second);
+        expect((root[0] < 0.15f) == (tip[0] < 0.15f) && tip[1] > root[1], "A strand stays on its island.");
+    }
+    expect(first > 0 && second > 0, "Both islands contribute strands.");
+}
+
+void tracesPaintedHairOnDarkRegions()
+{
+    const std::vector<Vec3> positions{{0, 0, 0}, {0.1f, 0, 0}, {0, 0.1f, 0}, {0.1f, 0.1f, 0}};
+    const std::vector<Vec2> uvs{{0, 1}, {1, 1}, {0, 0}, {1, 0}};
+    const std::vector<std::uint32_t> indices{0, 1, 2, 1, 3, 2};
+    const std::array meshes{PaintedMesh{.mesh = 10, .positions = positions, .uvs = uvs, .indices = indices}};
+
+    ImageData image{128, 128, std::vector<std::uint8_t>(128u * 128u * 4, 255)};
+    for (std::size_t i = 0; i < 128u * 128u; ++i)
+    {
+        image.rgba[4 * i] = 200;
+        image.rgba[4 * i + 1] = 180;
+        image.rgba[4 * i + 2] = 160;
+    }
+    for (int y = 0; y < 128; ++y)
+        for (int x = 20; x < 30; ++x)
+            for (const int xx : {x, x + 50})
+            {
+                auto& p = image.rgba[(static_cast<std::size_t>(y) * 128 + xx) * 4];
+                p = 60;
+                image.rgba[(static_cast<std::size_t>(y) * 128 + xx) * 4 + 1] = 50;
+                image.rgba[(static_cast<std::size_t>(y) * 128 + xx) * 4 + 2] = 40;
+            }
+
+    PaintedSettings settings;
+    settings.roots = 50;
+    settings.pointsPerStrand = 8;
+    settings.strandLength = 0.05f;
+    settings.lateralSpread = 0;
+    const auto groom = extractPainted(meshes, image.image(), settings);
+    expect(groom.usedTexture && groom.rootsTraced == 50 && groom.strands.size() == 50, "Painted hair samples its root mask over the mesh.");
+    for (const auto& strand : groom.strands)
+    {
+        expect(strand.pointCount == settings.pointsPerStrand && strand.mesh == 10, "Painted strands keep their source mesh and point count.");
+        const float x = strand.rootUv[0] * 128.0f;
+        expect((x >= 18.0f && x <= 31.0f) || (x >= 68.0f && x <= 81.0f), "Painted roots fall only on the dark hair mask.");
+        expect(strand.color[0] < 0.4f, "Painted strands take their colour from the hair texture.");
+        const auto& root = groom.points[strand.firstPoint];
+        const auto& tip = groom.points[strand.firstPoint + strand.pointCount - 1];
+        expect(tip[1] < root[1] - 0.01f, "Painted strands flow down the face of the head mesh.");
+        expect(tip[2] > root[2] + 0.0005f && std::abs(root[2] - settings.lift * 0.25f) < 1e-5f, "Painted strands lift off the surface along its normal.");
+    }
+}
+
+void samplesAlphaImages()
+{
+    ImageData image{2, 2, std::vector<std::uint8_t>(16, 0)};
+    for (std::size_t i = 0; i < 4; ++i) image.rgba[4 * i + 3] = static_cast<std::uint8_t>(i * 60);
+    const auto alpha = image.image();
+    expect(close(alpha.sample(0.25f, 0.25f)[3], 0.0f) && close(alpha.sample(0.75f, 0.75f)[3], 180.0f / 255.0f),
+        "Sampling at texel centres reads that texel.");
+    expect(close(alpha.sample(-0.25f, 0.25f)[3], 60.0f / 255.0f, 1e-6f) && close(AlphaImage{}.sample(0.5f, 0.5f)[3], 1.0f, 1e-6f),
+        "Sampling wraps, and an unknown texture is solid.");
+}
+}
+
+int main()
+{
+    try
+    {
+        tracesTheHairPaintedOnACard();
+        rootsStrandsAtTheScalp();
+        findsHairThatTouchesNoEdge();
+        spreadsStrandsOffTheCard();
+        growsABeardDownItsCards();
+        combsPaintedHairAsTheHairBeside();
+        regrowsStrandsOffTheirCards();
+        makesRibbonsForRays();
+        strandsFollowTheirGuides();
+        coversTheBareScalp();
+        writesDebugObjAndAppends();
+        extractsEveryUvIslandInACardMesh();
+        tracesPaintedHairOnDarkRegions();
+        samplesAlphaImages();
+    }
+    catch (const std::exception& error)
+    {
+        std::cerr << "strand_hair_tests: " << error.what() << '\n';
+        return 1;
+    }
+    return 0;
+}

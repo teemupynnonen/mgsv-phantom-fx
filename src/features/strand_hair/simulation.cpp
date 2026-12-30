@@ -1,0 +1,335 @@
+// Jolt hair simulation; simulation.hpp describes it.
+#include "features/strand_hair/simulation.hpp"
+
+#include <Jolt/Jolt.h>
+#include <Jolt/Compute/CPU/ComputeSystemCPU.h>
+#include <Jolt/Core/Factory.h>
+#include <Jolt/Core/Memory.h>
+#include <Jolt/Core/Result.h>
+#include <Jolt/Math/Mat44.h>
+#include <Jolt/Math/Quat.h>
+#include <Jolt/Math/Vec3.h>
+#include <Jolt/Physics/Body/BodyCreationSettings.h>
+#include <Jolt/Physics/Body/BodyInterface.h>
+#include <Jolt/Physics/Collision/BroadPhase/BroadPhaseLayer.h>
+#include <Jolt/Physics/Collision/ObjectLayer.h>
+#include <Jolt/Physics/Collision/Shape/ConvexHullShape.h>
+#include <Jolt/Physics/Hair/Hair.h>
+#include <Jolt/Physics/Hair/HairSettings.h>
+#include <Jolt/Physics/Hair/HairShaders.h>
+#include <Jolt/Physics/Hair/RegisterHair.h>
+#include <Jolt/Physics/PhysicsSystem.h>
+#include <Jolt/RegisterTypes.h>
+#include <Jolt/Shaders/HairWrapper.h>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstring>
+#include <mutex>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace phantom_fx::strand_hair
+{
+namespace
+{
+namespace J = JPH;
+
+class BroadPhaseLayerMap final : public J::BroadPhaseLayerInterface
+{
+public:
+    J::uint GetNumBroadPhaseLayers() const override { return 1; }
+    J::BroadPhaseLayer GetBroadPhaseLayer(J::ObjectLayer) const override { return J::BroadPhaseLayer(0); }
+#if defined(JPH_EXTERNAL_PROFILE) || defined(JPH_PROFILE_ENABLED)
+    const char* GetBroadPhaseLayerName(J::BroadPhaseLayer) const override { return "hair"; }
+#endif
+};
+
+class ObjectVsBroadPhaseLayerFilter final : public J::ObjectVsBroadPhaseLayerFilter
+{
+public:
+    bool ShouldCollide(J::ObjectLayer, J::BroadPhaseLayer) const override { return true; }
+};
+
+class ObjectLayerPairFilter final : public J::ObjectLayerPairFilter
+{
+public:
+    bool ShouldCollide(J::ObjectLayer, J::ObjectLayer) const override { return true; }
+};
+
+void initializeJolt()
+{
+    static std::once_flag once;
+    std::call_once(once, [] {
+        J::RegisterDefaultAllocator();
+        J::Factory::sInstance = new J::Factory();
+        J::RegisterTypes();
+        J::RegisterHair();
+    });
+}
+
+J::Mat44 toJolt(const Matrix& matrix)
+{
+    return J::Mat44(
+        J::Vec4(matrix[0], matrix[4], matrix[8], 0),
+        J::Vec4(matrix[1], matrix[5], matrix[9], 0),
+        J::Vec4(matrix[2], matrix[6], matrix[10], 0),
+        J::Vec4(matrix[3], matrix[7], matrix[11], 1));
+}
+
+J::Quat rotationOf(const J::Mat44& matrix)
+{
+    const J::Quat rotation = matrix.GetQuaternion();
+    return rotation.Normalized();
+}
+}
+
+struct Simulation::Impl
+{
+    Groom groom;
+    SimulationSettings settings;
+    J::Ref<J::ComputeSystem> computeSystem;
+    J::Ref<J::ComputeQueue> computeQueue;
+    J::HairShaders hairShaders;
+    J::Ref<J::HairSettings> hairSettings;
+    J::Hair* hair{};
+    J::PhysicsSystem physicsSystem;
+    BroadPhaseLayerMap broadPhaseLayers;
+    ObjectVsBroadPhaseLayerFilter objectVsBroadPhaseLayer;
+    ObjectLayerPairFilter objectLayerPair;
+    // The hair's space stays where the head last teleported to. Jolt applies a moved hair as one jump a frame, which its
+    // constraints turn into a kick; the joints' motion it spreads over the substeps, so the head's all goes through them.
+    J::Mat44 headWorld = J::Mat44::sIdentity(), hairWorld = J::Mat44::sIdentity();
+    std::vector<Vec3> local;
+    bool teleport{true};
+    std::vector<J::BodyID> colliders;
+
+    Impl(const Groom& inputGroom, const ScalpMesh& scalp, const SimulationSettings& inputSettings) : groom(inputGroom), settings(inputSettings)
+    {
+        initializeJolt();
+
+        const auto computeResult = J::CreateComputeSystemCPU();
+        if (computeResult.HasError()) throw std::runtime_error("Jolt CPU compute is unavailable: " + std::string(computeResult.GetError().c_str()));
+        computeSystem = computeResult.Get();
+        J::HairRegisterShaders(static_cast<J::ComputeSystemCPU*>(computeSystem.GetPtr()));
+        hairShaders.Init(computeSystem);
+        if (!hairShaders.AllValid()) throw std::runtime_error("Jolt hair compute shaders did not load.");
+        const auto queueResult = computeSystem->CreateComputeQueue();
+        if (queueResult.HasError()) throw std::runtime_error("Jolt compute queue is unavailable: " + std::string(queueResult.GetError().c_str()));
+        computeQueue = queueResult.Get();
+
+        physicsSystem.Init(32, 0, 64, 64, broadPhaseLayers, objectVsBroadPhaseLayer, objectLayerPair);
+        physicsSystem.SetGravity(J::Vec3(0, -settings.gravity, 0));
+
+        if (groom.points.empty() || groom.strands.empty()) throw std::runtime_error("Jolt hair needs at least one strand.");
+
+        hairSettings = new J::HairSettings;
+        hairSettings->mMaterials.push_back(makeMaterial());
+        hairSettings->mInitialGravity = J::Vec3(0, -settings.gravity, 0);
+        buildScalp(scalp);
+        buildStrands(groom);
+        local = groom.points;
+
+        float maxDistSq = 0;
+        hairSettings->Init(maxDistSq);
+        hairSettings->InitCompute(computeSystem);
+        hair = new J::Hair(hairSettings, J::RVec3(0, 0, 0), J::Quat::sIdentity(), 0);
+        hair->Init(computeSystem);
+    }
+
+    ~Impl()
+    {
+        delete hair;
+    }
+
+    J::HairSettings::Material makeMaterial() const
+    {
+        J::HairSettings::Material material;
+        material.mEnableCollision = settings.enableCollision;
+        material.mEnableLRA = settings.enableLra;
+        material.mBendCompliance = settings.bendCompliance;
+        material.mStretchCompliance = settings.stretchCompliance;
+        material.mGravityFactor = J::HairSettings::Gradient(settings.gravityFactor, settings.gravityFactor);
+        material.mGlobalPose = J::HairSettings::Gradient(settings.rootPose, settings.tipPose);
+        // The pose turns with the scalp, as the hair's space does not turn with the head.
+        material.mSkinGlobalPose = J::HairSettings::Gradient(1.0f, 1.0f);
+        // Its velocity grid covers the hair's space alone, which the head leaves.
+        material.mGridVelocityFactor = J::HairSettings::Gradient(0.0f, 0.0f);
+        material.mLinearDamping = settings.damping;
+        material.mAngularDamping = settings.damping;
+        material.mHairRadius = J::HairSettings::Gradient(settings.hairRadius, settings.hairRadius);
+        material.mSimulationStrandsFraction = std::clamp(settings.simulationStrandsFraction, 0.0f, 1.0f);
+        return material;
+    }
+
+    void buildScalp(const ScalpMesh& scalp)
+    {
+        hairSettings->mScalpVertices.resize(static_cast<J::uint>(scalp.positions.size()));
+        for (std::size_t i = 0; i < scalp.positions.size(); ++i)
+        {
+            const Vec3& p = scalp.positions[i];
+            hairSettings->mScalpVertices[static_cast<J::uint>(i)] = J::Float3(p[0], p[1], p[2]);
+        }
+
+        for (std::size_t i = 0; i + 2 < scalp.indices.size(); i += 3)
+        {
+            const std::uint32_t a = scalp.indices[i], b = scalp.indices[i + 1], c = scalp.indices[i + 2];
+            if (a < scalp.positions.size() && b < scalp.positions.size() && c < scalp.positions.size())
+                hairSettings->mScalpTriangles.push_back(J::IndexedTriangleNoMaterial(a, b, c));
+        }
+
+        const J::uint jointCount = std::max(1u, scalp.joints);
+        hairSettings->mScalpInverseBindPose.resize(jointCount);
+        for (J::uint i = 0; i < jointCount; ++i) hairSettings->mScalpInverseBindPose[i] = J::Mat44::sIdentity();
+
+        hairSettings->mScalpNumSkinWeightsPerVertex = 4;
+        hairSettings->mScalpSkinWeights.resize(static_cast<J::uint>(scalp.positions.size()) * 4);
+        for (std::size_t i = 0; i < scalp.positions.size(); ++i)
+        {
+            bool hasWeight = false;
+            for (std::uint32_t k = 0; k < 4; ++k)
+            {
+                J::HairSettings::SkinWeight& weight = hairSettings->mScalpSkinWeights[static_cast<J::uint>(i) * 4 + k];
+                weight.mJointIdx = 0;
+                weight.mWeight = 0;
+                if (i < scalp.weights.size())
+                {
+                    const SkinWeight& source = scalp.weights[i][k];
+                    if (source.weight > 0 && source.joint < jointCount)
+                    {
+                        weight.mJointIdx = source.joint;
+                        weight.mWeight = source.weight;
+                        hasWeight = true;
+                    }
+                }
+            }
+            if (!hasWeight) hairSettings->mScalpSkinWeights[static_cast<J::uint>(i) * 4].mWeight = 1.0f;
+        }
+    }
+
+    void buildStrands(const Groom& source)
+    {
+        J::Array<J::HairSettings::SVertex> vertices;
+        J::Array<J::HairSettings::SStrand> strands;
+        vertices.reserve(static_cast<J::uint>(source.points.size()));
+        strands.reserve(static_cast<J::uint>(source.strands.size()));
+        for (const Strand& strand : source.strands)
+        {
+            if (strand.pointCount < 2 || std::size_t{strand.firstPoint} + strand.pointCount > source.points.size()) continue;
+            const J::uint32 start = static_cast<J::uint>(vertices.size());
+            for (std::uint32_t i = 0; i < strand.pointCount; ++i)
+            {
+                const Vec3& p = source.points[strand.firstPoint + i];
+                vertices.push_back(J::HairSettings::SVertex(J::Float3(p[0], p[1], p[2]), i == 0 ? 0.0f : 1.0f));
+            }
+            strands.push_back(J::HairSettings::SStrand(start, static_cast<J::uint>(vertices.size()), 0));
+        }
+        hairSettings->InitRenderAndSimulationStrands(vertices, strands);
+    }
+
+    void update(float deltaTime)
+    {
+        if (!hair) return;
+        const float dt = std::clamp(deltaTime, 0.0f, settings.maxDeltaTime);
+        if (teleport) hairWorld = headWorld;
+        const J::Mat44 jointToHair = hairWorld.InversedRotationTranslation();
+        // mScalpInverseBindPose is identity: callers supply skinning matrices (bind pose to posed model space).
+        std::vector<J::Mat44> jointMatrices(hairSettings->mScalpInverseBindPose.size(), J::Mat44::sIdentity());
+        if (!lastJointMatrices.empty())
+        {
+            const std::size_t count = std::min(jointMatrices.size(), lastJointMatrices.size());
+            for (std::size_t i = 0; i < count; ++i) jointMatrices[i] = toJolt(lastJointMatrices[i]);
+        }
+
+        hair->SetPosition(J::RVec3(hairWorld.GetTranslation()));
+        hair->SetRotation(rotationOf(hairWorld));
+        if (teleport)
+        {
+            hair->OnTeleported();
+            teleport = false;
+        }
+        hair->Update(dt, jointToHair, jointMatrices.data(), physicsSystem, hairShaders, computeSystem, computeQueue);
+        computeQueue->ExecuteAndWait();
+        hair->ReadBackGPUState(computeQueue);
+        hair->LockReadBackBuffers();
+        const J::Float3* positions = hair->GetRenderPositions();
+        const std::size_t count = std::min(groom.points.size(), hairSettings->mRenderVertices.size());
+        const J::Mat44 worldToHead = headWorld.InversedRotationTranslation();
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const J::Vec3 world = hairWorld * J::Vec3(positions[i]);
+            const J::Vec3 inHead = worldToHead * world;
+            local[i] = {inHead.GetX(), inHead.GetY(), inHead.GetZ()};
+            groom.points[i] = {world.GetX(), world.GetY(), world.GetZ()};
+        }
+        hair->UnlockReadBackBuffers();
+    }
+
+    std::vector<Matrix> lastJointMatrices;
+
+    void setJointMatrices(std::span<const Matrix> matrices)
+    {
+        lastJointMatrices.assign(matrices.begin(), matrices.end());
+    }
+
+    void addCollider(const Collider& collider)
+    {
+        if (collider.points.size() < 4) return;
+        J::Array<J::Vec3> points;
+        points.reserve(static_cast<J::uint>(collider.points.size()));
+        for (const Vec3& p : collider.points) points.push_back(J::Vec3(p[0], p[1], p[2]));
+        J::ConvexHullShapeSettings shape(points, 0.0f);
+        const J::ShapeSettings::ShapeResult shapeResult = shape.Create();
+        if (shapeResult.HasError()) throw std::runtime_error("Jolt convex collider failed: " + std::string(shapeResult.GetError().c_str()));
+        const J::Mat44 transform = toJolt(collider.transform);
+        J::BodyCreationSettings body(shapeResult.Get().GetPtr(), J::RVec3(transform.GetTranslation()), rotationOf(transform), J::EMotionType::Kinematic, 1);
+        body.mCollisionGroup.SetGroupID(0);
+        colliders.push_back(physicsSystem.GetBodyInterface().CreateAndAddBody(body, J::EActivation::DontActivate));
+    }
+};
+
+Simulation::Simulation(const Groom& groom, const ScalpMesh& scalp, const SimulationSettings& settings) : impl(std::make_unique<Impl>(groom, scalp, settings)) {}
+Simulation::~Simulation() = default;
+Simulation::Simulation(Simulation&&) noexcept = default;
+Simulation& Simulation::operator=(Simulation&&) noexcept = default;
+
+void Simulation::setWorldTransform(const Matrix& headToWorld)
+{
+    const J::Mat44 matrix = toJolt(headToWorld);
+    impl->headWorld = J::Mat44::sRotationTranslation(rotationOf(matrix), matrix.GetTranslation());
+}
+
+void Simulation::teleport() noexcept
+{
+    impl->teleport = true;
+}
+
+void Simulation::setMaterial(const SimulationSettings& settings)
+{
+    impl->settings = settings;
+    impl->hairSettings->mMaterials[0] = impl->makeMaterial();
+}
+
+void Simulation::addCollider(const Collider& collider)
+{
+    impl->addCollider(collider);
+}
+
+void Simulation::update(float deltaTime, std::span<const Matrix> jointMatrices)
+{
+    if (!jointMatrices.empty()) impl->setJointMatrices(jointMatrices);
+    impl->update(deltaTime);
+}
+
+const Groom& Simulation::snapshot() const noexcept
+{
+    return impl->groom;
+}
+
+std::span<const Vec3> Simulation::localPoints() const noexcept
+{
+    return impl->local;
+}
+}

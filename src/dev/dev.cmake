@@ -2,7 +2,7 @@
 # interfaces and run what they are told, as security software rightly dislikes, so none of this is in a release build.
 set(PHANTOM_FX_DEV_SOURCES src/hot_shader.cpp src/dev/dev.cpp src/dev/devkit_link.cpp
     src/dev/inspect_trace.cpp src/dev/game_shadow.cpp src/dev/held_camera.cpp src/dev/perf_record.cpp src/dev/sprite_record.cpp src/dev/remaster/tool.cpp src/dev/remaster/panel.cpp src/dev/remaster/marks.cpp
-    src/dev/hot_kernels.cpp)
+    src/dev/hot_kernels.cpp src/features/strand_hair/capture.cpp)
 
 # The cross-build's source tree is its container's: hot reload reads the checkout as the game sees it.
 set(hot_source "${CMAKE_SOURCE_DIR}")
