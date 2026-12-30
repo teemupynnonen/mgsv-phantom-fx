@@ -115,11 +115,8 @@ static const float ShadowExtent = 30000, ShadowSize = 1024;
 // The distance the clouds have travelled, in metres (clouds.cpp, cloud-wind): the game's own cloud offset, a change at a time, so
 // they move only with game time and its wind, never while the game is paused.
 StructuredBuffer<float4> CloudWindState : register(t17);
-// The ACC's deck sits close around the eye; scale its real-time drift to twice the world's so it does not read as sluggish.
-static const float SkyOnlyWindScale = 2;
-float CloudWindScale() { return g_cloudSkyOnly > 0.5 ? SkyOnlyWindScale : 1; }
-float2 CloudWindXZ() { return CloudWindState[0].xy * CloudWindScale() * 0.00005; }
-float3 CloudWind() { float2 travelled = CloudWindState[0].xy * CloudWindScale(); return float3(travelled.x, 0, travelled.y) * 0.00022; }
+float2 CloudWindXZ() { return CloudWindState[0].xy * 0.00005; }
+float3 CloudWind() { float2 travelled = CloudWindState[0].xy; return float3(travelled.x, 0, travelled.y) * 0.00022; }
 // The weather's cover (clouds.cpp, CoverOf) on a fair day, and how far each step above it pulls the sky towards an overcast:
 // cloudy (0.85) about two thirds of the way, fog (0.9) three quarters, rain (1) all of it, a sandstorm (0.7) a quarter. Rain
 // pulled only two thirds and left the sky overhead mostly clear (measured at Mother Base, 2026-11-29).

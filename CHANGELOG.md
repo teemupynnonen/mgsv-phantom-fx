@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Clouds drift at the game's own pace, faster in rain.** They moved several times slower than the game's clouds, most visibly in rain; they now cross the sky as the game's own clouds do, in the game's wind direction, and faster in rain than in any other weather.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in
