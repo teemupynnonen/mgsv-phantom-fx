@@ -109,15 +109,18 @@ material index and the alphas stay the game's.
 - **Not on plants.** Grass, bushes and leaves are the specular target's material 43; grass
   blades mirrored the sky without this (seen in game, 2026-12-29).
 - **Not under roofs.** `rain_cover.*` traces rays straight down on the ray-traced scene
-  (`trace::Trace`): the height the rain falls to in a 0.5 m cell, 128 m across around the camera, a
-  quarter of the cells a frame. The puddles read the last kick's. Leaves and
+  (`trace::Trace`): the height the rain falls to in a 0.5 m cell, 128 m across around the camera. The
+  first kick traces every cell; after it a quarter of the world's rows a frame, picked by the frame's
+  phase so the camera's motion cannot keep refreshing the same ones. Each texel carries the world cell
+  it was traced at, so a reused texel starts afresh rather than sinking from the height of the place it
+  held before. The puddles read the last kick's. Leaves and
   swaying cut-outs shelter nothing; a still cut-out does where its texture is solid, as a shed's tin roof is
   one, and the ground under it was wet (seen in game, 2026-12-29). A tent's cloth is a skinned model as a character is, so one counts only where it is also
   over two neighbouring corners 0.75 m around (`IsWide`); with all of them left out an Africa tent's floor was wet (seen in game,
   2026-12-29). Without a ray-traced effect there is no cover, and puddles form
   under roofs. The game's own cover (`inInterruptTexture`, the fog pass's `t0`) is no use: all its 512x512 texels were
   empty inside a tent in the rain, and no draw wrote it in four recorded dry frames (2026-12-29).
-  A roof's height sinks 5 cm an update once its rays miss it, as swaying cloth made its edges
+  A roof's height sinks 5 cm an update once its rays miss it (at the same cell), as swaying cloth made its edges
   flicker. The puddles take the camera the ray tracing takes (`gi_inputs::drawnCamera`): the
   last main-camera constants the game wrote had another eye height in 3 of 74 frames of a frozen
   scene, which lost every roof for that frame (2026-12-29).

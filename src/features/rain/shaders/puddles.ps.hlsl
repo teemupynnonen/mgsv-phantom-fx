@@ -8,7 +8,7 @@ Texture2D<float> SeaDepth : register(t9); // Where the add-on's sea drew (sea::s
 Texture2D<float4> Normal : register(t10); // A copy of the G-buffer's, which this draws into
 Texture2D<float4> Material : register(t11); // The same of its specular target: z the material
 Texture2D<float4> Moving : register(t12);   // The game's velocity for its moving meshes: x 1 where one drew
-Texture2D<float> Cover : register(t13);     // The height rain falls to, a cell a texel (rain_cover.hlsl); unbound without ray tracing
+Texture2D<float4> Cover : register(t13);    // x the height rain falls to, a cell a texel (rain_cover.hlsl); unbound without ray tracing
 Texture2D<float4> Relief : register(t14);   // passes/relief_target.hpp: the ground's stones; unbound without them
 
 // PuddleConstants (puddles.cpp).
@@ -97,7 +97,7 @@ float OpenToRain(float3 world, float covered)
     const float2 t = at - low;
     float4 open; // As the four cells around it: low, right, up, both
     [unroll] for (int i = 0; i < 4; ++i)
-        open[i] = Cover.Load(int3((low + int2(i & 1, i >> 1)) & (RAIN_COVER_CELLS - 1), 0)) < world.y + Lift ? 1.0f : 0.0f;
+        open[i] = Cover.Load(int3((low + int2(i & 1, i >> 1)) & (RAIN_COVER_CELLS - 1), 0)).x < world.y + Lift ? 1.0f : 0.0f;
     return lerp(lerp(lerp(open.x, open.y, t.x), lerp(open.z, open.w, t.x), t.y), 1.0f, 1.0f - covered);
 }
 
@@ -150,7 +150,7 @@ void CoverSurroundings(float3 world, out float3 normal, out float falls)
         const float2 aside = (cell + 0.5f) * RAIN_COVER_METRES - world.xz;
         // Nothing at the circle's edge, so a cell comes and goes unseen as the point moves.
         const float inside = saturate(1.0f - dot(aside, aside) / (Reach * Reach));
-        const float3 place = float3(aside.x, Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)) - world.y, aside.y);
+        const float3 place = float3(aside.x, Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)).x - world.y, aside.y);
         const float outer = inside * smoothstep(0.5f, 0.9f, length(aside));
         ring += outer;
         falls += outer * saturate((-place.y - 0.25f) * 4.0f);
@@ -179,7 +179,7 @@ float DipAt(float3 world, float3 normal)
         const int2 cell = (first + (int2)uint2(i % Across, i / Across)) * Step + Step / 2;
         const float2 aside = (cell + 0.5f) * RAIN_COVER_METRES - world.xz;
         const float inside = saturate(1.0f - dot(aside, aside) / (Reach * Reach));
-        const float up = Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)) - world.y;
+        const float up = Cover.Load(int3(cell & (RAIN_COVER_CELLS - 1), 0)).x - world.y;
         // A roof, a crate or a cliff beside it makes no hollow of the ground.
         const float weight = inside * inside * saturate(3.0f - abs(up) * 1.5f);
         weights += weight;

@@ -3,7 +3,8 @@
 #include "gi_common.hlsli"
 #include "rain_cover.hlsli"
 
-RWTexture2D<float> g_RainCover : register(u39); // World height, metres
+// World height in x, metres, then the world cell it was traced at in y and z.
+RWTexture2D<float4> g_RainCover : register(u39);
 
 static const float Above = 60.0f, Below = 100.0f; // Metres from the eye the rays start and end at
 static const float Open = -1e6f;
@@ -59,15 +60,21 @@ bool IsWide(float2 place, uint instance)
 void TraceRainCover(uint2 did : SV_DispatchThreadID)
 {
     const int2 first = (int2)floor(g_Frame.eye.xz / RAIN_COVER_METRES) - RAIN_COVER_CELLS / 2;
-    const int2 cell = first + int2(did.x, did.y * 4 + g_Frame.dimensions.z % 4);
+    // The first frame traces every cell; then a quarter of the world's rows a frame, picked by the frame's phase alone: the
+    // camera moving half a metre a frame would otherwise keep refreshing the same rows.
+    const bool whole = g_Dispatch.x != 0u;
+    const int row = whole ? int(did.y) : int(did.y) * 4 + int((g_Frame.dimensions.z - uint(first.y)) & 3u);
+    const int2 cell = first + int2(did.x, row);
     const float2 place = (cell + 0.5f) * RAIN_COVER_METRES;
     Fall fall = FallAt(place);
     if (fall.isPosed && !IsWide(place, fall.instance)) fall = FallAt(place, false);
 
     // Cloth sways, and a place at its edge would flicker wet and dry: a roof's height sinks slowly to the ground's. A greater
-    // drop is another place, whose texel this was.
+    // drop is another place, whose texel this was; so is another world cell across the wrap.
     static const float Sinking = 0.05f, MostSunk = 5.0f; // Metres
     const int2 texel = cell & (RAIN_COVER_CELLS - 1);
-    const float before = g_RainCover[texel];
-    g_RainCover[texel] = before - fall.height < MostSunk ? max(fall.height, before - Sinking) : fall.height;
+    const float4 before = g_RainCover[texel];
+    const bool same = !whole && before.y == float(cell.x) && before.z == float(cell.y);
+    g_RainCover[texel] = float4(same && before.x - fall.height < MostSunk ? max(fall.height, before.x - Sinking) : fall.height,
+        float(cell.x), float(cell.y), 0.0f);
 }

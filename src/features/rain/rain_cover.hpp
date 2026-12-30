@@ -13,6 +13,7 @@ namespace phantom_fx::rain::cover
 {
 trace::Trace& trace() noexcept;
 
-// R32_FLOAT, the height rain falls to, a texel a cell (rain_cover.hlsli). Null while nothing is ray traced.
+// R32G32B32A32_FLOAT: the height rain falls to, then the world cell it was traced at, a texel a cell (rain_cover.hlsli).
+// Null while nothing is ray traced.
 ID3D11ShaderResourceView* heights() noexcept;
 }

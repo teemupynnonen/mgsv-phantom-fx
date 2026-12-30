@@ -24,7 +24,7 @@ void describe(Rain& rain, SettingVisitor& visit)
         {.iniKey = "rain_puddles",
             .label = "Puddles",
             .tip = "Water gathers on level ground while it rains and dries up after. Puddles mirror their surroundings with ray-traced "
-                   "reflections on; without them they reflect little more than the sky.",
+                   "reflections on; without them they reflect only what is on screen.",
             .visible = rain.on});
     visit.slider(rain.puddleAmount,
         {.iniKey = "rain_puddle_amount",
