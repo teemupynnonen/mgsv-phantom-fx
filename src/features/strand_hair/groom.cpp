@@ -687,6 +687,50 @@ void trim(Groom& groom, const Ponytail& ponytail)
     }
 }
 
+void addWisps(Groom& groom, const Vec3& tie, const WispSettings& settings)
+{
+    constexpr float Kept = 0.4f; // Of the way from the tie to the tip, that stays as it is
+
+    const auto tipOf = [&](std::uint32_t s) { return groom.strands[s].firstPoint + groom.strands[s].pointCount - 1; };
+    const auto reach = [&](std::uint32_t s) { return length(sub(groom.points[tipOf(s)], tie)); };
+    std::vector<std::uint32_t> ends;
+    for (std::uint32_t s = 0; s < groom.strands.size(); ++s)
+        if (groom.strands[s].pointCount > 2 && groom.points[tipOf(s)][2] < tie[2]) ends.push_back(s);
+    // The further half: a wisp leaves the end, not the side.
+    std::ranges::sort(ends, std::ranges::greater{}, reach);
+    ends.resize(ends.size() / 2);
+
+    std::uint64_t random = settings.seed;
+    std::vector<Vec3> tips;
+    const auto before = groom.points;
+    for (std::uint32_t attempt = 0; attempt < settings.count * 20 && tips.size() < settings.count && !ends.empty(); ++attempt)
+    {
+        const auto pick = std::min(ends.size() - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(ends.size())));
+        const Vec3 tip = before[tipOf(ends[pick])];
+        if (std::ranges::any_of(tips, [&](const Vec3& other) { return length(sub(other, tip)) < settings.apart; })) continue;
+        tips.push_back(tip);
+
+        const auto taken = static_cast<std::ptrdiff_t>(std::min<std::size_t>(settings.strands, ends.size()));
+        std::ranges::partial_sort(ends, ends.begin() + taken, {}, [&](std::uint32_t s) { return length(sub(before[tipOf(s)], tip)); });
+        const float grown = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
+        const Vec3 aside{(unitRandom(random) - 0.5f) * 0.5f, -1, (unitRandom(random) - 0.5f) * 0.5f};
+        for (auto s = ends.begin(); s != ends.begin() + taken; ++s)
+        {
+            const Strand& strand = groom.strands[*s];
+            const Vec3 ahead = normalize(sub(before[tipOf(*s)], before[tipOf(*s) - 1]));
+            const Vec3 way = mul(normalize(add(ahead, aside)), grown * (0.75f + 0.25f * unitRandom(random)));
+            const float far = std::max(reach(*s), 1e-6f);
+            for (std::uint32_t i = strand.firstPoint; i <= tipOf(*s); ++i)
+            {
+                if (before[i][2] >= tie[2]) continue;
+                const float past = std::clamp((length(sub(before[i], tie)) / far - Kept) / (1 - Kept), 0.0f, 1.0f);
+                groom.points[i] = add(before[i], mul(way, past * past));
+            }
+        }
+        ends.erase(ends.begin(), ends.begin() + taken);
+    }
+}
+
 std::vector<Look> looksOf(const Groom& groom)
 {
     if (groom.looks.size() == groom.points.size()) return groom.looks;

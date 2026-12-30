@@ -133,6 +133,17 @@ struct Ponytail
     float ragged{0.35f};    // The most a hair is shorter than the longest
 };
 void trim(Groom& groom, const Ponytail& ponytail);
+
+struct WispSettings
+{
+    std::uint32_t count{9}, strands{50};     // Wisps, and the strands in each, of which many are drawn shorter
+    float shortest{0.03f}, longest{0.065f};  // Metres past the ponytail's end
+    float apart{0.007f};                     // The least between two wisps' tips before they grow
+    std::uint64_t seed{0xC97C50DD3F84D5B5ull};
+};
+// Lets thin wisps out of the ponytail's end, longer than the rest and hanging down.
+void addWisps(Groom& groom, const Vec3& tie, const WispSettings& settings = {});
+
 // Every `every`th strand as a flat ribbon `width` metres wide, for what traces rays and cannot take every hair. In as many
 // meshes as 16-bit indices need.
 struct Ribbons

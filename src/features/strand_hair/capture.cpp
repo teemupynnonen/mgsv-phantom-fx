@@ -508,6 +508,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     }
 
     trim(groom, {.tie = SnakeTie, .length = 0.95f, .taper = 0.95f, .ragged = 0.5f});
+    addWisps(groom, SnakeTie);
     std::vector<Loose> loose(groom.strands.size());
     for (std::size_t s = 0; s < groom.strands.size(); ++s)
     {

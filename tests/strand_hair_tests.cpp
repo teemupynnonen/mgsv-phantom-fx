@@ -259,6 +259,28 @@ void trimsThePonytail()
     expect(longest < 0.0841f && longest > 0.08f && shortest < 0.07f && shortest > 0.058f, "Its hairs end at lengths of their own, up to the longest.");
 }
 
+void letsWispsOutOfThePonytail()
+{
+    Groom groom;
+    for (std::uint32_t n = 0; n < 200; ++n)
+    {
+        groom.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i) groom.points.push_back({0.001f * static_cast<float>(n), 0, 0.02f - 0.02f * static_cast<float>(i)});
+    }
+    const auto before = groom.points;
+    addWisps(groom, {0.1f, 0, 0}, {.count = 3, .strands = 5, .shortest = 0.02f, .longest = 0.04f});
+    int grown = 0;
+    for (std::uint32_t n = 0; n < 200; ++n)
+    {
+        expect(groom.points[n * 8] == before[n * 8], "Hair before the tie stays.");
+        const float fell = before[n * 8 + 7][1] - groom.points[n * 8 + 7][1];
+        if (fell == 0) continue;
+        ++grown;
+        expect(fell > 0.005f && fell < 0.04f, "A wisp hangs down, no longer than asked.");
+    }
+    expect(grown == 15, "As many wisps as asked, of as many strands.");
+}
+
 void plantsRootsAndTakesTheFringe()
 {
     // A face in the plane z = 0.1, with hair growing above y = 0.1 only.
@@ -556,6 +578,7 @@ int main()
         regrowsStrandsOffTheirCards();
         makesRibbonsForRays();
         trimsThePonytail();
+        letsWispsOutOfThePonytail();
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();
