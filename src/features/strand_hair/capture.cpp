@@ -75,6 +75,9 @@ constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 
 constexpr std::uint32_t GuidesPerGroup = 120;
 // The beard painted on his face, without the nostrils above it.
 constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePaintedWhiskers[]{{{0.25f, 0.46f}, {0.40f, 0.585f}}, {{0.60f, 0.46f}, {0.75f, 0.585f}}};
+// His moustache grows above this and in front of it, and hangs over the lip as far down as the mouth.
+constexpr Vec3 SnakeMoustache{0.0f, 0.396f, 0.10f};
+constexpr float SnakeMouth = 0.3915f;
 constexpr std::uint32_t RetryFrames = 15;
 
 struct Pending
@@ -433,6 +436,16 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
             append(groom, extract(cards, image, grown, {.leftOut = SnakeBeard, .hangsBelow = SnakeFreeHeight + 0.03f}));
             append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1800, .pointsPerStrand = 7, .radius = 0.00014f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
+            // Those few leave the upper lip bare: more there alone, bent, some of them over the lip.
+            auto moustache = extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1900, .pointsPerStrand = 9, .radius = 0.00015f, .shortest = 0.007f, .longest = 0.022f, .tilt = 0.45f, .curl = 0.9f, .lift = 0.003f, .seed = 0xC0AC29B7C97C50DDull});
+            std::erase_if(moustache.strands, [&](const Strand& strand) {
+                const Vec3& root = moustache.points[strand.firstPoint];
+                return root[1] < SnakeMoustache[1] || root[2] < SnakeMoustache[2] || std::abs(root[0]) > 0.045f;
+            });
+            log(std::format("Strand hair: {} more strands of moustache.", moustache.strands.size()));
+            // Over each other rather than singly over skin, they look paler than the rest.
+            for (Look& look : moustache.looks) look.color = {look.color[0] * 0.78f, look.color[1] * 0.78f, look.color[2] * 0.78f};
+            append(beard, hangOver(moustache, {.share = 0.4f, .lowest = SnakeMouth}));
         }
     };
 

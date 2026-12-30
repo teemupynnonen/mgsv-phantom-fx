@@ -554,6 +554,49 @@ Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, con
     return groom;
 }
 
+Groom hangOver(const Groom& hairs, const Overhang& settings)
+{
+    Groom out;
+    out.usedTexture = hairs.usedTexture;
+    out.cards = hairs.cards;
+    const auto looks = looksOf(hairs);
+    std::uint64_t random = settings.seed;
+    for (Strand strand : hairs.strands)
+    {
+        const std::uint32_t first = strand.firstPoint, count = strand.pointCount;
+        const bool isLonger = unitRandom(random) < settings.share;
+        const float further = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
+        std::vector<PathPoint> path;
+        for (std::uint32_t i = 0; i < count; ++i) path.push_back({.position = hairs.points[first + i]});
+        if (isLonger && count > 1)
+        {
+            constexpr int Steps = 8;
+            const Vec3 down = normalize({0, -1, settings.forward});
+            const Vec3 along = normalize(sub(path[count - 1].position, path[count - 2].position), down);
+            for (int step = 1; step <= Steps; ++step)
+            {
+                const float bent = static_cast<float>(step) / Steps;
+                const Vec3 way = normalize(add(mul(along, 1 - bent), mul(down, bent)), down);
+                const Vec3 next = add(path.back().position, mul(way, further / Steps));
+                if (next[1] < settings.lowest) break;
+                path.push_back({.position = next});
+            }
+        }
+        const auto sampled = resample(path, count);
+        if (sampled.empty()) continue;
+
+        strand.firstPoint = static_cast<std::uint32_t>(out.points.size());
+        for (std::uint32_t i = 0; i < count; ++i)
+        {
+            out.points.push_back(sampled[i].position);
+            out.looks.push_back(looks[first + i]);
+        }
+        out.strands.push_back(strand);
+    }
+    out.rootsTraced = static_cast<std::uint32_t>(out.strands.size());
+    return out;
+}
+
 void colourLike(Groom& hairs, const Groom& beard)
 {
     constexpr std::size_t About = 12;

@@ -108,6 +108,16 @@ struct Groom
 Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::span<const Vec3> scalp, const Settings& settings = {});
 // The strands of the cards whose texture lies in `box`; of skin, of what is painted in it.
 Groom extractBeard(std::span<const CardMesh> cards, const AlphaImage& image, const UvBox& box, std::span<const Vec3> scalp, const BeardSettings& settings = {});
+struct Overhang
+{
+    float share{0.5f};                       // Of the strands
+    float shortest{0.002f}, longest{0.008f}; // Metres past their ends
+    float lowest{};                          // No tip hangs below
+    float forward{0.2f};                     // How far they lean out, of the way down
+    std::uint64_t seed{0xBE5466CF34E90C6Cull};
+};
+// Of `hairs`, some grown past their card's edge, bending down: a moustache over the lip. In as many points as they had.
+Groom hangOver(const Groom& hairs, const Overhang& settings);
 // Gives `hairs` the colours and places on the cards of `beard`'s about them: skin darkened by hair is not hair's colour.
 void colourLike(Groom& hairs, const Groom& beard);
 

@@ -501,6 +501,26 @@ void gathersLooseHairIntoLocks()
     expect(hair.points[39 * 8 + 7] == before.points[39 * 8 + 7], "Held hair is not gathered.");
 }
 
+void hangsTheMoustacheOverTheLip()
+{
+    const Groom hairs = curtain(40);
+    float end = 1;
+    for (const auto& p : hairs.points) end = std::min(end, p[1]);
+    const float lowest = end - 0.004f;
+    const Groom longer = hangOver(hairs, {.share = 0.5f, .shortest = 0.002f, .longest = 0.02f, .lowest = lowest});
+    expect(longer.strands.size() == hairs.strands.size() && longer.points.size() == hairs.points.size(), "No hair is lost.");
+    std::size_t hanging = 0;
+    for (std::size_t s = 0; s < hairs.strands.size(); ++s)
+    {
+        const Strand &was = hairs.strands[s], &is = longer.strands[s];
+        expect(close(longer.points[is.firstPoint][1], hairs.points[was.firstPoint][1]), "Roots stay.");
+        const float tip = longer.points[is.firstPoint + is.pointCount - 1][1];
+        expect(tip >= lowest - 1e-5f, "None hangs past the mouth.");
+        if (tip < hairs.points[was.firstPoint + was.pointCount - 1][1] - 0.001f) ++hanging;
+    }
+    expect(hanging > 8 && hanging < 32, "Some hang over the lip, not all.");
+}
+
 void coloursSkinHairLikeTheCards()
 {
     Groom beard = curtain(3), hairs = curtain(20);
@@ -719,6 +739,7 @@ int main()
         plantsRootsAndTakesTheFringe();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();
+        hangsTheMoustacheOverTheLip();
         coloursSkinHairLikeTheCards();
         shadesByDepth();
         coversTheBareScalp();
