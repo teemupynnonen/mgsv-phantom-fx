@@ -23,9 +23,11 @@ float lengthOf(const Groom& groom, const Strand& strand) noexcept
 }
 }
 
-Guides::Guides(const Groom& hair, std::uint32_t count) : rest(hair.points), strands(hair.strands)
+Guides::Guides(const Groom& hair, std::uint32_t count, std::size_t apart, std::vector<float> freedom)
+    : rest(hair.points), freedoms(std::move(freedom)), strands(hair.strands)
 {
     if (hair.strands.empty() || !count) throw std::runtime_error("no strands to guide the hair");
+    if (freedoms.size() != rest.size()) throw std::runtime_error("the hair's points differ in number from their freedoms");
     const std::uint32_t points = hair.strands.front().pointCount;
     if (std::ranges::any_of(hair.strands, [&](const Strand& strand) { return strand.pointCount != points; }))
         throw std::runtime_error("the hair's strands differ in their number of points");
@@ -33,8 +35,11 @@ Guides::Guides(const Groom& hair, std::uint32_t count) : rest(hair.points), stra
     // Strands come in no order, so every so manieth is spread evenly.
     const std::size_t every = std::max<std::size_t>(1, hair.strands.size() / count);
     std::vector<float> lengths;
-    for (std::size_t s = 0; s < hair.strands.size(); s += every)
+    std::uint32_t guidesApart = 0; // The first of those apart
+    constexpr std::size_t EveryApart = 4;
+    for (std::size_t s = 0; s < hair.strands.size(); s = s < apart ? std::min(s + every, std::max(apart, s + 1)) : s + EveryApart)
     {
+        if (s < apart) ++guidesApart;
         Strand guide = hair.strands[s];
         const auto first = hair.points.begin() + guide.firstPoint;
         lengths.push_back(lengthOf(hair, guide));
@@ -43,17 +48,20 @@ Guides::Guides(const Groom& hair, std::uint32_t count) : rest(hair.points), stra
         guides.strands.push_back(guide);
     }
 
-    std::vector<std::pair<float, std::uint32_t>> nearest(guides.strands.size());
-    const std::size_t taken = std::min(Followed, nearest.size());
-    for (const Strand& strand : hair.strands)
+    std::vector<std::pair<float, std::uint32_t>> nearest;
+    for (std::size_t s = 0; s < hair.strands.size(); ++s)
     {
+        const Strand& strand = hair.strands[s];
         // Near at the root, the middle and the tip: the ponytail and the neck behind it are near at one end only.
-        for (std::uint32_t g = 0; g < guides.strands.size(); ++g)
+        nearest.clear();
+        const auto last = s < apart ? guidesApart : static_cast<std::uint32_t>(guides.strands.size());
+        for (std::uint32_t g = s < apart ? 0 : guidesApart; g < last; ++g)
         {
-            float apart = 0;
-            for (const std::uint32_t at : {0u, points / 2, points - 1}) apart += distance(hair.points[strand.firstPoint + at], guides.points[guides.strands[g].firstPoint + at]);
-            nearest[g] = {apart, g};
+            float far = 0;
+            for (const std::uint32_t at : {0u, points / 2, points - 1}) far += distance(hair.points[strand.firstPoint + at], guides.points[guides.strands[g].firstPoint + at]);
+            nearest.push_back({far, g});
         }
+        const std::size_t taken = std::min(Followed, nearest.size());
         const std::size_t sorted = std::min(taken + 1, nearest.size());
         std::ranges::partial_sort(nearest, nearest.begin() + static_cast<std::ptrdiff_t>(sorted));
 
@@ -92,7 +100,7 @@ void Guides::follow(std::span<const Vec3> simulated, float most, std::span<Vec3>
             for (std::size_t g = 0; g < Followed; ++g)
             {
                 const Vec3& by = moved[guides.strands[followers[s].guides[g]].firstPoint + i];
-                for (int axis = 0; axis < 3; ++axis) point[axis] += by[axis] * followers[s].shares[g];
+                for (int axis = 0; axis < 3; ++axis) point[axis] += by[axis] * followers[s].shares[g] * freedoms[strand.firstPoint + i];
             }
             points[strand.firstPoint + i] = point;
         }

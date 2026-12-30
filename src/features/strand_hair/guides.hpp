@@ -14,11 +14,12 @@ namespace phantom_fx::strand_hair
 class Guides
 {
 public:
-    // `count` of `hair`'s strands, spread over it. Every strand has as many points.
-    Guides(const Groom& hair, std::uint32_t count);
+    // `count` of `hair`'s strands, spread over it. Every strand has as many points. Those from `apart` on follow none of the
+    // others, nor they them, and every few of them is a guide. `freedom` is how much of its guides' sway each point takes.
+    Guides(const Groom& hair, std::uint32_t count, std::size_t apart, std::vector<float> freedom);
 
     const Groom& groom() const noexcept { return guides; }
-    // `points` for the whole of the hair from the guides' simulated points; none moves further than `most` metres.
+    // `points` for the whole of the hair from the guides' simulated points; no guide moves it further than `most` metres.
     void follow(std::span<const Vec3> simulated, float most, std::span<Vec3> points) const;
 
 private:
@@ -31,6 +32,7 @@ private:
 
     Groom guides;
     std::vector<Vec3> rest;
+    std::vector<float> freedoms;
     std::vector<Strand> strands;
     std::vector<Follower> followers; // A strand's, by its number
 };

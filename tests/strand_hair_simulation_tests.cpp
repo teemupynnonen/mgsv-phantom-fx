@@ -120,6 +120,51 @@ void swaysWithTheHead()
     expect(std::abs(simulation.localPoints().back()[2] - rest[2]) < 0.003f, "The tip comes back to rest.");
 }
 
+// Once round slowly, about the vertical and about an axis across: no strand flips over, whichever way its root's triangle lies.
+void turnsWithTheHead()
+{
+    Groom groom;
+    ScalpData scalp;
+    scalp.positions.clear();
+    scalp.indices.clear();
+    for (std::uint32_t n = 0; n < 16; ++n)
+    {
+        const float around = 0.3927f * static_cast<float>(n), up = 0.2f * static_cast<float>(n % 5) - 0.4f;
+        const Vec3 out{std::cos(around) * std::cos(up), std::sin(up), std::sin(around) * std::cos(up)}, side{-std::sin(around), 0, std::cos(around)};
+        const Vec3 above{out[1] * side[2] - out[2] * side[1], out[2] * side[0] - out[0] * side[2], out[0] * side[1] - out[1] * side[0]};
+        groom.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i)
+            groom.points.push_back({out[0] * 0.1f + side[0] * 0.008f * static_cast<float>(i), out[1] * 0.1f, out[2] * 0.1f + side[2] * 0.008f * static_cast<float>(i)});
+        for (const Vec2& corner : {Vec2{0.001f, 0.0f}, Vec2{-0.0005f, 0.0009f}, Vec2{-0.0005f, -0.0009f}})
+        {
+            Vec3 p{};
+            for (int axis = 0; axis < 3; ++axis) p[axis] = out[axis] * 0.1f + side[axis] * corner[0] + above[axis] * corner[1];
+            scalp.indices.push_back(static_cast<std::uint32_t>(scalp.positions.size()));
+            scalp.positions.push_back(p);
+        }
+    }
+    scalp.weights.assign(scalp.positions.size(), {SkinWeight{0, 1.0f}});
+    SimulationSettings settings;
+    settings.simulationStrandsFraction = 1.0f;
+    for (const bool isAcross : {false, true})
+    {
+        Simulation simulation(groom, scalp.mesh(), settings);
+        float furthest = 0;
+        for (int frame = 0; frame < 480; ++frame)
+        {
+            const float angle = 6.2831853f * static_cast<float>(std::min(frame, 360)) / 360.0f, c = std::cos(angle), s = std::sin(angle);
+            const Matrix head = isAcross ? Matrix{1, 0, 0, 0, 0, c, -s, 0, 0, s, c, 0, 0, 0, 0, 1} : Matrix{c, 0, s, 0, 0, 1, 0, 0, -s, 0, c, 0, 0, 0, 0, 1};
+            simulation.setWorldTransform(head);
+            simulation.update(1.0f / 60.0f, std::span<const Matrix>{&head, 1});
+            const auto points = simulation.localPoints();
+            for (std::size_t i = 0; i < points.size(); ++i)
+                furthest = std::max(furthest, std::hypot(points[i][0] - groom.points[i][0], points[i][1] - groom.points[i][1], points[i][2] - groom.points[i][2]));
+        }
+        std::cout << "tip strayed " << furthest * 1000 << " mm in a slow turn\n";
+        expect(furthest < 0.015f, "No strand flips over as the head turns.");
+    }
+}
+
 void collidesWithConvexHull()
 {
     const auto groom = makeGroom();
@@ -148,6 +193,7 @@ int main()
         fallsUnderGravity();
         skinsRootsWithJointMatrices();
         swaysWithTheHead();
+        turnsWithTheHead();
         collidesWithConvexHull();
     }
     catch (const std::exception& error)

@@ -294,7 +294,7 @@ void strandsFollowTheirGuides()
         hair.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
         for (int i = 0; i < 8; ++i) hair.points.push_back({0.001f * static_cast<float>(n), -0.01f * static_cast<float>(i), 0});
     }
-    const Guides guides(hair, 20);
+    const Guides guides(hair, 20, 200, std::vector<float>(hair.points.size(), 1.0f));
     expect(guides.groom().strands.size() == 20, "A few strands guide the rest.");
     std::vector<Vec3> points(hair.points.size());
     auto simulated = guides.groom().points;
@@ -310,6 +310,26 @@ void strandsFollowTheirGuides()
         expect(points[n * 8 + 7][2] > 0.0069f && points[n * 8 + 7][2] < 0.0201f, "Tips sway with their guides, within the most.");
         if (n) expect(std::abs(points[n * 8 + 7][2] - points[n * 8 - 1][2]) < 0.002f, "Strands side by side move alike.");
     }
+}
+
+void strandsApartFollowTheirOwn()
+{
+    Groom hair;
+    for (std::uint32_t n = 0; n < 40; ++n)
+    {
+        hair.strands.push_back({.firstPoint = n * 8, .pointCount = 8});
+        for (int i = 0; i < 8; ++i) hair.points.push_back({0.001f * static_cast<float>(n), -0.01f * static_cast<float>(i), 0});
+    }
+    std::vector<float> freedom(hair.points.size(), 0.0f);
+    std::fill(freedom.begin() + 20 * 8, freedom.end(), 2.0f);
+    const Guides guides(hair, 8, 20, freedom);
+    // Only the guides of those apart sway.
+    auto simulated = guides.groom().points;
+    for (auto& point : simulated)
+        if (point[0] > 0.0195f) point[2] += 0.005f;
+    std::vector<Vec3> points(hair.points.size());
+    guides.follow(simulated, 0.02f, points);
+    for (std::uint32_t n = 0; n < 40; ++n) expect(close(points[n * 8 + 7][2], n < 20 ? 0.0f : 0.01f), "Strands apart sway with their own guides, by their freedom; the others lie still.");
 }
 
 void coversTheBareScalp()
@@ -497,6 +517,7 @@ int main()
         trimsThePonytail();
         plantsRootsAndTakesTheFringe();
         strandsFollowTheirGuides();
+        strandsApartFollowTheirOwn();
         coversTheBareScalp();
         writesDebugObjAndAppends();
         extractsEveryUvIslandInACardMesh();

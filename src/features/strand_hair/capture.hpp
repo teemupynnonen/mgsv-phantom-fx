@@ -31,6 +31,9 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
 // Development: what the simulation did since the last call: its cost and how far the strands swayed.
 std::string takeReport();
 // Development: the hair's material from the next step on.
+// Until the next call the hair is moved as if the head turned `degrees` and went `metres` either way, sideways, `hertz` times a
+// second, whatever it does: a movement to measure by. Zeros end it.
+void shake(float degrees, float metres, float hertz);
 void tune(const SimulationSettings& settings);
 // Waits for the step that runs; only when no Direct3D work can run.
 void detach() noexcept;

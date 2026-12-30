@@ -604,6 +604,7 @@ void enhancements(DevKitScript*, std::string_view rest)
 }
 
 // strand_hair [0|1]: the game's cards or the strands, and what the strands did since the last line.
+// strand_hair shake <degrees> <metres> <hertz>: moves the hair as if the head turned and went that far either way; 0 0 0 ends it.
 // strand_hair tune <bend compliance> <root pose> <tip pose> <damping> <gravity>: SimulationSettings, until the game closes.
 void strandHair(DevKitScript* script, std::string_view rest)
 {
@@ -611,7 +612,14 @@ void strandHair(DevKitScript* script, std::string_view rest)
     std::istringstream arguments{std::string(rest)};
     std::string what;
     strand_hair::SimulationSettings settings;
-    if (arguments >> what && what == "tune")
+    arguments >> what;
+    if (what == "shake")
+    {
+        float degrees{}, metres{}, hertz{};
+        if (arguments >> degrees >> metres >> hertz) strand_hair::capture::shake(degrees, metres, hertz);
+        else say(script, "error: strand_hair shake <degrees> <metres> <hertz>\n");
+    }
+    if (what == "tune")
     {
         if (arguments >> settings.bendCompliance >> settings.rootPose >> settings.tipPose >> settings.damping >> settings.gravityFactor)
             strand_hair::capture::tune(settings);
