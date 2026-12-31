@@ -3,6 +3,7 @@
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/lamp_contact_shadows/lamp_contact_shadows_shaders.hpp"
 #include "features/motion_blur/motion_blur.hpp"
+#include "features/upscaling/bloom_area.hpp"
 #include "features/upscaling/frames.hpp"
 #include "features/upscaling/render_size_plan.hpp"
 #include "features/upscaling/ui_fill_watch.hpp"
@@ -136,7 +137,7 @@ void settingsPersist(const fs::path& root)
         return settings;
     };
     expect(loadSettings(path) == asOldFile({.upscaling = {.mode = Mode::Dlaa, .dlssPreset = Preset::M}}), "CRLF, whitespace and unknown keys keep the valid fields.");
-    write(path, "upscaler=xess\nmode=ultra\npreset=7\nsharpness=nan\ncustom_scale=inf\n");
+    write(path, "upscaler=nis\nmode=ultra\npreset=7\nsharpness=nan\ncustom_scale=inf\n");
     expect(loadSettings(path) == asOldFile({}), "Unknown upscalers and modes, reserved presets and invalid numbers fall back to defaults.");
     write(path, "sharpness=-1\n");
     expect(loadSettings(path).upscaling.sharpness == 0, "Negative sharpening turns it off.");
@@ -695,6 +696,23 @@ void modeMaths()
             && close(nominalScale(Fsr, Mode::Performance, 0), 0.5) && close(nominalScale(Fsr, Mode::UltraPerformance, 0), 1.0 / 3)
             && nominalScale(Fsr, Mode::Dlaa, 0.5f) == 1,
         "FSR's modes keep AMD's render scales.");
+    constexpr auto Xess = Upscaler::Xess;
+    expect(close(nominalScale(Xess, Mode::Quality, 0), 1 / 1.7) && close(nominalScale(Xess, Mode::Balanced, 0), 0.5)
+            && close(nominalScale(Xess, Mode::Performance, 0), 1 / 2.3) && close(nominalScale(Xess, Mode::UltraPerformance, 0), 1.0 / 3)
+            && close(nominalScale(Xess, Mode::Custom, 0.1f), 1.0 / 3),
+        "XeSS's modes keep Intel's render scales, 3x at most.");
+    for (const auto& [mode, quality] : {std::pair{Mode::Dlaa, XessQuality::NativeAa}, {Mode::Quality, XessQuality::Quality},
+             {Mode::Balanced, XessQuality::Balanced}, {Mode::Performance, XessQuality::Performance},
+             {Mode::UltraPerformance, XessQuality::UltraPerformance}})
+        for (const render_scale::Size output : {render_scale::Size{1280, 720}, {1920, 1080}, {2560, 1440}, {3440, 1440}, {3840, 2160}})
+        {
+            const auto render = planRenderSize({.upscaler = Xess, .mode = mode}, output, std::nullopt).render;
+            expect(xessQuality(mode == Mode::Dlaa ? output : render, output) == quality, "Each XeSS mode's size takes its own setting.");
+        }
+    // Quality takes inputs up to 1.7x: 3840 / 2246 is 1.71x.
+    expect(planRenderSize({.upscaler = Xess, .mode = Mode::Custom, .customRenderScale = 0.585f}, {3840, 2160}, std::nullopt).render
+                == render_scale::Size{2246, 1264} && xessQuality({2246, 1264}, {3840, 2160}) == XessQuality::Balanced,
+        "A Custom XeSS scale past a preset's ratio takes the next setting.");
     expect(nominalScale(Dlss, Mode::Custom, 0.8f) == 0.8f && nominalScale(Fsr, Mode::Custom, 0.1f) == Upscaling::MinRenderScale
             && nominalScale(Dlss, Mode::Custom, std::numeric_limits<float>::quiet_NaN()) == Upscaling{}.customRenderScale,
         "Custom uses its scale within the supported range.");
@@ -740,6 +758,17 @@ void renderSizeNeverAboveOutput()
     const auto full = planRenderSize({.mode = Mode::Custom, .customRenderScale = 1}, {1919, 1079}, std::nullopt).render;
     expect(fromDlss == render_scale::Size{1920, 1080} && full.width <= 1919 && full.height <= 1079,
         "The render size never exceeds the output size, rounded up or not.");
+}
+
+// The bloom targets are a quarter of the render size; past them the game's area would be cut off.
+void bloomAreaFitsItsTarget()
+{
+    using render_scale::Size;
+    expect(bloom_area::areaFor({1440, 810}) == bloom_area::GameArea, "A target larger than the game's area keeps it.");
+    expect(bloom_area::areaFor({984, 552}) == bloom_area::GameArea, "The smallest target that holds the game's area keeps it.");
+    expect(bloom_area::areaFor({720, 406}) == Size{180, 101}, "A smaller target is used whole.");
+    expect(bloom_area::areaFor({1290, 540}) == Size{246, 135}, "Each axis is limited on its own.");
+    expect(bloom_area::areaFor({}) == bloom_area::GameArea, "Before the first frame the game's area stays.");
 }
 
 // Custom asks DLSS for DLAA from 99%, Quality from 66%, Balanced from 58% and Performance from 50%.
@@ -1484,6 +1513,7 @@ int main()
         nominalSizeWithoutDlssSize();
         oddSizesRoundUpToEven();
         renderSizeNeverAboveOutput();
+        bloomAreaFitsItsTarget();
         customQualityFollowsScale();
         planKeptForOtherSettings();
         outputReferenceFollowsChosenResolution();

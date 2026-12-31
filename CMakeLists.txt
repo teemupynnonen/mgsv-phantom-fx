@@ -219,6 +219,18 @@ download_pinned("${FIDELITYFX_DIR}"
 set(FIDELITYFX_FILES "${FIDELITYFX_DIR}/bin/amd_fidelityfx_loader_dx12.dll" "${FIDELITYFX_DIR}/bin/amd_fidelityfx_upscaler_dx12.dll"
     "${FIDELITYFX_DIR}/bin/amd_fidelityfx_framegeneration_dx12.dll")
 
+# Intel XeSS SDK 3.0.2 for XeSS upscaling: the API headers and Intel's signed Direct3D 12 runtime, loaded at
+# run time; nothing is linked.
+set(XESS_COMMIT 8fe81bdbbaf00b3c1b733fd0d830c333dc84e6f0) # v3.0.2
+set(XESS_DIR "${CMAKE_BINARY_DIR}/_deps/xess-sdk")
+set(xess "intel/xess/${XESS_COMMIT}")
+download_pinned("${XESS_DIR}"
+    "${xess}/LICENSE.txt|LICENSE.txt|784be42c39a4a4d03cf85d88e15e59d75828fca773ce45b8dbfffbd7eaf208df"
+    "${xess}/inc/xess/xess.h|include/xess/xess.h|98dc435f5aed252d83a161fc1f86223f20c67eb863214fe3b5cb215a3f6e3319"
+    "${xess}/inc/xess/xess_d3d12.h|include/xess/xess_d3d12.h|a582a60c3e39ee6fd6aa4871e23082cfb5ec510f98a19fc04acf7a7edb2f6b6c"
+    "${xess}/bin/libxess.dll|bin/libxess.dll|251659dd84a3e84de67c886a4186e01f3eca49b00641906fe38bb6b807e5d5b7")
+set(XESS_FILES "${XESS_DIR}/bin/libxess.dll")
+
 add_library(ngx STATIC IMPORTED)
 set_target_properties(ngx PROPERTIES
     IMPORTED_LOCATION "${DLSS_SDK_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib"
@@ -344,12 +356,12 @@ include("${PHANTOM_FX_CORE_CMAKE_DIR}/phantom_shaders.cmake")
 
 # The add-on uses ReShade's ImGui through the overlay function table, so none is linked.
 add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/features/upscaling/upscaler.cpp src/features/upscaling/render_size_plan.cpp src/features/upscaling/frames.cpp src/features/upscaling/ui_fill_watch.cpp src/menu.cpp src/menu_budget.cpp src/fxui/fxui.cpp src/phantom_fx_settings.cpp ${PHANTOM_FX_FEATURES}
-    src/features/motion_blur/motion_blur.cpp src/features/upscaling/fxaa.cpp src/features/frame_rate/frame_rate.cpp src/render_scale.cpp src/ui_redirect.cpp src/resource_dump.cpp
+    src/features/motion_blur/motion_blur.cpp src/features/upscaling/fxaa.cpp src/features/upscaling/bloom_area.cpp src/features/frame_rate/frame_rate.cpp src/render_scale.cpp src/ui_redirect.cpp src/resource_dump.cpp
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
     src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
-    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
+    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/xess_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
     src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/radiance_denoiser.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
 add_dependencies(phantom_fx gi_kernels)
@@ -366,7 +378,7 @@ if(PHANTOM_FX_DEV_TOOLS)
 endif()
 target_include_directories(phantom_fx PRIVATE src "${GI_SHADER_DIR}")
 target_include_directories(phantom_fx SYSTEM PRIVATE "${RESHADE_DIR}/include" "${RESHADE_DIR}/imgui" "${STREAMLINE_DIR}/include" third_party
-    "${FIDELITYFX_DIR}")
+    "${FIDELITYFX_DIR}" "${XESS_DIR}/include")
 target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD d3d11 d3d12 dxgi d3dcompiler)
 target_compile_features(phantom_fx PRIVATE cxx_std_20)
 target_compile_definitions(phantom_fx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX ImTextureID=ImU64 PHANTOM_FX_VERSION="${PROJECT_VERSION}"
@@ -528,13 +540,13 @@ endif()
 # NGX loads the model DLLs, and the add-on Streamline and the FSR runtime, from the add-on's directory.
 add_custom_command(TARGET phantom_fx POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
-        ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} "$<TARGET_FILE_DIR:phantom_fx>"
+        ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} ${XESS_FILES} "$<TARGET_FILE_DIR:phantom_fx>"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" "$<TARGET_FILE_DIR:phantom_fx>/PhantomFX/D3D12/D3D12Core.dll"
 )
 
 # The add-on and its DLLs go beside mgsvtpp.exe; documentation and licenses into PhantomFX/.
 install(TARGETS phantom_fx RUNTIME DESTINATION . COMPONENT addon)
-install(FILES ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} DESTINATION . COMPONENT addon)
+install(FILES ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} ${XESS_FILES} DESTINATION . COMPONENT addon)
 install(FILES "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" DESTINATION PhantomFX/D3D12 COMPONENT addon)
 install(FILES "${AGILITY_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME Microsoft-Agility-SDK-LICENSE.txt COMPONENT addon)
 install(FILES README.md CHANGELOG.md LICENSE DESTINATION PhantomFX COMPONENT addon)
@@ -543,6 +555,7 @@ install(DIRECTORY assets/height-maps/ DESTINATION PhantomFX/assets/height-maps C
 install(FILES "${DLSS_SDK_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME NVIDIA-DLSS-LICENSE.txt COMPONENT addon)
 install(FILES "${STREAMLINE_DIR}/license.txt" DESTINATION PhantomFX RENAME NVIDIA-Streamline-LICENSE.txt COMPONENT addon)
 install(FILES "${FIDELITYFX_DIR}/license.md" DESTINATION PhantomFX RENAME AMD-FSR-SDK-LICENSE.txt COMPONENT addon)
+install(FILES "${XESS_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME Intel-XeSS-LICENSE.txt COMPONENT addon)
 install(FILES "${minhook_SOURCE_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME MinHook-LICENSE.txt COMPONENT addon)
 install(FILES "${nrd_SOURCE_DIR}/LICENSE.txt" DESTINATION PhantomFX RENAME NVIDIA-NRD-LICENSE.txt COMPONENT addon)
 install(FILES "${sharc_SOURCE_DIR}/License.md" DESTINATION PhantomFX RENAME NVIDIA-SHARC-LICENSE.txt COMPONENT addon)

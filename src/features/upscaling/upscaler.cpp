@@ -15,6 +15,7 @@
 #include "features/upscaling/render_size_plan.hpp"
 #include "features/upscaling/ui_fill_watch.hpp"
 #include "features/upscaling/upscaler_shaders.hpp"
+#include "features/upscaling/xess_upscaler.hpp"
 #include "game_constants.hpp"
 #include "game_loop.hpp"
 #include "log.hpp"
@@ -161,7 +162,7 @@ struct Ngx
 };
 
 // ---- Shared state ----
-std::filesystem::path dataDirectory; // The add-on's: the DLSS and FSR DLLs
+std::filesystem::path dataDirectory; // The add-on's: the DLSS, FSR and XeSS DLLs
 
 // What configure gave: the upscaler's settings and the diagnostics, and what a cost measurement
 // leaves out.
@@ -661,16 +662,18 @@ void initializeNgx()
 void initializeUpscaler(Upscaler upscaler)
 {
     if (upscaler == Upscaler::Fsr) fsr_upscaler::start(device.Get(), dataDirectory);
+    else if (upscaler == Upscaler::Xess) xess_upscaler::start(device.Get(), dataDirectory);
     else initializeNgx();
 }
 
-// The upscaler not chosen gives back its memory, and both do while upscaling is off. The comparison
+// The upscalers not chosen give back their memory, and all do while upscaling is off. The comparison
 // with FXAA keeps the chosen one for a quick switch.
 void releaseUnused(const Upscaling& wanted)
 {
     if (wanted.mode == Mode::Off || wanted.upscaler != Upscaler::Dlss) releaseFeature();
     if (wanted.mode == Mode::Off || wanted.upscaler != Upscaler::Dlss || !wanted.rayReconstruction) ray_reconstruction::release();
     if (wanted.mode == Mode::Off || wanted.upscaler != Upscaler::Fsr) fsr_upscaler::stop();
+    if (wanted.mode == Mode::Off || wanted.upscaler != Upscaler::Xess) xess_upscaler::stop();
 }
 
 // Ray Reconstruction runs for this frame: asked for, with DLSS, and with the guides the ray-traced
@@ -1238,7 +1241,7 @@ void stretchToUiTarget(const ui_redirect::Output& output)
     });
 }
 
-// After the depth of field and before the grading: the scene target's image into DLSS or FSR, and
+// After the depth of field and before the grading: the scene target's image into DLSS, FSR or XeSS, and
 // their output back over it (DLAA) or into the UI target, which the grading then draws on at the
 // output size.
 bool upscale(const FxaaPass& pass, const Frame& current)
@@ -1282,14 +1285,14 @@ bool upscale(const FxaaPass& pass, const Frame& current)
 
     ensurePipeline();
     initializeUpscaler(wanted.upscaler);
-    // FSR and Ray Reconstruction read their inputs and write their output through Direct3D 12. FSR takes
-    // linear colour, as DLSS does in its HDR mode on the float scene; Ray Reconstruction needs it. Linear
-    // colour needs more than 8 bits.
-    const bool fsr = wanted.upscaler == Upscaler::Fsr;
+    // FSR, XeSS and Ray Reconstruction read their inputs and write their output through Direct3D 12. FSR and
+    // XeSS take linear colour, as DLSS does in its HDR mode on the float scene; Ray Reconstruction needs it.
+    // Linear colour needs more than 8 bits.
+    const bool fsr = wanted.upscaler == Upscaler::Fsr, xess = wanted.upscaler == Upscaler::Xess;
     auto guides = reconstructionGuides(wanted, width, height);
     if (guides && !hdr::isSceneFloat()) guides.reset();
-    const bool shared = fsr || guides.has_value();
-    const bool linear = fsr || hdr::isSceneFloat();
+    const bool shared = fsr || xess || guides.has_value();
+    const bool linear = fsr || xess || hdr::isSceneFloat();
     ensureTarget(colorTarget, width, height, linear ? DXGI_FORMAT_R16G16B16A16_FLOAT : DXGI_FORMAT_R8G8B8A8_UNORM,
         "Creating the upscaler's colour texture", shared);
     ensureTarget(depthTarget, width, height, DXGI_FORMAT_R32_FLOAT, "Creating the upscaler's depth texture", shared || frameGeneration);
@@ -1400,6 +1403,21 @@ bool upscale(const FxaaPass& pass, const Frame& current)
             inputs.hdr = hdr::isSceneFloat();
             inputs.reset = reset;
             reset = fsr_upscaler::evaluate(inputs) || reset;
+        }
+        else if (xess)
+        {
+            xess_upscaler::Inputs inputs;
+            inputs.color = colorTarget.texture.Get();
+            inputs.depth = depthTarget.texture.Get();
+            inputs.motion = motionTarget.texture.Get();
+            inputs.history = surface.history.Get();
+            inputs.output = outputTarget.texture.Get();
+            inputs.jitter[0] = current.jitter[0];
+            inputs.jitter[1] = current.jitter[1];
+            inputs.quality = xessQuality(planned.render, planned.output);
+            inputs.hdr = hdr::isSceneFloat();
+            inputs.reset = reset;
+            reset = xess_upscaler::evaluate(inputs) || reset;
         }
         else if (!reconstructed)
         {
@@ -1719,6 +1737,7 @@ void detach() noexcept
     releaseNgx();
     ray_reconstruction::stop();
     fsr_upscaler::stop();
+    xess_upscaler::stop();
 
     {
         std::lock_guard hudlessLock(hudlessMutex);
@@ -1775,7 +1794,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         // mode, so the UI and GammaControl always agree on where the frame is.
         const bool drawing2D = ui_redirect::drawing2D(context);
         if (drawing2D) fillBeforeImmediateCall(context);
-        if (drawing2D && ui_redirect::draw2D(context, call, recordingJitter))
+        if (drawing2D && ui_redirect::draw2D(context, call, recordingJitter, replacing.load(std::memory_order_relaxed)))
         {
             // Without upscaling, the draw was made in place.
             if (ui_redirect::isUpscaling()) recordUiTargetUse(context);
@@ -1915,6 +1934,10 @@ void afterPostDraw(ID3D11DeviceContext* context) noexcept
     try
     {
         drawGradedScene(context, graded.Get());
+        // The game's 2D filters (water drops, chromatic aberration, radial blur) redraw the screen
+        // from a copy of the graded scene. Keep that copy at the output size too, in place of what
+        // the game copies at the render size, so they show the upscaled image under them.
+        ui_redirect::copySurface(context, ui_redirect::Surface::Copy, ui_redirect::Surface::Scene);
     }
     catch (...)
     {
@@ -2139,8 +2162,9 @@ Status status()
     result.supportedBuild = setup.supportedBuild;
     result.reconstructionAvailable = !reconstructionFailure;
     result.rayReconstruction = setup.upscaling.upscaler == Upscaler::Dlss && reconstructing;
-    result.upscalerName = setup.upscaling.upscaler == Upscaler::Fsr ? fsr_upscaler::name()
-                          : result.rayReconstruction                 ? "DLSS Ray Reconstruction"
+    result.upscalerName = setup.upscaling.upscaler == Upscaler::Fsr    ? fsr_upscaler::name()
+                          : setup.upscaling.upscaler == Upscaler::Xess ? xess_upscaler::name()
+                          : result.rayReconstruction                   ? "DLSS Ray Reconstruction"
                                                                      : "DLSS";
     result.failed = failed;
     result.failure = failure;

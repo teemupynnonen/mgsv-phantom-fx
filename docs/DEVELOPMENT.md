@@ -19,10 +19,11 @@ ReShade 6.8.0 add-on headers with the Dear ImGui header, and the nlohmann/json 3
 and checked by SHA-256. Frame generation needs the Streamline SDK 2.14.1, which only its release archive carries:
 the first configure downloads it once (about 280 MB, checked by SHA-256) and keeps the headers,
 license and x64 runtime files. FSR needs the AMD FSR SDK 2.3.0's API headers and AMD's signed
-Direct3D 12 DLLs, pinned by commit and checked by SHA-256 like the rest (about 66 MB). It also fetches NVIDIA NRD
+Direct3D 12 DLLs, pinned by commit and checked by SHA-256 like the rest (about 66 MB). XeSS needs the Intel XeSS SDK
+3.0.2's API headers and `libxess.dll`, pinned the same way (about 78 MB). It also fetches NVIDIA NRD
 v4.18.0 by commit, and the Direct3D 12 Agility SDK 1.620.1 from NuGet, checked by SHA-256. The add-on is
 written to `build/release/PhantomFX.addon64` together with `nvngx_dlss.dll`, `nvngx_dlssd.dll`, Streamline's `sl.*.dll`
-and `nvngx_dlssg.dll`, AMD's `amd_fidelityfx_*_dx12.dll`, and `PhantomFX/D3D12/D3D12Core.dll`.
+and `nvngx_dlssg.dll`, AMD's `amd_fidelityfx_*_dx12.dll`, Intel's `libxess.dll`, and `PhantomFX/D3D12/D3D12Core.dll`.
 It builds with `/W4 /WX`. The version comes from `project()` in `CMakeLists.txt`: it fills the
 add-on's version resource (`src/version.rc.in`), which ReShade shows and logs, and the first line
 of `PhantomFX.log`.
@@ -221,8 +222,9 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | `PhantomFX/assets/height-maps/terrains/afgh.dds`, `mafr.dds` | The ground relief's height atlases, one a map (`tools/terrain_height`) |
 | `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline and the frame generation model |
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
+| `libxess.dll` | Intel XeSS upscaling |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
-| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
+| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, Intel XeSS SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
 
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
@@ -281,7 +283,7 @@ what draws it, when that is the feature's own.
 
 | Folder | What draws it |
 | --- | --- |
-| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
+| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `xess_upscaler.*`: XeSS upscaling on Direct3D 12 (see "XeSS upscaling"). `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting. `bloom_area.*`: hook on the bloom filter, its working area at low render sizes |
 | `frame_generation/` | `presenter.*`: the game's stand-in swap chain, presented through Direct3D 12. `frame_generation.*`: DLSS Frame Generation, Streamline, its inputs and camera, Reflex. `fsr_frame_generation.*`: AMD's swap chain and its inputs |
 | `sun/` | Settings only: the sun size the soft and ray-traced shadows and the global illumination share |
 | `soft_shadows/` | Settings only: one switch for the sun's soft shadows, a mode of the sun light pass's shaders (`passes/sun_light_pass.*`), and the lamps' (`lamp_soft_shadows/`) |
@@ -1363,6 +1365,7 @@ the shaders' disassembly.
 | `0x1C54D0` | `PluginDeferredGeometry::PostExec`, `MakeVelocityBuffer`; velocity test at `0x1C558F` |
 | `0x2B75AC4`, `0x2B75AC8`, `0x2B75ACC` | Motion blur on, minimum shutter, amount (read by PreExec and Exec) |
 | `0x2155A0` | `GrPluginFxaa` Exec (vtable `0x2103220`, slot 8), hooked |
+| `0x30C8A0` | The bloom filter's Exec, hooked; its 246x138 area at `0x30D095`, `0x30D0A5`, `0x2120308`, `0x2120320` |
 | `0x2B79984` | FXAA on, cleared by lower post processing settings (read only by the FXAA Exec) |
 | `0x1C658E0` | Script binding `ChangeMainViewportSize`: an empty stub (`xor eax, eax; ret`) in this build |
 | `0x24BB40` | Applies the video-out settings: frame period and wait type from `framerate_control` |
@@ -1785,17 +1788,22 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
     are made apart from the other output-size targets, so this route makes only them: 41 MB at 4K
     (8 MB of it the bake's, unused here), where the full set would add 166 MB unused.
   - `Tonemap` (the grading): the output target is copied into the second target on the context, and
-    the grading reads it (slot 0) and writes the output target. The graded image is then stretched
-    back into the render-size scene target, which the game copies next for its 2D filters
-    (chromatic aberration, radial blur, water drops).
+    the grading reads it (slot 0) and writes the output target. The graded image is stretched back
+    into the render-size scene target, which the game copies next for its 2D filters (chromatic
+    aberration, radial blur, water drops), and also copied into the output-size second target:
+    redirected 2D filters sampling the game's render-size scene copy read that output-size copy
+    instead, so the image under them keeps the upscaled detail.
   - A draw with a `Draw2D` vertex shader bound (tracked per context from `bind_pipeline`) into the
     render-size scene target is made by the add-on on the output target instead, with viewports and
     scissors scaled by output / render and its own `cPSSystem` (`c1` and `c2` at the output size)
     in slot b0, then the game's bindings are restored and the game's draw is skipped. Slot b2 gets
     a copy of the game's `cPSScene`, made on the context before each such draw, with
     `m_viewportSize.xy` copied over from a buffer holding the output size (a partial copy into a
-    constant buffer, which Direct3D 11.1 drivers allow). A clear of the scene target from such a
-    context goes to the output target.
+    constant buffer, which Direct3D 11.1 drivers allow). A shader resource in slots 0 to 7 that
+    holds the render-size scene format and size, other than the bound target, is replaced by the
+    output-size copy while the draw runs; the game's bindings come back after it. Not with the upscaler
+    off or the FXAA comparison on, which leave that copy unfilled. A clear of the
+    scene target from such a context goes to the output target.
   - Only draws whose viewport covers the scene target are made there. As a save loads, the game
     builds the Mother Base emblem with `Draw2D` shaders in corners of the scene target (1024x1024,
     512x512 and 256x256 from 0,0, then 128x128 down to 8x8 in a row from 256,0) and reads it back
@@ -1888,6 +1896,15 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   testing the post processing dword, so DLSS has its pass at every setting. Off and the comparison
   give the pass back to the game's setting from the next frame. Checked on the title menu with post
   processing Low and DLAA: DLSS ran on every frame (before DLSS moved ahead of post processing).
+- **Bloom at low render sizes.** The bloom filter's Exec (`0x30C8A0`, slot in the vtable near `0x2120208`) reduces
+  the scene to targets a quarter of the render size, then again into a fixed 246x138 corner of them, where
+  `TonemapBrightpass`, `SSLensFlarePass1/2` and `blur_kawase` work; its last copy stretches the corner back
+  over the target. Below 984x552 the corner is larger than the target: it is cut off, and the last copy's
+  clamped sampling smears its edge over the right and bottom of the screen. `bloom_area.cpp` detours Exec and, when the
+  render size changes, writes the area that fits into the viewport's immediates (`0x30D095`, `0x30D0A5`) and the
+  constants made from it (`0x2120308`, `0x2120320`). Nothing else reads those but a start-up initialiser (`0x2028B88`,
+  the 69), done before the first frame. The blur's step is in the target's pixels, so bloom in a smaller area is
+  proportionally wider.
 - **Fallbacks.** Missing or mismatched FXAA bindings, sizes that differ, a frame recorded out of
   step, no FXAA pass, no plan yet or a render size the engine has not reached yet after a mode
   change leave the frame without DLSS and without FXAA (stretched into the UI target when
@@ -1904,8 +1921,6 @@ Not handled:
   wind have no motion vectors. None was seen to ghost in the tested scenes; a DLSS
   bias-current-colour mask drawn with the same vertex shaders would be the fix if one does.
 - The title screen's resets (see "Camera cuts"): only in its first 15 seconds, so left alone.
-- 2D filters that redraw the whole screen from the scene copy (chromatic aberration, radial blur)
-  read the render-size copy, so while one is on, the image under it has the render size.
 - Bloom and the lens flares start from the scene before DLSS, jitter included; at a quarter of its
   size it averages out.
 - The motion blur's velocity and depth exist only at the render size, and its bake point-samples
@@ -2015,6 +2030,21 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
+
+## XeSS upscaling
+
+With `upscaler=xess` in `PhantomFX.ini` Intel XeSS Super Resolution takes DLSS's place, on the route FSR takes
+(`src/features/upscaling/xess_upscaler.cpp`): the same shared textures, inputs, composite and sharpening.
+`libxess.dll` also offers Direct3D 11, but in a separate library for Intel GPUs only, so Direct3D 12 is used on
+every GPU. The DLL needs the Visual C++ Redistributable.
+
+- **Colour.** Linear, as for FSR. With the game's 8-bit scene XeSS gets `XESS_INIT_FLAG_LDR_INPUT_COLOR`; the exposure is 1.
+- **Camera and motion.** Reversed depth (`XESS_INIT_FLAG_INVERTED_DEPTH`); motion and jitter as for DLSS and FSR.
+- **History mask.** The forward surfaces' mask is XeSS's responsive pixel mask, which it clamps at 0.8. XeSS
+  takes a mask on every frame or none, so frames without one get an empty texture.
+- **Modes.** Intel's ratios: Quality 1.7x, Balanced 2x, Performance 2.3x, Ultra Performance 3x, and Native AA.
+  Custom stops at 3x. The quality setting follows the sizes (`upscaler::xessQuality`); XeSS is initialised again
+  when it, the output size or HDR changes.
 
 ## FSR frame generation
 
