@@ -95,9 +95,11 @@ std::atomic<bool> fullResolution{};
 // The clouds' drift (cloud_wind below): the distance travelled in metres, summed on the GPU from each draw's step.
 // A structured buffer of two float4s, [0].xy the distance.
 // The weather's wind at the cloud layer in metres a second (the sea's table, as the clouds follow the same wind), and its
-// direction: the layer's own is not in the game's constants, only an offset that stops with its clock.
-constexpr float CloudWindScale = 2;
-constexpr float WindDirectionX = 0.8f, WindDirectionZ = 0.6f;
+// direction: the game's cloud offset (cPSMaterial c5.zw) drifts towards (-0.530, 0.848), moving 1.7 times faster in rain
+// than in sun (23 against 13.5 m/s at normal time). The deck's cloud cells are wider than the game's, so its wind runs
+// faster to cross the sky at the game's pace: 30 m/s in sun to 70 in rain.
+constexpr float CloudWindScale = 5;
+constexpr float WindDirectionX = -0.530f, WindDirectionZ = 0.848f;
 // The game's clock at its normal pace, in game seconds per real second (measured: 587 in 29.4 s), what the wind's speed is
 // for; and the most the drift follows it, in times the real step, so a set clock does not fling the clouds across the sky.
 constexpr float NormalClockRate = 20, MostClockSpeedUp = 50, SecondsPerDay = 86400;
