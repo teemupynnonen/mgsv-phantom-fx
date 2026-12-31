@@ -151,6 +151,7 @@ std::atomic<bool> isOn{};
 bool hasFailed{};
 std::atomic<bool> drawn{}; // The add-on has drawn the clouds over the scene at least once since they were turned on
 bool cloudDrawSeen{}; // The main view's cloud draw came since its last dome draw (render thread only)
+std::atomic<bool> skyHasSun{true}; // The last sky draw had the sun's or moon's sprite: not fog or a sandstorm
 
 // The march at half the render size (ShaderSettings::scale): a quarter of the pixels, each for a 2 x 2 block, and then
 // clouds_composite.hlsl over the scene at full size. At full size the clouds cost 5 to 9 ms at 1080p, so that is the
@@ -592,7 +593,16 @@ void detach() noexcept
     isOn.store(false, std::memory_order_relaxed);
     drawn.store(false, std::memory_order_relaxed);
     cloudDrawSeen = false;
+    skyHasSun.store(true, std::memory_order_relaxed);
     hasFailed = false;
+}
+
+void note(const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
+{
+    if (call.indexed || call.count != 3 || !isOn.load(std::memory_order_relaxed)) return;
+
+    if (const auto* row = shader.row(); row && row->pass == game_shaders::GamePass::Sky)
+        skyHasSun.store(row->hasSprite, std::memory_order_relaxed);
 }
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
@@ -609,6 +619,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     {
         if (!isOn.load(std::memory_order_relaxed)) return false;
         if (!isMainView(context) || std::exchange(cloudDrawSeen, false)) return true;
+        // Fog draws the dome alone too, as the ACC does, but hides the clouds: the game's dome stays, without a deck or its shadow.
+        if (!skyHasSun.load(std::memory_order_relaxed))
+        {
+            shadowDrawn.store(false, std::memory_order_relaxed);
+            return false;
+        }
         // The main view's cloud draw did not come after the last dome: the ACC draws the dome alone (frame log, 2026-11-29), and
         // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. The game's cloud material is not
         // bound at this draw: without the physical sky the light is the one the world's last cloud draw kept (cloud_wind.cs.hlsl).

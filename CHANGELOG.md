@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Fog hides the clouds again.** In foggy weather, dark clouds showed in front of fog thick enough to hide the buildings beside
+  you; the sky there is now the game's own fog, and the hidden clouds no longer shade the ground.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

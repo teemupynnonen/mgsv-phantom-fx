@@ -4521,7 +4521,9 @@ game's clouds untouched.
   menu, photo mode or a frozen frame holds them, and 0% freezes them.
 - **The painted dome.** `tpp3dfw_constant_sky`, drawn just before the game's cloud draw, paints its own
   wisps of cloud; with the deck on, that draw is left out, or the sky showed two layers, the soft one
-  showing through the deck.
+  showing through the deck. Two skies draw the dome without a cloud draw after it. The ACC's gets the deck in
+  the dome's place. Fog's (`Sky_Draw_TppNoSky`, frame-14349, Mother Base) keeps the game's dome, with no deck
+  and no ground shadow: taken for the ACC, it had a dark deck in front of the fog.
 - **Mirrors.** The full-screen draw runs only when the viewport and the bound scene depth are the render
   target's own, single-sampled. A mirror's smaller camera keeps the game's dome draw, without depth, so a
   reflection does not show the main view's deck twice.
