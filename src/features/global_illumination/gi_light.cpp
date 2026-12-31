@@ -58,8 +58,8 @@ Light::Light(ID3D12Device* device, UINT width, UINT height, bool isPerRenderPixe
     cacheKeys = buffer(std::uint64_t{CacheCells} * 4, "Creating the light cache");
     cacheAdded = buffer(std::uint64_t{CacheCells} * 16, "Creating the light cache's new light");
     cacheLight = buffer(std::uint64_t{CacheCells} * 16, "Creating the light cache's light");
-    lightHits = buffer(std::uint64_t{rayCount} * 16, "Creating the light's hits to shade");
-    lightHitPixels = buffer(std::uint64_t{rayCount} * 4, "Creating the light's hits' pixels");
+    lightHits = buffer(std::uint64_t{rayCount} * LIGHT_HIT_QUEUES * 16, "Creating the light's hits to shade");
+    lightHitPixels = buffer(std::uint64_t{rayCount} * LIGHT_HIT_QUEUES * 4, "Creating the light's hits' pixels");
     foliageKeys = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's keys");
     foliageTouched = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 4, "Creating the foliage memory's ages");
     foliageAdded = buffer(std::uint64_t{GI_FOLIAGE_MEMORY_SLOTS} * 16, "Creating the foliage memory's new light");
@@ -103,8 +103,8 @@ void Light::describe(gi_d3d12::Descriptors& d, std::uint32_t parity) const
     d.outputBuffer(binding::LightCache_Keys, cacheKeys.Get(), 4, CacheCells);
     d.outputBuffer(binding::LightCache_Added, cacheAdded.Get(), 16, CacheCells);
     d.outputBuffer(binding::LightCache_Light, cacheLight.Get(), 16, CacheCells);
-    d.outputBuffer(binding::Light_Hits, lightHits.Get(), 16, rayCount);
-    d.outputBuffer(binding::Light_HitPixels, lightHitPixels.Get(), 4, rayCount);
+    d.outputBuffer(binding::Light_Hits, lightHits.Get(), 16, std::uint64_t{rayCount} * LIGHT_HIT_QUEUES);
+    d.outputBuffer(binding::Light_HitPixels, lightHitPixels.Get(), 4, std::uint64_t{rayCount} * LIGHT_HIT_QUEUES);
     d.outputTexture(binding::Light_LastViewZ, viewZ[last].Get(), DXGI_FORMAT_R32_FLOAT);
     d.outputBuffer(binding::FoliageMemory_Keys, foliageKeys.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
     d.outputBuffer(binding::FoliageMemory_Touched, foliageTouched.Get(), 4, GI_FOLIAGE_MEMORY_SLOTS);
@@ -162,7 +162,8 @@ void Light::record(gi_d3d12::Recorder& r, std::uint32_t parity, const gi_denoise
     r.dispatch(Kernel::TraceLight, groups(lightWidth, 8), groups(lightHeight, 8));
     if (alongsideRays) alongsideRays();
     r.barrier();
-    r.indirect(Kernel::ShadeLightHits, GI_COUNTER_SHADED_HITS, 64);
+    // One queue after the other: both may write the same light pixel.
+    for (std::uint32_t queue = 0; queue < LIGHT_HIT_QUEUES; ++queue) r.indirect(Kernel::ShadeLightHits, GI_COUNTER_SHADED_HITS + queue, 64, {queue});
     r.dispatch(Kernel::LearnAlbedo, groups(std::uint64_t{groups(lightWidth, 16)} * groups(lightHeight, 16), 64));
     r.barrier();
 

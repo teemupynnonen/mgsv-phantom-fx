@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Bounce light keeps the graphics card busier with more than one ray.** A pixel's second ray hit is now lit together with the other pixels', as its first already was, instead of holding up its neighbours. It is meant to help most at a **Ray count** of 4 without DLSS Ray Reconstruction, and on foliage; how the light is worked out does not change.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

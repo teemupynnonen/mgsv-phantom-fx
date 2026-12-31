@@ -2503,6 +2503,12 @@ illumination", "The cache"): their numbers and the functions they name (`HashGri
    48.4 ms. At 1280x720 (DLSS Performance) on an older baseline it was 2.60 to 2.04 ms. Splitting the phase first
    on the same frame: the bounces were 0.70 ms of it and the hits' shadow rays 0.60 ms, and taking more hits from the
    cache (its reach from 4 cells to 1) saved 0.05 ms, as each wave still waited for its slowest hit.
+   A light pixel's second hit to light afresh goes the same way (2026-12-31), in a queue of its own
+   (`LIGHT_HIT_QUEUES`), lit by a second `ShadeLightHits` after the first: a queue holds one hit a light pixel at most,
+   so no two threads write one. Hits past those are lit in place. It serves a **Ray count** of 2 or 4 without Ray
+   Reconstruction, and foliage's doubled rays. Not timed yet on SHaRC; a version on the old cache read about 0.55 ms
+   less at 4 rays (Intel Arc B390, 1440x900), but its queues miscounted where a wave's pixels were at different hits,
+   so that number does not hold.
 
 ## HDR
 

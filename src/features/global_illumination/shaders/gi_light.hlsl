@@ -40,7 +40,7 @@ RWTexture2D<float4> g_Light_Noisy[2] : register(u10);       // u10, u11: NRD's I
 RWTexture2D<float4> g_Light_Denoised[2] : register(u12);    // u12, u13: NRD's OUT_DIFF_SH0 and SH1
 RWTexture2D<float4> g_Light_Partial : register(u14);        // The rays' light: rgb; w their hit distance
 RWTexture2D<uint2> g_Light_Path : register(u15);            // x the light's direction (packNormal); y the luminance it weighs (asuint)
-// The first hits TraceLight hands to ShadeLightHits (GI_COUNTER_SHADED_HITS), a light pixel's worth of room: the hit
+// The hits TraceLight hands to ShadeLightHits (GI_COUNTER_SHADED_HITS), a light pixel's worth of room a queue: the hit
 // (PackVisibility), and its light pixel's index (LIGHT_HIT_PIXEL_BITS) and the pixel's rays less one.
 RWStructuredBuffer<float4> g_Light_Hits : register(u37);
 RWStructuredBuffer<uint> g_Light_HitPixels : register(u38);
@@ -254,19 +254,29 @@ float3 ShadeLightHit(HitVisibility visibility, inout Random random)
     return light + throughput * (bounce.hit ? BounceHitLight(bounce, bounceDirection, random) : SkyRadiance(bounceDirection));
 }
 
-// A slot of g_Light_Hits for each lane that asks, one counter add a wave. The lanes are counted before the first lane's
-// branch: inside it, it is the only lane.
-uint AppendLightHit()
+// A slot of g_Light_Hits in `queue` for each lane that asks, one counter add a wave and queue. A wave's lanes can ask for
+// different queues, so each queue counts its own. The lanes are counted before the first lane's branch: inside it, it is
+// the only lane.
+uint AppendLightHit(uint queue)
 {
-    uint count = WaveActiveCountBits(true), first = 0;
-    if (WaveIsFirstLane()) InterlockedAdd(g_Counters[GI_COUNTER_SHADED_HITS], count, first);
-    return WaveReadLaneFirst(first) + WavePrefixCountBits(true);
+    uint slot = 0;
+    [unroll]
+    for (uint each = 0; each < LIGHT_HIT_QUEUES; ++each)
+    {
+        bool isAsked = queue == each;
+        uint count = WaveActiveCountBits(isAsked), before = WavePrefixCountBits(isAsked), first = 0;
+        if (WaveIsFirstLane() && count > 0u) InterlockedAdd(g_Counters[GI_COUNTER_SHADED_HITS + each], count, first);
+        first = WaveReadLaneFirst(first);
+        if (isAsked) slot = each * g_Frame.lightLayout.z + first + before;
+    }
+
+    return slot;
 }
 
 // A light pixel's rays (the ray quality, 1, 2 or 4, twice on foliage). Where a ray gets away, or its hit takes its cell's
-// light, its light is known here. The first hit to light afresh is handed to ShadeLightHits, which runs those of every light
-// pixel in full waves: about two thirds of the light pixels hit nothing near, and a wave that lit its few hits here ran its
-// shadow rays and bounce with the rest of its lanes idle. A light pixel's later hits (foliage's second ray) are lit here
+// light, its light is known here. The first hits to light afresh, one a queue, are handed to ShadeLightHits, which runs those
+// of every light pixel in full waves: about two thirds of the light pixels hit nothing near, and a wave that lit its few hits
+// here ran its shadow rays and bounce with the rest of its lanes idle. A light pixel's hits past the queues are lit here
 // (ShadeLightHit). Their light is averaged; their directions, weighed by it, give the denoiser's spherical harmonics
 // (shorter than 1 where the rays' light spreads).
 [numthreads(8, 8, 1)]
@@ -298,7 +308,7 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
     float3 total = 0.0f, weightedDirection = 0.0f, firstDirection = 0.0f;
     float totalLuminance = 0.0f, totalDistance = 0.0f;
     uint lightIndex = did.x + did.y * LightSize().x;
-    bool isHandedOff = false;
+    uint handedOff = 0;
     for (uint ray = 0; ray < rays; ++ray)
     {
         float3 direction = MirrorAboveSurface(mapToCosineHemisphere(random.rand2(), normal), surface.normal);
@@ -348,12 +358,12 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
             }
 
             totalDistance += hit.distance;
-            if (!isHandedOff)
+            if (handedOff < LIGHT_HIT_QUEUES)
             {
-                uint slot = AppendLightHit();
+                uint slot = AppendLightHit(handedOff);
                 g_Light_Hits[slot] = PackVisibility(visibility);
                 g_Light_HitPixels[slot] = lightIndex | ((rays - 1u) << LIGHT_HIT_PIXEL_BITS);
-                isHandedOff = true;
+                ++handedOff;
                 continue;
             }
 
@@ -369,24 +379,26 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
     // The self-lit meshes' light on the pixel's own surface, which its rays would rarely meet.
     total += rays * SampledEmitterLight(world, normal, origin, surfaceTolerance, random);
 
-    // ShadeLightHits weighs the handed-off ray's direction against these rays'.
+    // ShadeLightHits weighs the handed-off rays' directions against these rays'.
     g_Light_Partial[did] = float4(total / rays, totalDistance / rays);
     g_Light_Path[did] = uint2(packNormal(totalLuminance > 0.0f ? weightedDirection / totalLuminance : firstDirection), asuint(totalLuminance));
 }
 
-// The first hits TraceLight handed off, lit afresh (ShadeLightHit), each added to its light pixel's light and direction. A light
-// pixel hands off one hit at most, so nothing else writes its light here.
+// A queue (g_Dispatch.x) of the hits TraceLight handed off, lit afresh (ShadeLightHit), each added to its light pixel's light
+// and direction. A light pixel has one hit a queue at most, so nothing else writes its light here.
 [numthreads(64, 1, 1)]
 void ShadeLightHits(uint did : SV_DispatchThreadID)
 {
-    if (did >= g_Counters[GI_COUNTER_SHADED_HITS]) return;
+    uint queue = g_Dispatch.x;
+    if (did >= g_Counters[GI_COUNTER_SHADED_HITS + queue]) return;
 
-    uint packed = g_Light_HitPixels[did];
+    uint slot = queue * g_Frame.lightLayout.z + did;
+    uint packed = g_Light_HitPixels[slot];
     uint lightIndex = packed & ((1u << LIGHT_HIT_PIXEL_BITS) - 1u);
     uint rays = (packed >> LIGHT_HIT_PIXEL_BITS) + 1u;
     uint2 lightPixel = uint2(lightIndex % LightSize().x, lightIndex / LightSize().x);
-    HitVisibility visibility = UnpackVisibility(g_Light_Hits[did]);
-    Random random = MakeRandom(lightIndex ^ 0x7F4A7C15u, g_FrameIndex);
+    HitVisibility visibility = UnpackVisibility(g_Light_Hits[slot]);
+    Random random = MakeRandom(lightIndex ^ 0x7F4A7C15u ^ (queue * 0x9E3779B9u), g_FrameIndex);
     float3 light = ShadeLightHit(visibility, random);
 
     float4 partial = g_Light_Partial[lightPixel];
@@ -394,7 +406,10 @@ void ShadeLightHits(uint did : SV_DispatchThreadID)
     uint2 path = g_Light_Path[lightPixel];
     float rayLuminance = luminance(light), otherLuminance = asfloat(path.y);
     if (rayLuminance > 0.0f)
-        g_Light_Path[lightPixel].x = packNormal((otherLuminance * unpackNormal(path.x) + rayLuminance * visibility.direction) / (otherLuminance + rayLuminance));
+    {
+        float weight = otherLuminance + rayLuminance;
+        g_Light_Path[lightPixel] = uint2(packNormal((otherLuminance * unpackNormal(path.x) + rayLuminance * visibility.direction) / weight), asuint(weight));
+    }
 }
 
 // Teaches each mesh its mean albedo from the screen: a ray from the camera finds which mesh a pixel

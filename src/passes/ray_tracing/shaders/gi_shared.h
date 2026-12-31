@@ -87,7 +87,8 @@ struct float4x4 { float m[16]; }; // Rows, applied as dot(row, v), as the engine
 #define GI_PROBE_LIGHT_RAYS 64u
 
 // Counters in the counter buffer.
-#define GI_COUNTER_SHADED_HITS    0u // First hits TraceLight hands to ShadeLightHits, one a light pixel at most
+#define GI_COUNTER_SHADED_HITS    0u // Hits TraceLight hands to ShadeLightHits, a counter for each of LIGHT_HIT_QUEUES
+#define LIGHT_HIT_QUEUES          2u // A light pixel's first hit goes in the first, its second in the next: one a queue at most
 // Diagnostics, read back with the output's statistics.
 #define GI_COUNTER_HITS           6u // The light's rays that hit something
 #define GI_COUNTER_NEAR_HITS      7u // The light's rays that hit something within 25 cm

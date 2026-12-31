@@ -61,7 +61,7 @@ private:
     gi_d3d12::ComPtr<ID3D12Resource> cacheKeys, cacheAdded, cacheLight;
     std::optional<std::array<float, 3>> lastEye, pendingEye;
     bool emptiesCache{};
-    // The first hits TraceLight hands to ShadeLightHits, a light pixel's worth: the hits and their light pixels.
+    // The hits TraceLight hands to ShadeLightHits, a light pixel's worth a queue: the hits and their light pixels.
     gi_d3d12::ComPtr<ID3D12Resource> lightHits, lightHitPixels;
     // The foliage memory (gi_light.hlsl, "Foliage's light by world position").
     gi_d3d12::ComPtr<ID3D12Resource> foliageKeys, foliageTouched, foliageAdded, foliageLight;
