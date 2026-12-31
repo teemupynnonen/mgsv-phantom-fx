@@ -230,10 +230,9 @@ CPack packages only the `addon` component, so SDK headers, static libraries, tes
 and local settings are left out. ReShade is installed separately by the player.
 
 You run `.github/workflows/release.yml` by hand on GitHub (Actions > Release > Run workflow, on master) to do this there: it builds, runs the tests and
-`tools/automation/check_release.py`, and packages the ZIP and its `.sha256`. The version is the one in `CMakeLists.txt`. By default it also tags master's current
-commit `vX.Y.Z` with it and makes the release from the ZIP and notes, a draft unless **publish** is ticked. The version must be new, and `CHANGELOG.md` must already have its `## X.Y.Z` section. `tools/release/release_notes.py` writes the notes from
-`tools/release/release_notes_template.md` (2.0.0's layout) with the section's new features as "What's new"; finish the draft by hand (a
-"Settings change" line, the contributors), then publish it. Tick **build_only** to only build and test the ZIP, with no tag or release; the ZIP is then the run's artifact.
+`tools/automation/check_release.py`, and packages the ZIP and its `.sha256`. The version is the one in `CMakeLists.txt`. Create and push the tag `vX.Y.Z` on
+master's current commit by hand first; the run requires it and makes the release from the ZIP and checksum, a draft unless **publish** is ticked. It writes
+no release notes: write them in the draft on GitHub before publishing it. Tick **build_only** to only build and test the ZIP, with no release; the ZIP is then the run's artifact.
 
 ## Sources
 
