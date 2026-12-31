@@ -695,6 +695,11 @@ void modeMaths()
             && close(nominalScale(Fsr, Mode::Performance, 0), 0.5) && close(nominalScale(Fsr, Mode::UltraPerformance, 0), 1.0 / 3)
             && nominalScale(Fsr, Mode::Dlaa, 0.5f) == 1,
         "FSR's modes keep AMD's render scales.");
+    constexpr auto Anr = Upscaler::Anr;
+    expect(close(nominalScale(Anr, Mode::Quality, 0), 2.0 / 3) && close(nominalScale(Anr, Mode::Balanced, 0), 1 / 1.7)
+            && close(nominalScale(Anr, Mode::Performance, 0), 0.5) && close(nominalScale(Anr, Mode::UltraPerformance, 0), 1.0 / 3)
+            && nominalScale(Anr, Mode::Dlaa, 0.5f) == 1 && close(nominalScale(Anr, Mode::Custom, 0.1f), 1.0 / 3),
+        "ANR's modes keep Apex's render scales, 3x at most.");
     expect(nominalScale(Dlss, Mode::Custom, 0.8f) == 0.8f && nominalScale(Fsr, Mode::Custom, 0.1f) == Upscaling::MinRenderScale
             && nominalScale(Dlss, Mode::Custom, std::numeric_limits<float>::quiet_NaN()) == Upscaling{}.customRenderScale,
         "Custom uses its scale within the supported range.");

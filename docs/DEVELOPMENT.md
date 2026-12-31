@@ -281,7 +281,7 @@ what draws it, when that is the feature's own.
 
 | Folder | What draws it |
 | --- | --- |
-| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
+| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `anr_upscaler.*`: ANR upscaling on Direct3D 12 (see "ANR upscaling"). `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
 | `frame_generation/` | `presenter.*`: the game's stand-in swap chain, presented through Direct3D 12. `frame_generation.*`: DLSS Frame Generation, Streamline, its inputs and camera, Reflex. `fsr_frame_generation.*`: AMD's swap chain and its inputs |
 | `sun/` | Settings only: the sun size the soft and ray-traced shadows and the global illumination share |
 | `soft_shadows/` | Settings only: one switch for the sun's soft shadows, a mode of the sun light pass's shaders (`passes/sun_light_pass.*`), and the lamps' (`lamp_soft_shadows/`) |
@@ -2015,6 +2015,24 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
+
+## ANR upscaling
+
+With `upscaler=anr` in `PhantomFX.ini` Apex Neural Rendering's Super Resolution takes DLSS's place, on the route FSR takes
+(`src/features/upscaling/anr_upscaler.cpp`): the same shared textures, inputs, composite and sharpening. The build puts
+ANR SDK 0.2.0's runtime and Super Resolution models in `PhantomFX/ANR`; the release package leaves them out until Apex
+publishes a licence.
+
+- **Colour.** Linear and always flagged HDR, as ANR takes colour without the flag for display-encoded; the exposure is a
+  1x1 texture holding 1, or ANR would measure its own.
+- **Camera and motion.** Reversed depth, near and far planes; motion and jitter as for DLSS and FSR.
+- **History mask.** The forward surfaces' mask goes in as the reactive mask. ANR's header calls that input "accepted for
+  drop-in compatibility", so it may do nothing.
+- **Modes.** FSR's ratios; Custom stops at 3x. The feature is made for the render and output sizes; a new one starts a
+  new history.
+- **Path.** ANR picks how it runs by GPU (`path_table.json`): the log and the overlay's status line name it. Its Direct3D 12
+  paths need Shader Model 6.10 (Agility SDK 1.621), which this device, on the system's runtime, does not have; ANR
+  then goes through Vulkan.
 
 ## FSR frame generation
 

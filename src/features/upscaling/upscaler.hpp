@@ -9,7 +9,7 @@
 #include <filesystem>
 #include <string>
 
-// NVIDIA DLSS or AMD FSR (fsr_upscaler.hpp) after Fox Engine's depth of field and before its grading,
+// NVIDIA DLSS, AMD FSR (fsr_upscaler.hpp) or Apex's ANR (anr_upscaler.hpp) after Fox Engine's depth of field and before its grading,
 // in place of its FXAA, at native resolution (DLAA) or upscaling from a lower render size
 // (render_scale.hpp, ui_redirect.hpp); docs/DEVELOPMENT.md ("What the add-on changes") describes how.
 // The ReShade add-on (addon.cpp) forwards the game's Direct3D calls, with native objects. Command
@@ -21,7 +21,7 @@ struct Status
     bool supportedBuild{}, failed{}, running{}, fxaaRecognised{}, upscalingAvailable{};
     // DLSS Ray Reconstruction has not failed this session; the last frame was Ray Reconstruction's.
     bool reconstructionAvailable{}, rayReconstruction{};
-    std::string upscalerName; // "DLSS", "DLSS Ray Reconstruction", or "FSR" with its version ("FSR 3.1.5") once it ran
+    std::string upscalerName; // "DLSS", "DLSS Ray Reconstruction", "FSR" with its version ("FSR 3.1.5") or "ANR" with its path once it ran
     std::string failure, lastFallback;
     unsigned renderWidth{}, renderHeight{}, outputWidth{}, outputHeight{};
     std::uint64_t evaluations{}, fallbacks{}, resets{};
@@ -30,11 +30,11 @@ struct Status
 };
 
 // ---- Setup ----
-// `directory` is the add-on's, which holds the DLSS and FSR DLLs.
+// `directory` is the add-on's, which holds the DLSS and FSR DLLs and ANR's folder.
 void initialize(const std::filesystem::path& directory) noexcept;
 // Applies at once. On an unsupported game build upscaling stays off.
 void configure(const Configuration& configuration) noexcept;
-// DLSS or FSR replaces the game's FXAA: on, on a supported build, not failed or left out.
+// The upscaler replaces the game's FXAA: on, on a supported build, not failed or left out.
 bool replaces() noexcept;
 // The game's device and immediate context; NGX receives `ngxContext`, ReShade's wrapper where there
 // is one, so other add-ons can follow the evaluation.

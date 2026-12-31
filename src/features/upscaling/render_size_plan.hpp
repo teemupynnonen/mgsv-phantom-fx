@@ -31,7 +31,7 @@ struct RenderSizePlan
 // The quality DLSS is created with for a mode; Custom's follows its scale.
 DlssQuality dlssQuality(Mode mode, float scale);
 // DLSS's own optimal render size (`dlssOptimal`, from NGX) for its preset modes, the nominal scale for
-// Custom, FSR and without one. Odd sizes are rounded up to even, as the engine rounds its own
+// Custom, FSR, ANR and without one. Odd sizes are rounded up to even, as the engine rounds its own
 // (0x2496A0), up to the output size.
 RenderSizePlan planRenderSize(const Upscaling& wanted, render_scale::Size output, std::optional<render_scale::Size> dlssOptimal);
 // The size the upscaler outputs and the UI draws at: the engine's chosen resolution when it has one

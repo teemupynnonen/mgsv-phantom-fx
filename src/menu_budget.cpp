@@ -368,7 +368,7 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
     const auto upscalerFeature = infoOf<Upscaling>();
     add({.id = upscalerFeature.menuId, .name = upscalerFeature.name, .tech = upscaler::label(wanted.upscaling.upscaler), .section = at(upscalerFeature.section),
             .state = upscaling, .message = upscalerMessage(status, wanted.upscaling)},
-        {{Pass::UpscalerInputs, "Motion vectors and inputs"}, {Pass::Upscaler, "DLSS or FSR"}, {Pass::UpscalerOutput, "Sharpening and output"}});
+        {{Pass::UpscalerInputs, "Motion vectors and inputs"}, {Pass::Upscaler, "DLSS, FSR or ANR"}, {Pass::UpscalerOutput, "Sharpening and output"}});
 
     // Sun and lamp light is one line with a choice in place of a switch. Traced light that cannot run says what
     // the shadows do instead.

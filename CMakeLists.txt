@@ -219,6 +219,27 @@ download_pinned("${FIDELITYFX_DIR}"
 set(FIDELITYFX_FILES "${FIDELITYFX_DIR}/bin/amd_fidelityfx_loader_dx12.dll" "${FIDELITYFX_DIR}/bin/amd_fidelityfx_upscaler_dx12.dll"
     "${FIDELITYFX_DIR}/bin/amd_fidelityfx_framegeneration_dx12.dll")
 
+# Apex Neural Rendering SDK 0.2.0 for ANR upscaling: the C API headers and the signed runtime with its Super Resolution
+# models, loaded at run time; nothing is linked. Its licence is not published yet, so install() leaves it out.
+set(ANR_VERSION 0.2.0)
+set(ANR_NAME "anr-sdk-windows-x64-${ANR_VERSION}")
+set(ANR_DIR "${CMAKE_BINARY_DIR}/_deps/${ANR_NAME}")
+if(NOT EXISTS "${ANR_DIR}/bin/anr.dll")
+    set(archive "${CMAKE_BINARY_DIR}/_deps/${ANR_NAME}.zip")
+    message(STATUS "Downloading the ANR SDK ${ANR_VERSION}")
+    file(DOWNLOAD "https://github.com/apex-compute/ANR/releases/download/v${ANR_VERSION}/${ANR_NAME}.zip"
+        "${archive}" EXPECTED_HASH SHA256=133fb21666cba908aeea554005a0463a582e08c9dd7ca56679d7294549d30451 TLS_VERIFY ON STATUS status)
+    list(GET status 0 code)
+    if(NOT code EQUAL 0)
+        message(FATAL_ERROR "Could not download the ANR SDK: ${status}")
+    endif()
+    # Without the frame generation and Ray Reconstruction models, which nothing here runs.
+    file(ARCHIVE_EXTRACT INPUT "${archive}" DESTINATION "${CMAKE_BINARY_DIR}/_deps" PATTERNS "${ANR_NAME}/include/*"
+        "${ANR_NAME}/bin/anr.dll" "${ANR_NAME}/bin/*.json" "${ANR_NAME}/bin/adapters/*" "${ANR_NAME}/bin/bridge/*"
+        "${ANR_NAME}/bin/kernels*" "${ANR_NAME}/bin/programs/sr-*")
+    file(REMOVE "${archive}")
+endif()
+
 add_library(ngx STATIC IMPORTED)
 set_target_properties(ngx PROPERTIES
     IMPORTED_LOCATION "${DLSS_SDK_DIR}/lib/Windows_x86_64/x64/nvsdk_ngx_s.lib"
@@ -349,7 +370,7 @@ add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/fea
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
     src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
-    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
+    src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/anr_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
     src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/radiance_denoiser.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
 add_dependencies(phantom_fx gi_kernels)
@@ -366,7 +387,7 @@ if(PHANTOM_FX_DEV_TOOLS)
 endif()
 target_include_directories(phantom_fx PRIVATE src "${GI_SHADER_DIR}")
 target_include_directories(phantom_fx SYSTEM PRIVATE "${RESHADE_DIR}/include" "${RESHADE_DIR}/imgui" "${STREAMLINE_DIR}/include" third_party
-    "${FIDELITYFX_DIR}")
+    "${FIDELITYFX_DIR}" "${ANR_DIR}/include")
 target_link_libraries(phantom_fx PRIVATE phantom_fx_core minhook ngx NRD d3d11 d3d12 dxgi d3dcompiler)
 target_compile_features(phantom_fx PRIVATE cxx_std_20)
 target_compile_definitions(phantom_fx PRIVATE WIN32_LEAN_AND_MEAN NOMINMAX ImTextureID=ImU64 PHANTOM_FX_VERSION="${PROJECT_VERSION}"
@@ -530,6 +551,7 @@ add_custom_command(TARGET phantom_fx POST_BUILD
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different
         ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} "$<TARGET_FILE_DIR:phantom_fx>"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" "$<TARGET_FILE_DIR:phantom_fx>/PhantomFX/D3D12/D3D12Core.dll"
+    COMMAND "${CMAKE_COMMAND}" -E copy_directory "${ANR_DIR}/bin" "$<TARGET_FILE_DIR:phantom_fx>/PhantomFX/ANR"
 )
 
 # The add-on and its DLLs go beside mgsvtpp.exe; documentation and licenses into PhantomFX/.

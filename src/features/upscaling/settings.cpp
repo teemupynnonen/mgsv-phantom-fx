@@ -14,7 +14,8 @@ using upscaler::Upscaler;
 
 constexpr Upscaling Defaults{};
 
-constexpr SettingChoice Upscalers[]{{static_cast<int>(Upscaler::Dlss), "DLSS", "dlss"}, {static_cast<int>(Upscaler::Fsr), "FSR", "fsr"}};
+constexpr SettingChoice Upscalers[]{{static_cast<int>(Upscaler::Dlss), "DLSS", "dlss"}, {static_cast<int>(Upscaler::Fsr), "FSR", "fsr"},
+    {static_cast<int>(Upscaler::Anr), "ANR", "anr"}};
 
 constexpr SettingChoice modeChoice(Mode mode, const char* label, std::string_view iniKey)
 {
@@ -30,8 +31,8 @@ constexpr SettingChoice DlssModes[]{
     modeChoice(Mode::UltraPerformance, "Ultra Performance", "ultra_performance"),
     modeChoice(Mode::Custom, "Custom", "custom"),
 };
-// FSR calls its native mode Native AA.
-constexpr SettingChoice FsrModes[]{
+// FSR and ANR call their native mode Native AA.
+constexpr SettingChoice NativeAaModes[]{
     modeChoice(Mode::Off, "Off (game FXAA)", "off"),
     modeChoice(Mode::Dlaa, "Native AA", "dlaa"),
     modeChoice(Mode::Quality, "Quality", "quality"),
@@ -60,7 +61,7 @@ constexpr SettingChoice ReconstructionPresets[]{
 
 std::span<const SettingChoice> modesFor(Upscaler upscaler)
 {
-    return upscaler == Upscaler::Fsr ? std::span<const SettingChoice>(FsrModes) : std::span<const SettingChoice>(DlssModes);
+    return upscaler == Upscaler::Dlss ? std::span<const SettingChoice>(DlssModes) : std::span<const SettingChoice>(NativeAaModes);
 }
 
 template<class E> std::string_view labelIn(std::span<const SettingChoice> choices, E value)
@@ -75,9 +76,10 @@ void describe(Upscaling& upscaling, SettingVisitor& visit)
     visit.feature({.menuId = "upscaler",
         .section = Section::Image,
         .name = "Upscaler",
-        .tip = "NVIDIA DLSS needs an NVIDIA RTX GPU. AMD FSR runs on any GPU: FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 on the rest.",
+        .tip = "NVIDIA DLSS needs an NVIDIA RTX GPU. AMD FSR runs on any GPU: FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 on the rest. "
+               "Apex Neural Rendering (ANR) is new and experimental, for recent NVIDIA, AMD and Intel GPUs.",
         .summary = "Replaces the game's FXAA anti-aliasing.",
-        .keywords = "DLSS FSR DLAA native AA mode quality balanced performance preset ray reconstruction sharpening texture detail bias render scale"});
+        .keywords = "DLSS FSR ANR Apex Neural Rendering DLAA native AA mode quality balanced performance preset ray reconstruction sharpening texture detail bias render scale"});
     visit.choice(upscaling.upscaler, {.iniKey = "upscaler", .label = "Upscaler", .choices = Upscalers});
     visit.choice(upscaling.mode,
         {.iniKey = "mode",
@@ -168,12 +170,15 @@ float nominalScale(Upscaler upscaler, Mode mode, float customScale)
     switch (mode)
     {
     case Mode::Quality: return 2.0f / 3.0f;
-    // AMD's Balanced divides by 1.7.
-    case Mode::Balanced: return upscaler == Upscaler::Fsr ? 1.0f / 1.7f : 0.58f;
+    // AMD's and Apex's Balanced divides by 1.7.
+    case Mode::Balanced: return upscaler == Upscaler::Dlss ? 0.58f : 1.0f / 1.7f;
     case Mode::Performance: return 0.5f;
     case Mode::UltraPerformance: return 1.0f / 3.0f;
     case Mode::Custom:
-        return std::isfinite(customScale) ? std::clamp(customScale, Upscaling::MinRenderScale, Upscaling::MaxRenderScale) : Defaults.customRenderScale;
+        // ANR upscales 3x at most.
+        return std::isfinite(customScale)
+            ? std::clamp(customScale, upscaler == Upscaler::Anr ? 1.0f / 3.0f : Upscaling::MinRenderScale, Upscaling::MaxRenderScale)
+            : Defaults.customRenderScale;
     default: return 1.0f;
     }
 }

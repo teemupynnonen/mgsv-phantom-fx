@@ -44,6 +44,7 @@ More comparisons: [Previews](docs/PREVIEWS.md)
 - **DLSS and DLAA:** NVIDIA's upscaler, or anti-aliasing at native resolution.
 - **DLSS Ray Reconstruction:** denoises the ray-traced lighting while it upscales.
 - **FSR:** AMD's upscaler and Native AA for any GPU. FSR 4 on Radeon RX 7000 and 9000, FSR 3.1 elsewhere.
+- **ANR (experimental):** Apex Neural Rendering's upscaler and Native AA for recent NVIDIA, AMD and Intel GPUs.
 - **Frame generation:** DLSS Frame Generation from 2x to 6x on RTX 40 and 50, with NVIDIA Reflex, or FSR frame
   generation at 2x on any GPU.
 - **Unlocked frame rate:** lifts the game's 60 fps cap.
