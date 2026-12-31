@@ -46,6 +46,7 @@ render_scale::Size written = GameArea;
 
 void write(render_scale::Size area) noexcept
 {
+    written = {}; // A write that fails part way is tried again at any size
     auto* image = game_code::image();
     const auto width = std::bit_cast<std::array<unsigned char, 4>>(area.width), height = std::bit_cast<std::array<unsigned char, 4>>(area.height);
     if (game_code::patch(image + ViewportWidth, width) && game_code::patch(image + ViewportHeight, height)

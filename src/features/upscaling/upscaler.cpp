@@ -1775,7 +1775,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         // mode, so the UI and GammaControl always agree on where the frame is.
         const bool drawing2D = ui_redirect::drawing2D(context);
         if (drawing2D) fillBeforeImmediateCall(context);
-        if (drawing2D && ui_redirect::draw2D(context, call, recordingJitter))
+        if (drawing2D && ui_redirect::draw2D(context, call, recordingJitter, replacing.load(std::memory_order_relaxed)))
         {
             // Without upscaling, the draw was made in place.
             if (ui_redirect::isUpscaling()) recordUiTargetUse(context);

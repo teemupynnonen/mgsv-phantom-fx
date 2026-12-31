@@ -13,6 +13,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace phantom_fx::ui_redirect
@@ -919,7 +920,7 @@ bool drawDepthTestedInPlace(ID3D11DeviceContext* context, const DrawCall& call, 
     return true;
 }
 
-bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter) noexcept
+bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter, bool gradedCopy) noexcept
 {
     try
     {
@@ -946,7 +947,8 @@ bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jit
         const auto output = currentTargets();
         if (!output) return false;
 
-        const OutputSceneCopy sceneInputs(context, *output, views[0].Get());
+        std::optional<OutputSceneCopy> sceneInputs;
+        if (gradedCopy) sceneInputs.emplace(context, *output, views[0].Get());
         const bool testsDepth = depth && depthState(context).DepthEnable;
         const auto shift = testsDepth ? jitter() : std::array<float, 2>{};
 

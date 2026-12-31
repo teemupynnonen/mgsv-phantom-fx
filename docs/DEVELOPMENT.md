@@ -1799,7 +1799,8 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
     `m_viewportSize.xy` copied over from a buffer holding the output size (a partial copy into a
     constant buffer, which Direct3D 11.1 drivers allow). A shader resource in slots 0 to 7 that
     holds the render-size scene format and size, other than the bound target, is replaced by the
-    output-size copy while the draw runs; the game's bindings come back after it. A clear of the
+    output-size copy while the draw runs; the game's bindings come back after it. Not with the upscaler
+    off or the FXAA comparison on, which leave that copy unfilled. A clear of the
     scene target from such a context goes to the output target.
   - Only draws whose viewport covers the scene target are made there. As a save loads, the game
     builds the Mother Base emblem with `Draw2D` shaders in corners of the scene target (1024x1024,

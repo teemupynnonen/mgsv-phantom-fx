@@ -743,7 +743,6 @@ void renderSizeNeverAboveOutput()
         "The render size never exceeds the output size, rounded up or not.");
 }
 
-// Custom asks DLSS for DLAA from 99%, Quality from 66%, Balanced from 58% and Performance from 50%.
 // The bloom targets are a quarter of the render size; past them the game's area would be cut off.
 void bloomAreaFitsItsTarget()
 {
@@ -755,6 +754,7 @@ void bloomAreaFitsItsTarget()
     expect(bloom_area::areaFor({}) == bloom_area::GameArea, "Before the first frame the game's area stays.");
 }
 
+// Custom asks DLSS for DLAA from 99%, Quality from 66%, Balanced from 58% and Performance from 50%.
 void customQualityFollowsScale()
 {
     using enum DlssQuality;
