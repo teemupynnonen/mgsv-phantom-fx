@@ -486,12 +486,12 @@ UpscalerGuides upscalerGuides(ID3D11DeviceContext* immediate, UINT width, UINT h
     const auto seaDepth = sea::surfaceDepth(width, height);
 
     std::lock_guard lock(resourceMutex);
-    const bool hasSurfaces = std::exchange(hasReflected, false);
+    const bool reflectedSurfaces = std::exchange(hasReflected, false);
     if (!upscalerGuideShader || !depthTarget.texture.texture || depthTarget.texture.width != width || depthTarget.texture.height != height) return {};
 
     if (normals || hitDistance)
     {
-        if (!hasSurfaces || !normals || !hitDistance) return {};
+        if (!reflectedSurfaces || !normals || !hitDistance) return {};
 
         ID3D11ShaderResourceView* inputs[]{normalTarget.texture.view.Get(), weightTarget.texture.view.Get(), reflection.view.Get()};
         ID3D11UnorderedAccessView* outputs[]{depthTarget.texture.access.Get(), normals, hitDistance};
@@ -505,14 +505,14 @@ UpscalerGuides upscalerGuides(ID3D11DeviceContext* immediate, UINT width, UINT h
     }
 
     const bool hasSea = seaDepth != nullptr && sceneDepth != nullptr;
-    if (!hasSurfaces && !hasSea) return {};
+    if (!reflectedSurfaces && !hasSea) return {};
     if (!weightTarget.texture.texture || weightTarget.texture.width != width || weightTarget.texture.height != height) return {};
 
     if (historyMask.width != width || historyMask.height != height)
         historyMask = makeComputeTexture(device.Get(), width, height, DXGI_FORMAT_R8_UNORM, "Creating the upscalers' forward-surface mask", SharedWithD3D12);
 
     GuideParameters parameters{};
-    parameters.hasSurfaces = hasSurfaces ? 1u : 0u;
+    parameters.hasSurfaces = reflectedSurfaces ? 1u : 0u;
     parameters.hasSea = hasSea ? 1u : 0u;
     if (FAILED(write(immediate, upscalerGuideParameters.Get(), parameters))) return {};
 
