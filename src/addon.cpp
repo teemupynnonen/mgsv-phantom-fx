@@ -34,6 +34,7 @@
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/model_parallax/model_parallax.hpp"
+#include "features/upscaling/bloom_area.hpp"
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
@@ -738,6 +739,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     MH_Initialize();
     log(motion_blur::hook());
     log(fxaa::hook());
+    log(bloom_area::hook());
     log(frame_rate::hook());
     log(render_scale::hook());
     log(photo_mode::hook());

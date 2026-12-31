@@ -3,6 +3,7 @@
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/lamp_contact_shadows/lamp_contact_shadows_shaders.hpp"
 #include "features/motion_blur/motion_blur.hpp"
+#include "features/upscaling/bloom_area.hpp"
 #include "features/upscaling/frames.hpp"
 #include "features/upscaling/render_size_plan.hpp"
 #include "features/upscaling/ui_fill_watch.hpp"
@@ -743,6 +744,17 @@ void renderSizeNeverAboveOutput()
 }
 
 // Custom asks DLSS for DLAA from 99%, Quality from 66%, Balanced from 58% and Performance from 50%.
+// The bloom targets are a quarter of the render size; past them the game's area would be cut off.
+void bloomAreaFitsItsTarget()
+{
+    using render_scale::Size;
+    expect(bloom_area::areaFor({1440, 810}) == bloom_area::GameArea, "A target larger than the game's area keeps it.");
+    expect(bloom_area::areaFor({984, 552}) == bloom_area::GameArea, "The smallest target that holds the game's area keeps it.");
+    expect(bloom_area::areaFor({720, 406}) == Size{180, 101}, "A smaller target is used whole.");
+    expect(bloom_area::areaFor({1290, 540}) == Size{246, 135}, "Each axis is limited on its own.");
+    expect(bloom_area::areaFor({}) == bloom_area::GameArea, "Before the first frame the game's area stays.");
+}
+
 void customQualityFollowsScale()
 {
     using enum DlssQuality;
@@ -1484,6 +1496,7 @@ int main()
         nominalSizeWithoutDlssSize();
         oddSizesRoundUpToEven();
         renderSizeNeverAboveOutput();
+        bloomAreaFitsItsTarget();
         customQualityFollowsScale();
         planKeptForOtherSettings();
         outputReferenceFollowsChosenResolution();

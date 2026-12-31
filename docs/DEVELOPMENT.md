@@ -281,7 +281,7 @@ what draws it, when that is the feature's own.
 
 | Folder | What draws it |
 | --- | --- |
-| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
+| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting. `bloom_area.*`: hook on the bloom filter, its working area at low render sizes |
 | `frame_generation/` | `presenter.*`: the game's stand-in swap chain, presented through Direct3D 12. `frame_generation.*`: DLSS Frame Generation, Streamline, its inputs and camera, Reflex. `fsr_frame_generation.*`: AMD's swap chain and its inputs |
 | `sun/` | Settings only: the sun size the soft and ray-traced shadows and the global illumination share |
 | `soft_shadows/` | Settings only: one switch for the sun's soft shadows, a mode of the sun light pass's shaders (`passes/sun_light_pass.*`), and the lamps' (`lamp_soft_shadows/`) |
@@ -1363,6 +1363,7 @@ the shaders' disassembly.
 | `0x1C54D0` | `PluginDeferredGeometry::PostExec`, `MakeVelocityBuffer`; velocity test at `0x1C558F` |
 | `0x2B75AC4`, `0x2B75AC8`, `0x2B75ACC` | Motion blur on, minimum shutter, amount (read by PreExec and Exec) |
 | `0x2155A0` | `GrPluginFxaa` Exec (vtable `0x2103220`, slot 8), hooked |
+| `0x30C8A0` | The bloom filter's Exec, hooked; its 246x138 area at `0x30D095`, `0x30D0A5`, `0x2120308`, `0x2120320` |
 | `0x2B79984` | FXAA on, cleared by lower post processing settings (read only by the FXAA Exec) |
 | `0x1C658E0` | Script binding `ChangeMainViewportSize`: an empty stub (`xor eax, eax; ret`) in this build |
 | `0x24BB40` | Applies the video-out settings: frame period and wait type from `framerate_control` |
@@ -1892,6 +1893,15 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   testing the post processing dword, so DLSS has its pass at every setting. Off and the comparison
   give the pass back to the game's setting from the next frame. Checked on the title menu with post
   processing Low and DLAA: DLSS ran on every frame (before DLSS moved ahead of post processing).
+- **Bloom at low render sizes.** The bloom filter's Exec (`0x30C8A0`, slot in the vtable near `0x2120208`) reduces
+  the scene to targets a quarter of the render size, then again into a fixed 246x138 corner of them, where
+  `TonemapBrightpass`, `SSLensFlarePass1/2` and `blur_kawase` work; its last copy stretches the corner back
+  over the target. Below 984x552 the corner is larger than the target: it is cut off, and the last copy's
+  clamped sampling smears its edge over the right and bottom of the screen. `bloom_area.cpp` detours Exec and, when the
+  render size changes, writes the area that fits into the viewport's immediates (`0x30D095`, `0x30D0A5`) and the
+  constants made from it (`0x2120308`, `0x2120320`). Nothing else reads those but a start-up initialiser (`0x2028B88`,
+  the 69), done before the first frame. The blur's step is in the target's pixels, so bloom in a smaller area is
+  proportionally wider.
 - **Fallbacks.** Missing or mismatched FXAA bindings, sizes that differ, a frame recorded out of
   step, no FXAA pass, no plan yet or a render size the engine has not reached yet after a mode
   change leave the frame without DLSS and without FXAA (stretched into the UI target when
