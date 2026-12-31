@@ -19,10 +19,11 @@ ReShade 6.8.0 add-on headers with the Dear ImGui header, and the nlohmann/json 3
 and checked by SHA-256. Frame generation needs the Streamline SDK 2.14.1, which only its release archive carries:
 the first configure downloads it once (about 280 MB, checked by SHA-256) and keeps the headers,
 license and x64 runtime files. FSR needs the AMD FSR SDK 2.3.0's API headers and AMD's signed
-Direct3D 12 DLLs, pinned by commit and checked by SHA-256 like the rest (about 66 MB). It also fetches NVIDIA NRD
+Direct3D 12 DLLs, pinned by commit and checked by SHA-256 like the rest (about 66 MB). XeSS needs the Intel XeSS SDK
+3.0.2's API headers and `libxess.dll`, pinned the same way (about 78 MB). It also fetches NVIDIA NRD
 v4.18.0 by commit, and the Direct3D 12 Agility SDK 1.620.1 from NuGet, checked by SHA-256. The add-on is
 written to `build/release/PhantomFX.addon64` together with `nvngx_dlss.dll`, `nvngx_dlssd.dll`, Streamline's `sl.*.dll`
-and `nvngx_dlssg.dll`, AMD's `amd_fidelityfx_*_dx12.dll`, and `PhantomFX/D3D12/D3D12Core.dll`.
+and `nvngx_dlssg.dll`, AMD's `amd_fidelityfx_*_dx12.dll`, Intel's `libxess.dll`, and `PhantomFX/D3D12/D3D12Core.dll`.
 It builds with `/W4 /WX`. The version comes from `project()` in `CMakeLists.txt`: it fills the
 add-on's version resource (`src/version.rc.in`), which ReShade shows and logs, and the first line
 of `PhantomFX.log`.
@@ -221,8 +222,9 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | `PhantomFX/assets/height-maps/terrains/afgh.dds`, `mafr.dds` | The ground relief's height atlases, one a map (`tools/terrain_height`) |
 | `sl.interposer.dll`, `sl.common.dll`, `sl.dlss_g.dll`, `sl.reflex.dll`, `sl.pcl.dll`, `nvngx_dlssg.dll` | NVIDIA Streamline and the frame generation model |
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
+| `libxess.dll` | Intel XeSS upscaling |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
-| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
+| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, Intel XeSS SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
 
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
@@ -281,7 +283,7 @@ what draws it, when that is the feature's own.
 
 | Folder | What draws it |
 | --- | --- |
-| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
+| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `xess_upscaler.*`: XeSS upscaling on Direct3D 12 (see "XeSS upscaling"). `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
 | `frame_generation/` | `presenter.*`: the game's stand-in swap chain, presented through Direct3D 12. `frame_generation.*`: DLSS Frame Generation, Streamline, its inputs and camera, Reflex. `fsr_frame_generation.*`: AMD's swap chain and its inputs |
 | `sun/` | Settings only: the sun size the soft and ray-traced shadows and the global illumination share |
 | `soft_shadows/` | Settings only: one switch for the sun's soft shadows, a mode of the sun light pass's shaders (`passes/sun_light_pass.*`), and the lamps' (`lamp_soft_shadows/`) |
@@ -2015,6 +2017,21 @@ add-on (1.7.1). FSR runs on Direct3D 12 only.
 - **Modes.** AMD's ratios: Quality 1.5x, Balanced 1.7x, Performance 2x, Ultra Performance 3x, and
   Native AA in place of DLAA. The FSR context is made for the render and output sizes and HDR; a new
   one starts a new history. The upscaler not chosen frees its memory, and both do with upscaling off.
+
+## XeSS upscaling
+
+With `upscaler=xess` in `PhantomFX.ini` Intel XeSS Super Resolution takes DLSS's place, on the route FSR takes
+(`src/features/upscaling/xess_upscaler.cpp`): the same shared textures, inputs, composite and sharpening.
+`libxess.dll` also offers Direct3D 11, but in a separate library for Intel GPUs only, so Direct3D 12 is used on
+every GPU. The DLL needs the Visual C++ Redistributable.
+
+- **Colour.** Linear, as for FSR. With the game's 8-bit scene XeSS gets `XESS_INIT_FLAG_LDR_INPUT_COLOR`; the exposure is 1.
+- **Camera and motion.** Reversed depth (`XESS_INIT_FLAG_INVERTED_DEPTH`); motion and jitter as for DLSS and FSR.
+- **History mask.** The forward surfaces' mask is XeSS's responsive pixel mask, which it clamps at 0.8. XeSS
+  takes a mask on every frame or none, so frames without one get an empty texture.
+- **Modes.** Intel's ratios: Quality 1.7x, Balanced 2x, Performance 2.3x, Ultra Performance 3x, and Native AA.
+  Custom stops at 3x. The quality setting follows the sizes (`upscaler::xessQuality`); XeSS is initialised again
+  when it, the output size or HDR changes.
 
 ## FSR frame generation
 

@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- **Intel XeSS joins DLSS and FSR.** XeSS is a third **Upscaler** choice, with Native AA and its own quality modes, for
+  any recent GPU and best on Intel Arc. It adds `libxess.dll` beside the add-on.
 - **Fog hides the clouds again.** In foggy weather, dark clouds showed in front of fog thick enough to hide the buildings beside
   you; the sky there is now the game's own fog, and the hidden clouds no longer shade the ground.
 - **Clouds drift at the game's own pace, faster in rain.** They moved several times slower than the game's clouds, most visibly in rain; they now cross the sky as the game's own clouds do, in the game's wind direction, and faster in rain than in any other weather.
