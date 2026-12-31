@@ -4492,6 +4492,19 @@ game's clouds untouched.
   then brings the history over the scene at full size with the game's blend: each pixel blends its four
   nearest, leaving out any whose cloud begins behind this pixel's own surface, so a ridge keeps a sharp edge.
   At full size the clouds cost 5 to 9 ms at a 1080p render on Ultra.
+- **One pixel in four a frame** (Low and Medium at half size; `g_cloudInterleave` 2). After Horizon Zero Dawn's one in
+  sixteen: the march draws a target half as wide and high again, a different pixel of each 2 x 2 each frame
+  (`CloudInterleaveOffset`), and `clouds_resolve.hlsl` keeps the other three from the history, clamped to the range of the
+  3 x 3 marched around them. A marched pixel takes `1 - 0.9^4` of the new frame, so it settles in the time it did. A
+  pixel without a history (a turn's leading edge) blends the marched ones around it. High, Ultra and Full resolution
+  march every pixel.
+- **Edges against the sky.** A pixel covered by a surface marched to nothing, and that clear pixel bled into the sky beside
+  it through the history, its neighbourhood clamp and the composite's blend: an outline along every edge, plainest with one
+  pixel in four. A covered pixel with open sky within two of the march's target's pixels now marches on past its surface, when that
+  surface is nearer than the layer (`isNearSky`), and the composite hides the cloud behind the surface as before.
+- **The light's lookups.** The group is the same at every height (`CloudGroup`), so the lookups straight up reuse the
+  sample's own, and so does the one 120 m towards the sun, a hundredth of a group away. Past half the ray's light
+  the light is read every four lit steps, not two.
 - **The light.** With Physical sky on, the clouds take its sun and sky (its parameters at `t18`, read through
   `atmosphere::skyParametersView`): a texel of its own (`CloudSunTexel`) holds the sunlight through the air
   down to the deck's middle (2 km), so a cloud reddens with the sky at dusk, and the sky's mean light lights
@@ -4507,7 +4520,7 @@ game's clouds untouched.
   its centre snapped to a texel so it does not shimmer; 32 steps from the layer's base towards the sun read
   the same density's bulk (`coarse`), and the transmittance is floored at 0.3: a cloud's shadow is never black, the sky's
   light still reaches. The menu's Ground shadow (0 to 150%) scales the optical depth. The map is drawn once
-  a frame just before the cloud draw. It is shared with Direct3D 12 (`SharedWithD3D12`) and read by the
+  a frame just before the cloud draw, only while the ray-traced scene runs, as nothing else reads it. It is shared with Direct3D 12 (`SharedWithD3D12`) and read by the
   ray-traced sun's shadows (`CloudShadowAt`, `gi_common.hlsli`, used by `gi_shadow.hlsl`) and path
   tracing's sun (`gi_hit_light.hlsli`). While the rays carry it, the sun pass leaves the game's own cloud
   texture (`t4`) out (`g_ownCloudShadow`), so the ground is not shaded twice; without rays the game's own

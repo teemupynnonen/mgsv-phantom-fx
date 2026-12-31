@@ -18,15 +18,26 @@ Texture2D<float4> History : register(t21);  // The resolved clouds of the frame 
 // Last frame's [0] m_scene[4], [1] m_scene[5], [2..4] m_scene[8..10]; [5].x 1 once it holds a frame.
 StructuredBuffer<float4> ViewHistory : register(t22);
 
-// cCloudSettings (cloud_density.hlsli), still bound: only its scale, the render's pixels across one of the march's.
+// cCloudSettings (cloud_density.hlsli), still bound: its frame, its scale (the render's pixels across one of the clouds') and its interleave.
 cbuffer cCloudSettings : register(b7)
 {
     float4 g_cloudSettings[2];
     float g_cloudSettingsTail;
     float LowScale;
+    float g_cloudSkyOnly;
+    float Interleave; // The clouds' pixels across one of the march's: 2 when a frame marched one in four (cloud_density.hlsli)
 };
 // How much of this frame a pixel takes: about the last ten frames make the cloud.
 static const float Blend = 0.1;
+// The same for a pixel marched every fourth frame: 1 - 0.9^4, so it settles in the same time.
+static const float InterleavedBlend = 0.344;
+
+// CloudInterleaveOffset (cloud_density.hlsli): which pixel of each 2 x 2 this frame marched.
+int2 MarchedOffset()
+{
+    static const int2 Turns[4] = {int2(0, 0), int2(1, 1), int2(1, 0), int2(0, 1)};
+    return Interleave > 1.5 ? Turns[(uint)g_cloudSettings[1].w % 4] : int2(0, 0);
+}
 
 float3 RayOf(float2 pixel)
 {
@@ -36,13 +47,22 @@ float3 RayOf(float2 pixel)
 
 float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position) : SV_Target
 {
-    int2 at = int2(position.xy);
+    int2 pixel = int2(position.xy);
+    int2 at = uint2(pixel) / (uint)Interleave;
     float4 now = Current.Load(int3(at, 0));
+    const bool isMarched = all(pixel == at * (int)Interleave + MarchedOffset());
+    // Without a history to stand in for a pixel not marched, the marched ones around it do.
+    if (!isMarched)
+    {
+        float2 size;
+        Current.GetDimensions(size.x, size.y);
+        now = Current.SampleLevel(LinearClamp, ((pixel - MarchedOffset()) / Interleave + 0.5) / size, 0);
+    }
     if (ViewHistory[5].x < 0.5) return now;
 
     // The neighbourhood's range: a history outside it is a cloud that moved or a view that changed, and is pulled back into it
     // rather than left to smear.
-    float4 low = now, high = now;
+    float4 low = Current.Load(int3(at, 0)), high = low;
     [unroll] for (int k = 0; k < 9; ++k)
     {
         if (k == 4) continue;
@@ -59,5 +79,7 @@ float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOOR
     if (any(lastUV < 0) || any(lastUV > 1)) return now;
 
     float4 before = clamp(History.SampleLevel(LinearClamp, lastUV, 0), low, high);
-    return lerp(before, now, Blend);
+    if (!isMarched) return before;
+
+    return lerp(before, now, Interleave > 1.5 ? InterleavedBlend : Blend);
 }

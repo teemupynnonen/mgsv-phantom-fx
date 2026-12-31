@@ -38,6 +38,8 @@ static const float DomeMoonLight = 6;
 static const float StopTransmittance = 0.05;
 // How many lit steps share one reading of the light (the march's loop, below).
 static const int LightEvery = 2;
+// The same once half the ray's light is taken: what lies deeper shows half as much, so its light is read half as often.
+static const int DeepLightEvery = 4;
 // The fine steps inside a cloud, in coarse steps, and how many go on past its edge (two coarse steps' worth). A quarter kept a hard
 // cloud's dense core from turning into a halftone; skygl's soft clouds have no such core, and half is enough for them.
 static const float FineStep = 0.5;
@@ -116,12 +118,15 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     float2 pixel = position.xy; // In the render's own pixels
     float domeAlpha = 1;
     float sceneDistance = 1e9;
+    bool isNearSky = false; // Open sky within reach of the pixels that read this one
     if (world.w < -0.5)
     {
         // The add-on's full-screen draw (clouds.cpp): the ray from the camera's own matrices, and how far the
         // nearest surface is. m_scene[4..7] is the projection, [8..10] the view's axes in the world.
         const float scale = g_cloudScale;
-        pixel = floor(position.xy) * scale + scale * 0.5;
+        // The march's own pixel: with one in four marched a frame, this frame's of the 2 x 2 (clouds_resolve.hlsl keeps the rest).
+        const int2 marched = int2(position.xy) * (int)g_cloudInterleave + CloudInterleaveOffset(g_cloudFrame, g_cloudInterleave);
+        pixel = marched * scale + scale * 0.5;
         float2 ndc = float2(pixel.x / m_renderInfo.x * 2 - 1, 1 - pixel.y / m_renderInfo.y * 2);
         float3 viewRay = m_scene[8].xyz * (ndc.x / m_scene[4].x) + m_scene[9].xyz * (ndc.y / m_scene[5].y) + m_scene[10].xyz;
         ray = normalize(viewRay);
@@ -130,12 +135,17 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         if (g_cloudSkyOnly > 0.5) ray = normalize(ray + float3(0, SkyParameters.Load(int3(SkyFogShapeTexel, 0, 0)).w, 0));
         // The farthest of the block's surfaces: the march reaches behind every one of them, and the composite leaves out what lies
         // behind its own pixel's.
-        int2 corner = int2(floor(position.xy) * scale);
+        int2 corner = marched * (int)scale;
         int last = (int)scale - 1; // At full size the block is the pixel alone
         float depth = min(min(SceneDepth.Load(int3(corner, 0)).x, SceneDepth.Load(int3(corner + int2(last, 0), 0)).x),
             min(SceneDepth.Load(int3(corner + int2(0, last), 0)).x, SceneDepth.Load(int3(corner + int2(last, last), 0)).x));
         // Reversed depth: sky is exactly 0, every surface a small positive value.
         sceneDistance = depth > 0 ? m_scene[6].w / (depth - m_scene[6].z) * length(viewRay) : 1e9;
+        // One and two of the target's pixels out: as far as the history's neighbourhood and the composite's blend reach.
+        const int apart = (int)(scale * g_cloudInterleave);
+        const int2 bounds = int2(m_renderInfo.xy) - 1;
+        [unroll] for (int k = 0; k < 25; ++k)
+            isNearSky = isNearSky || SceneDepth.Load(int3(clamp(corner + (int2(k % 5, k / 5) - 2) * apart, 0, bounds), 0)).x <= 0;
     }
     else
     {
@@ -173,6 +183,9 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
     }
     // To the layer's own exit, not a fixed 12 km: at a grazing angle the chord through the layer is hundreds of kilometres, and cutting
     // it at 12 left the bottom of the deck unmarched, a hard-edged band of bare sky above the horizon.
+    // Beside open sky, a surface in front of the whole layer does not stop the march: a covered pixel left clear bled into the sky
+    // around it, an outline along every edge. The composite still hides the cloud behind the surface.
+    if (isNearSky && sceneDistance < tEnter) sceneDistance = 1e9;
     tExit = min(min(tExit, tEnter + FarReach), sceneDistance);
     float span = tExit - tEnter;
     float farFade = 1 - smoothstep(60000, 150000, tEnter);
@@ -245,7 +258,7 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
         int fineLeft = 0; // fine steps left before going back to coarse ones
         // The light last read (towards the sun, from above, and the overcast's deck above), and how many lit steps ago.
         float lightDepth = 0, lightAbove = 0, lightAbove2 = 0;
-        int lightAge = LightEvery;
+        int lightAge = DeepLightEvery;
         for (int i = 0; i < steps * 2 && t < tExit; ++i)
         {
             float3 level = eye + ray * t;
@@ -253,7 +266,8 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             // What one sample stands for: its pixel across (about a milliradian), and far out the step along, where steps are hundreds
             // of metres and the jitter alone would pick a different bit of the noise for each pixel.
             float footprint = max(t * 0.001, stepLength * FineStep * smoothstep(10000, 60000, t));
-            float density = saturate(CloudDensity(where, windXZ, wind, baseCover, footprint) * 4) * farFade * smoothstep(30, 250, t);
+            const float group = CloudGroup(where, windXZ);
+            float density = saturate(CloudDensityIn(group, where, wind, baseCover, footprint) * 4) * farFade * smoothstep(30, 250, t);
             peak = max(peak, density);
             // Every pixel's steps landed at the same depths, so a cloud's slabs read as rings around it. Each step's length varies by
             // its own turn of the dither, which breaks the rings into the same fine noise the jitter already makes.
@@ -272,19 +286,19 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
             fineLeft = density > 0.004 ? FineSteps : fineLeft - 1;
             if (density <= 0.004)
             {
-                lightAge = LightEvery; // Out of the cloud: the next one is lit afresh, not with this one's light
+                lightAge = DeepLightEvery; // Out of the cloud: the next one is lit afresh, not with this one's light
                 continue;
             }
             // The light towards the sun and from above, every LightEvery lit steps: its lookups reach 120 m to 5.5 km out, and the fine
             // steps are tens of metres apart, so the step after reads nearly the same light. Every step, these seven or eight lookups
             // were most of the clouds' cost, and more so with skygl's thinner clouds, which a ray goes deeper into.
-            if (lightAge >= LightEvery)
+            if (lightAge >= (transmittance > 0.5 ? LightEvery : DeepLightEvery))
             {
                 lightAge = 0;
                 // Towards the sun in world space, through the bulk of the same density: four steps lengthening to ~5.5 km.
                 // The billows' own shadows: one full-detail lookup 120 m towards the sun. The coarse steps below start 175 m out and see
                 // only the bulk, so every billow on a lit side was lit alike and the cloud read as one flat white shape.
-                float billow = saturate(CloudDensity(Curved(level + towardsSun * 120, eye), windXZ, wind, baseCover, footprint) * 4);
+                float billow = saturate(CloudDensityIn(group, Curved(level + towardsSun * 120, eye), wind, baseCover, footprint) * 4);
                 float depth = billow * 240 * SelfShadow, reach = 0;
                 [unroll] for (int k = 0; k < 4; ++k)
                 {
@@ -296,12 +310,12 @@ CloudOut main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCO
                 lightDepth = depth * Extinction;
                 // The sky's light comes from above: what lies over a point shades it, so a cloud's underside and the folds inside it
                 // go grey-blue while its tops stay bright. Two bulk lookups straight up.
-                lightAbove = saturate(CloudDensity(Curved(level + float3(0, 200, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 400
-                    + saturate(CloudDensity(Curved(level + float3(0, 700, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 600;
+                lightAbove = saturate(CloudDensityIn(group, Curved(level + float3(0, 200, 0), eye), wind, baseCover, max(footprint, 200), true) * 4) * 400
+                    + saturate(CloudDensityIn(group, Curved(level + float3(0, 700, 0), eye), wind, baseCover, max(footprint, 200), true) * 4) * 600;
                 // Under an overcast the deck above is kilometres thick and takes most of the sky's light everywhere, not only under a
                 // billow: a rain cloud's base is an even dark grey.
                 lightAbove2 = Overcast(baseCover) > 0
-                    ? saturate(CloudDensity(Curved(level + float3(0, 1800, 0), eye), windXZ, wind, baseCover, max(footprint, 200), true) * 4) * 1500
+                    ? saturate(CloudDensityIn(group, Curved(level + float3(0, 1800, 0), eye), wind, baseCover, max(footprint, 200), true) * 4) * 1500
                     : 0;
             }
             ++lightAge;

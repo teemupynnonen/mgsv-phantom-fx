@@ -7,6 +7,7 @@
 #include "features/volumetric_fog/atmosphere.hpp"
 #include "game_shaders.hpp"
 #include "log.hpp"
+#include "passes/ray_tracing/ray_tracing.hpp"
 #include "performance.hpp"
 #include "phantom_fx_settings.hpp"
 #include "weather.hpp"
@@ -87,11 +88,12 @@ struct ShaderSettings
     float weatherCover; // CoverOf the weather, eased over about half a minute so a change of weather fills or clears the sky
     float scale; // The render's pixels across one of the march's: LowScale at half size, FullScale at full
     float skyOnly; // 1 when drawn at the dome of a sky with nothing under it (the ACC): the shaders put the eye under the layer
-    float padding;
+    float interleave; // The clouds' pixels across one of the march's target: InterleavedPixels when a frame marches one in four, else 1
 };
 static_assert(sizeof(ShaderSettings) % 16 == 0);
 std::atomic<float> steps{192}, coverage{1}, size{1}, shadow{1};
 std::atomic<bool> fullResolution{};
+std::atomic<bool> interleaved{}; // One pixel in four marched a frame, the history holding the rest: Low and Medium at half size
 // The clouds' drift (cloud_wind below): the distance travelled in metres, summed on the GPU from each draw's step.
 // A structured buffer of two float4s, [0].xy the distance.
 // The weather's wind at the cloud layer in metres a second (the sea's table, as the clouds follow the same wind), and its
@@ -158,7 +160,7 @@ std::atomic<bool> skyHasSun{true}; // The last sky draw had the sun's or moon's 
 // The march at half the render size (ShaderSettings::scale): a quarter of the pixels, each for a 2 x 2 block, and then
 // clouds_composite.hlsl over the scene at full size. At full size the clouds cost 5 to 9 ms at 1080p, so that is the
 // Full resolution setting's, apart from the quality's steps.
-constexpr UINT LowScale = 2, FullScale = 1, LowColorSlot = 19, LowDistanceSlot = 20, HistorySlot = 21, ViewHistorySlot = 22;
+constexpr UINT LowScale = 2, FullScale = 1, InterleavedPixels = 2, LowColorSlot = 19, LowDistanceSlot = 20, HistorySlot = 21, ViewHistorySlot = 22;
 ComPtr<ID3D11PixelShader> compositePixel;
 // The march's history (clouds_resolve.hlsl), two targets drawn in turn, and the view it was drawn from: the march's dither turns
 // every frame, and alone each frame flickered in 2 x 2 blocks.
@@ -173,7 +175,7 @@ ComPtr<ID3D11ShaderResourceView> viewHistoryView;
 ComPtr<ID3D11ComputeShader> viewCopyShader;
 // The view history's copy (shaders/cloud_view_copy.cs.hlsl), precompiled at build time.
 constexpr Shader ViewCopyShader{g_cloud_view_copy, sizeof(g_cloud_view_copy), "features/clouds/shaders/cloud_view_copy.cs.hlsl", "cs_5_0"};
-UINT lowWidth{}, lowHeight{};
+UINT lowWidth{}, lowHeight{}, lowInterleave{};
 ComPtr<ID3D11Texture2D> lowColor, lowDistance;
 ComPtr<ID3D11RenderTargetView> lowColorTarget, lowDistanceTarget;
 ComPtr<ID3D11ShaderResourceView> lowColorView, lowDistanceView;
@@ -337,10 +339,10 @@ void drawOverScene(ID3D11DeviceContext* context)
 }
 
 // The half-size targets, made again when the render size changes. Call with resourceMutex held.
-bool ensureLowTargets(UINT width, UINT height, UINT scale)
+bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave)
 {
     const UINT wantedWidth = (width + scale - 1) / scale, wantedHeight = (height + scale - 1) / scale;
-    if (lowColor && wantedWidth == lowWidth && wantedHeight == lowHeight) return true;
+    if (lowColor && wantedWidth == lowWidth && wantedHeight == lowHeight && interleave == lowInterleave) return true;
 
     lowColor.Reset();
     lowDistance.Reset();
@@ -362,7 +364,6 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale)
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
     desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    if (FAILED(device->CreateTexture2D(&desc, nullptr, lowColor.GetAddressOf()))) return false;
     for (UINT i = 0; i < 2; ++i)
         if (FAILED(device->CreateTexture2D(&desc, nullptr, history[i].GetAddressOf()))
             || FAILED(device->CreateRenderTargetView(history[i].Get(), nullptr, historyTarget[i].GetAddressOf()))
@@ -371,6 +372,10 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale)
             lowColor.Reset();
             return false;
         }
+    // The march's own targets: a pixel for each it marches in a frame.
+    desc.Width = (wantedWidth + interleave - 1) / interleave;
+    desc.Height = (wantedHeight + interleave - 1) / interleave;
+    if (FAILED(device->CreateTexture2D(&desc, nullptr, lowColor.GetAddressOf()))) return false;
     desc.Format = DXGI_FORMAT_R32_FLOAT;
     if (FAILED(device->CreateTexture2D(&desc, nullptr, lowDistance.GetAddressOf()))) return false;
     if (FAILED(device->CreateRenderTargetView(lowColor.Get(), nullptr, lowColorTarget.GetAddressOf()))
@@ -384,13 +389,14 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale)
 
     lowWidth = wantedWidth;
     lowHeight = wantedHeight;
-    log("Clouds: marched at " + std::to_string(lowWidth) + " x " + std::to_string(lowHeight) + ".");
+    lowInterleave = interleave;
+    log("Clouds: marched at " + std::to_string(lowWidth) + " x " + std::to_string(lowHeight) + (interleave > 1 ? ", one pixel in four a frame." : "."));
     return true;
 }
 
 // The clouds' march into the half-size targets, then the composite over the game's target with its blend. False when the
 // targets could not be made: the march's pixels are half-size blocks, so it cannot simply run at full size.
-bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale)
+bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale, UINT interleave)
 {
     ComPtr<ID3D11RenderTargetView> gameTarget;
     ComPtr<ID3D11DepthStencilView> gameDepthView;
@@ -404,7 +410,7 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale)
     targetTexture->GetDesc(&targetDesc);
     {
         std::lock_guard lock(resourceMutex);
-        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height, scale)) return false;
+        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height, scale, interleave)) return false;
     }
 
     UINT viewports = 1;
@@ -417,8 +423,9 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale)
 
     ID3D11RenderTargetView* const lowTargets[]{lowColorTarget.Get(), lowDistanceTarget.Get()};
     context->OMSetRenderTargets(2, lowTargets, nullptr);
-    const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(lowWidth), static_cast<float>(lowHeight), 0, 1};
-    context->RSSetViewports(1, &viewport);
+    const D3D11_VIEWPORT marchViewport{0, 0, static_cast<float>((lowWidth + interleave - 1) / interleave),
+        static_cast<float>((lowHeight + interleave - 1) / interleave), 0, 1};
+    context->RSSetViewports(1, &marchViewport);
     context->OMSetBlendState(opaqueBlend.Get(), nullptr, 0xffffffff);
     context->PSSetShader(pixel.Get(), nullptr, 0);
     drawOverScene(context);
@@ -429,6 +436,8 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale)
     const UINT next = historyIndex ^ 1;
     auto* resolveTarget = historyTarget[next].Get();
     context->OMSetRenderTargets(1, &resolveTarget, nullptr);
+    const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(lowWidth), static_cast<float>(lowHeight), 0, 1};
+    context->RSSetViewports(1, &viewport);
     ID3D11ShaderResourceView* const resolveViews[]{lowColorView.Get(), nullptr, historyView[historyIndex].Get(), viewHistoryView.Get()};
     context->PSSetShaderResources(LowColorSlot, 4, resolveViews);
     context->PSSetShader(resolvePixel.Get(), nullptr, 0);
@@ -541,6 +550,7 @@ void configure(const Configuration& configuration) noexcept
     size.store(settings.size, std::memory_order_relaxed);
     shadow.store(settings.shadow, std::memory_order_relaxed);
     fullResolution.store(settings.fullResolution, std::memory_order_relaxed);
+    interleaved.store(!settings.fullResolution && (settings.quality == CloudQuality::Low || settings.quality == CloudQuality::Medium), std::memory_order_relaxed);
     if (!on) return;
 
     std::lock_guard lock(resourceMutex);
@@ -583,7 +593,7 @@ void detach() noexcept
     lowDistanceTarget.Reset();
     lowColorView.Reset();
     lowDistanceView.Reset();
-    lowWidth = lowHeight = 0;
+    lowWidth = lowHeight = lowInterleave = 0;
     screenVertex.Reset();
     noDepth.Reset();
     noCulling.Reset();
@@ -668,6 +678,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     // The menu's quality and tweakables, for the draw and the shadow map it draws first. The march's scale is read once, so the
     // shaders and the targets agree on it.
     const UINT marchScale = fullResolution.load(std::memory_order_relaxed) ? FullScale : LowScale;
+    const UINT interleave = interleaved.load(std::memory_order_relaxed) ? InterleavedPixels : 1;
     ComPtr<ID3D11Buffer> gameSettings;
     context->PSGetConstantBuffers(SettingsSlot, 1, gameSettings.GetAddressOf());
     {
@@ -699,7 +710,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         const ShaderSettings values{steps.load(std::memory_order_relaxed), coverage.load(std::memory_order_relaxed),
             size.load(std::memory_order_relaxed), shadow.load(std::memory_order_relaxed),
             travel * WindDirectionX, travel * WindDirectionZ, 1.0f, static_cast<float>(drawCount++ % 1024), weatherCover,
-            static_cast<float>(marchScale), atDome ? 1.0f : 0.0f, 0};
+            static_cast<float>(marchScale), atDome ? 1.0f : 0.0f, static_cast<float>(interleave)};
         std::lock_guard lock(resourceMutex);
         if (settingsBuffer && !FAILED(write(context, settingsBuffer.Get(), values)))
         {
@@ -746,10 +757,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     if (screenVertex && mainView)
     {
         performance::Timed timed(context, performance::Pass::CloudShadow);
-        renderShadowMap(context);
+        // Only the rays read the map: without them the ground keeps the game's own cloud shadows.
+        if (ray_tracing::active()) renderShadowMap(context);
+        else shadowDrawn.store(false, std::memory_order_relaxed);
         timed.next(performance::Pass::Clouds);
         context->PSSetShader(pixel.Get(), nullptr, 0);
-        if (!drawAtHalfSize(context, marchScale))
+        if (!drawAtHalfSize(context, marchScale, interleave))
         {
             static bool noted{};
             if (!noted) log("Clouds: the half-size targets could not be made; the clouds are left out.");
