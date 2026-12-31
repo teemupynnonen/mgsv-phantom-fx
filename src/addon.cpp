@@ -741,7 +741,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     log(motion_blur::hook());
     log(fxaa::hook());
     log(bloom_area::hook());
-    log(frame_rate::hook());
+    log(frame_rate::prepare());
     log(render_scale::hook());
     log(photo_mode::hook());
     log(game_loop::hook());

@@ -305,7 +305,7 @@ what draws it, when that is the feature's own.
 | `sea/` | `sea.*`: the sea's waves and its surface in the G-buffer in place of the game's sea, its level and wind from the game's, its depth for the guides and its level for the ray-traced scene (see "Sea"). `shaders/spectrum.cs.hlsl`, `shaders/fft.cs.hlsl`, `shaders/fft_columns.cs.hlsl`, `shaders/maps.cs.hlsl`, `shaders/surface.hlsl` (the body of `surface_vs.hlsl` and `surface_ps.hlsl`), `shaders/sea_common.hlsli`: the spectrum, the FFT, the maps, the surface |
 | `photo_mode/` | `photo_mode.*`: photo mode (F2), the game's pause, a free camera through the camera selector, the game's input held back; hiding the UI (F3); the dev build's Enter teleport. `focus.*`: its autofocus |
 | `hdr/` | `hdr.*`: the float scene, in SDR too while 16-bit color precision is on, and HDR10 output: the swap chain, the float scene targets and their sRGB views, the shader patches, the grading and output passes (see "HDR"). `shaders/capture.cs.hlsl`, `shaders/encode.cs.hlsl`, `shaders/decode.cs.hlsl`, `shaders/reduce.ps.hlsl`, `shaders/grade.ps.hlsl`, `shaders/grade_upgrade.ps.hlsl`, `shaders/output.ps.hlsl`: the encode and decode of the float scene, bloom's reduction, the grading, the output to PQ or, in SDR, to the game's 8 bits with a dither |
-| `frame_rate/` | `frame_rate.*`: hook on the frame wait setter, the optional 60 fps unlock |
+| `frame_rate/` | `frame_rate.*`: patch in the frame wait setter, the optional 60 fps unlock |
 | `motion_blur/` | `motion_blur.*`: hooks on the motion blur plugin, velocity passes every frame |
 | `depth_of_field/` | `depth_of_field.*`: the game's depth of field with its focus edges at the render size: each pixel's own cover from its depth, the far layer kept apart, the composite, and the lens's far blur (see "Depth of field"). `shaders/coverage.ps.hlsl`, `shaders/far_prefilter.ps.hlsl`, `shaders/far_gather.ps.hlsl`, `shaders/far_fill*.ps.hlsl`, `shaders/composite.ps.hlsl`, `shaders/lens_composite.ps.hlsl` (with `dof_common.hlsli`, `dof_composite.hlsli`): the cover, the lens's passes and the composites |
 
@@ -516,14 +516,18 @@ game:
   steps (0.0104 s at 96 fps) and game speed does not change. Lua's `SetFrameRateMode` (`0x17AA70`)
   can switch the mode; the settings do not.
 
-**Unlock.** `src/features/frame_rate/frame_rate.cpp` verifies the build and the setter's first bytes
-(`40 53 48 83 EC 20 48 B8 12 8E 7A 39 D6 A5 00 00`, which hold the `Auto` wait hash) and hooks it
-with MinHook at `AddonInit`. While "Unlock frame rate" is on, a request for the `Auto` wait gets the
-`Variable` wait; every other type passes through, so `Variable` in the config and Lua's choices are
-kept. Switching the option calls the setter at once with the last requested type, so it applies
-live. When a check fails nothing is hooked and the config decides. Checked in game: 60 fps off,
-about 95 fps at once when turned on (the CPU limit on the test PC), 60 again when turned off; with
-the option saved on, the game's first requests at start-up get the `Variable` wait.
+**Unlock.** `src/features/frame_rate/frame_rate.cpp` verifies the build and the setter's branches at
+`AddonInit`. While "Unlock frame rate" is on, the 4-byte distance of the `Auto` wait's jump (`0x810B2`)
+leads to the `Variable` wait's branch (`1F 01 00 00` becomes `E8 00 00 00`); every other type keeps its own,
+so `Variable` in the config and Lua's choices are kept. The type at `0x29E3D68` stays the one asked for.
+Switching the option calls the setter at once when that is the `Auto` wait, so it applies live. When a
+check fails nothing is patched and the config decides.
+
+The setter's start is left alone for FoxPhysics (Nexus mod 2635). Its `unlockFps`, on by default, hooks
+the start only when the first 16 bytes are the game's, asks for the `Auto` wait whatever the caller
+wanted, and paces that wait at its `frameRateHz` (60). A hook of ours there either kept its limiter and
+vsync settings from loading or, when it loaded first, was refused itself. With the patch the option
+decides: on, no wait; off, FoxPhysics' limiter. Its `vsync` still holds presents to the display's rate.
 
 ## Diagnostics
 
@@ -1369,7 +1373,7 @@ the shaders' disassembly.
 | `0x2B79984` | FXAA on, cleared by lower post processing settings (read only by the FXAA Exec) |
 | `0x1C658E0` | Script binding `ChangeMainViewportSize`: an empty stub (`xor eax, eax; ret`) in this build |
 | `0x24BB40` | Applies the video-out settings: frame period and wait type from `framerate_control` |
-| `0x81090` | `SetGameFrameWaitType` (wait type by hash), hooked; the current type at `0x29E3D68` |
+| `0x81090` | `SetGameFrameWaitType` (wait type by hash), its `Auto` branch patched; the current type at `0x29E3D68` |
 | `0x807E0`, `0x803F0` | The `Auto` (60 fps) and `Variable` frame waits of the `__game_main` clock |
 | `0x7F840`, `0x7FDB0` | Main loop frame start (game time step, frame count) and end (frame wait), hooked |
 | `0x2C6C7BC` | The main loop's frame count, copied there from the loop object's `+0x150` |

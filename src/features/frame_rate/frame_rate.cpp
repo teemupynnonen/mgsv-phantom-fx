@@ -3,8 +3,7 @@
 #include "device_check.hpp"
 #include "game_code.hpp"
 
-#include <Windows.h>
-#include <MinHook.h>
+#include <array>
 #include <cstdint>
 #include <cstring>
 #include <mutex>
@@ -18,58 +17,47 @@ namespace
 // framerate_control Auto or Limited30 (it sleeps until the next 60 or 30 fps tick) and VariableWait
 // with Variable (it only measures the frame time). Lua scripts can call it too.
 constexpr std::uintptr_t SetWaitTypeRva = 0x81090, CurrentWaitTypeRva = 0x29E3D68;
-constexpr std::uint64_t CappedWait = 0xA5D6397A8E12, VariableWait = 0xA29EF1CEFC2;
-// push rbx; sub rsp, 0x20; mov rax, 0xA5D6397A8E12
-constexpr unsigned char SetWaitTypeStart[]{0x40, 0x53, 0x48, 0x83, 0xEC, 0x20, 0x48, 0xB8, 0x12, 0x8E, 0x7A, 0x39, 0xD6, 0xA5, 0x00, 0x00};
+constexpr std::uint64_t CappedWait = 0xA5D6397A8E12;
+// The jump to CappedWait's branch is patched, not the function hooked: FoxPhysics hooks its start,
+// only over the game's own bytes, and asks for CappedWait whatever the game wanted.
+constexpr std::uintptr_t CappedJumpRva = 0x810AA;
+// ja +0x15C; je +0x11F (CappedWait's branch); mov rax, 0xA29EF1CEFC2 (VariableWait)
+constexpr unsigned char CappedJumpCode[]{0x0F, 0x87, 0x5C, 0x01, 0x00, 0x00, 0x0F, 0x84, 0x1F, 0x01, 0x00, 0x00, 0x48, 0xB8, 0xC2, 0xEF, 0x1C,
+    0xEF, 0x29, 0x0A, 0x00, 0x00};
+constexpr std::size_t DistanceOffset = 8;
+constexpr std::array<unsigned char, 4> ToCapped{0x1F, 0x01, 0x00, 0x00}, ToVariable{0xE8, 0x00, 0x00, 0x00};
 
 using SetWaitType = int (*)(std::uint64_t type);
-SetWaitType originalSetWaitType{};
 std::mutex waitMutex;
-std::uint64_t requested{}; // The wait the game asked for last, given back when the unlock is turned off
+bool available{};
 bool unlocked{};
-
-std::uint64_t chosen(std::uint64_t type)
-{
-    return unlocked && type == CappedWait ? VariableWait : type;
 }
 
-int setWaitType(std::uint64_t type)
-{
-    std::lock_guard lock(waitMutex);
-    requested = type;
-    return originalSetWaitType(chosen(type));
-}
-}
-
-std::string hook() noexcept
+std::string prepare() noexcept
 {
     if (!isSupportedGameBuild()) return "Unknown game build; the frame rate is left to the game.";
-
-    auto* base = game_code::image();
-    auto* target = base + SetWaitTypeRva;
-    if (std::memcmp(target, SetWaitTypeStart, sizeof(SetWaitTypeStart)))
+    if (std::memcmp(game_code::image() + CappedJumpRva, CappedJumpCode, sizeof(CappedJumpCode)))
         return "The frame wait setter has unexpected code; the frame rate is left to the game.";
 
-    if (const auto status = game_code::hookAt(target, &setWaitType, originalSetWaitType); status != MH_OK)
-        return std::string("Hooking the frame wait setter failed (") + MH_StatusToString(status) + "); the frame rate is left to the game.";
+    available = true;
 
-    // The game may have chosen its wait before ReShade loaded the add-on.
-    std::lock_guard lock(waitMutex);
-    requested = *reinterpret_cast<const std::uint64_t*>(base + CurrentWaitTypeRva);
-
-    return "The frame wait setter is hooked: the frame rate can be unlocked.";
+    return "The frame wait setter is known: the frame rate can be unlocked.";
 }
 
 void configure(const Configuration& configuration) noexcept
 {
-    if (!originalSetWaitType) return;
+    if (!available) return;
 
     const bool on = configuration.settings.frameRate.unlocked;
     std::lock_guard lock(waitMutex);
     if (on == unlocked) return;
 
+    auto* const base = game_code::image();
+    if (!game_code::patch(base + CappedJumpRva + DistanceOffset, on ? ToVariable : ToCapped)) return;
+
     unlocked = on;
-    // Switches at once. Before the game has asked for a wait, the hook applies the choice then.
-    if (requested == CappedWait) originalSetWaitType(chosen(requested));
+    // Switches at once. Before the game has asked for a wait, the patch applies when it does.
+    if (*reinterpret_cast<const std::uint64_t*>(base + CurrentWaitTypeRva) == CappedWait)
+        reinterpret_cast<SetWaitType>(base + SetWaitTypeRva)(CappedWait);
 }
 }
