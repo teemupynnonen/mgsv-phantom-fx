@@ -283,7 +283,7 @@ what draws it, when that is the feature's own.
 
 | Folder | What draws it |
 | --- | --- |
-| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `xess_upscaler.*`: XeSS upscaling on Direct3D 12 (see "XeSS upscaling"). `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting |
+| `upscaling/` | `upscaler.*`: DLSS or FSR before the grading, in place of FXAA: NGX, composite, the grading at the output size, texture LOD bias. `frames.*`: the frames the upscaler runs on: when one starts, its main view and its jitter. `render_size_plan.*`: the render size plan, from the upscaler, mode and output size, with DLSS's own size from NGX. `d3d12_host.*`: Direct3D 12 work at a point of the immediate context, for FSR and Ray Reconstruction (see "FSR upscaling"). `shaders/inputs.cs.hlsl`, `shaders/composite.ps.hlsl`, `shaders/blur_source.ps.hlsl`, `shaders/stretch.vs.hlsl`, `shaders/stretch.ps.hlsl`: the upscaler's inputs and motion vectors, composite with RCAS and debug views, stretch fallback. `fsr_upscaler.*`: FSR upscaling on Direct3D 12. `xess_upscaler.*`: XeSS upscaling on Direct3D 12 (see "XeSS upscaling"). `ray_reconstruction.*`: DLSS Ray Reconstruction on Direct3D 12 (see "Ray Reconstruction"). `fxaa.*`: hook on the FXAA plugin, the FXAA pass at any post processing setting. `bloom_area.*`: hook on the bloom filter, its working area at low render sizes |
 | `frame_generation/` | `presenter.*`: the game's stand-in swap chain, presented through Direct3D 12. `frame_generation.*`: DLSS Frame Generation, Streamline, its inputs and camera, Reflex. `fsr_frame_generation.*`: AMD's swap chain and its inputs |
 | `sun/` | Settings only: the sun size the soft and ray-traced shadows and the global illumination share |
 | `soft_shadows/` | Settings only: one switch for the sun's soft shadows, a mode of the sun light pass's shaders (`passes/sun_light_pass.*`), and the lamps' (`lamp_soft_shadows/`) |
@@ -1365,6 +1365,7 @@ the shaders' disassembly.
 | `0x1C54D0` | `PluginDeferredGeometry::PostExec`, `MakeVelocityBuffer`; velocity test at `0x1C558F` |
 | `0x2B75AC4`, `0x2B75AC8`, `0x2B75ACC` | Motion blur on, minimum shutter, amount (read by PreExec and Exec) |
 | `0x2155A0` | `GrPluginFxaa` Exec (vtable `0x2103220`, slot 8), hooked |
+| `0x30C8A0` | The bloom filter's Exec, hooked; its 246x138 area at `0x30D095`, `0x30D0A5`, `0x2120308`, `0x2120320` |
 | `0x2B79984` | FXAA on, cleared by lower post processing settings (read only by the FXAA Exec) |
 | `0x1C658E0` | Script binding `ChangeMainViewportSize`: an empty stub (`xor eax, eax; ret`) in this build |
 | `0x24BB40` | Applies the video-out settings: frame period and wait type from `framerate_control` |
@@ -1787,17 +1788,22 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
     are made apart from the other output-size targets, so this route makes only them: 41 MB at 4K
     (8 MB of it the bake's, unused here), where the full set would add 166 MB unused.
   - `Tonemap` (the grading): the output target is copied into the second target on the context, and
-    the grading reads it (slot 0) and writes the output target. The graded image is then stretched
-    back into the render-size scene target, which the game copies next for its 2D filters
-    (chromatic aberration, radial blur, water drops).
+    the grading reads it (slot 0) and writes the output target. The graded image is stretched back
+    into the render-size scene target, which the game copies next for its 2D filters (chromatic
+    aberration, radial blur, water drops), and also copied into the output-size second target:
+    redirected 2D filters sampling the game's render-size scene copy read that output-size copy
+    instead, so the image under them keeps the upscaled detail.
   - A draw with a `Draw2D` vertex shader bound (tracked per context from `bind_pipeline`) into the
     render-size scene target is made by the add-on on the output target instead, with viewports and
     scissors scaled by output / render and its own `cPSSystem` (`c1` and `c2` at the output size)
     in slot b0, then the game's bindings are restored and the game's draw is skipped. Slot b2 gets
     a copy of the game's `cPSScene`, made on the context before each such draw, with
     `m_viewportSize.xy` copied over from a buffer holding the output size (a partial copy into a
-    constant buffer, which Direct3D 11.1 drivers allow). A clear of the scene target from such a
-    context goes to the output target.
+    constant buffer, which Direct3D 11.1 drivers allow). A shader resource in slots 0 to 7 that
+    holds the render-size scene format and size, other than the bound target, is replaced by the
+    output-size copy while the draw runs; the game's bindings come back after it. Not with the upscaler
+    off or the FXAA comparison on, which leave that copy unfilled. A clear of the
+    scene target from such a context goes to the output target.
   - Only draws whose viewport covers the scene target are made there. As a save loads, the game
     builds the Mother Base emblem with `Draw2D` shaders in corners of the scene target (1024x1024,
     512x512 and 256x256 from 0,0, then 128x128 down to 8x8 in a row from 256,0) and reads it back
@@ -1890,6 +1896,15 @@ rate"), the photo mode hooks (see "Photo mode"), the game loop hooks (see "Frame
   testing the post processing dword, so DLSS has its pass at every setting. Off and the comparison
   give the pass back to the game's setting from the next frame. Checked on the title menu with post
   processing Low and DLAA: DLSS ran on every frame (before DLSS moved ahead of post processing).
+- **Bloom at low render sizes.** The bloom filter's Exec (`0x30C8A0`, slot in the vtable near `0x2120208`) reduces
+  the scene to targets a quarter of the render size, then again into a fixed 246x138 corner of them, where
+  `TonemapBrightpass`, `SSLensFlarePass1/2` and `blur_kawase` work; its last copy stretches the corner back
+  over the target. Below 984x552 the corner is larger than the target: it is cut off, and the last copy's
+  clamped sampling smears its edge over the right and bottom of the screen. `bloom_area.cpp` detours Exec and, when the
+  render size changes, writes the area that fits into the viewport's immediates (`0x30D095`, `0x30D0A5`) and the
+  constants made from it (`0x2120308`, `0x2120320`). Nothing else reads those but a start-up initialiser (`0x2028B88`,
+  the 69), done before the first frame. The blur's step is in the target's pixels, so bloom in a smaller area is
+  proportionally wider.
 - **Fallbacks.** Missing or mismatched FXAA bindings, sizes that differ, a frame recorded out of
   step, no FXAA pass, no plan yet or a render size the engine has not reached yet after a mode
   change leave the frame without DLSS and without FXAA (stretched into the UI target when
@@ -1906,8 +1921,6 @@ Not handled:
   wind have no motion vectors. None was seen to ghost in the tested scenes; a DLSS
   bias-current-colour mask drawn with the same vertex shaders would be the fix if one does.
 - The title screen's resets (see "Camera cuts"): only in its first 15 seconds, so left alone.
-- 2D filters that redraw the whole screen from the scene copy (chromatic aberration, radial blur)
-  read the render-size copy, so while one is on, the image under it has the render size.
 - Bloom and the lens flares start from the scene before DLSS, jitter included; at a quarter of its
   size it averages out.
 - The motion blur's velocity and depth exist only at the render size, and its bake point-samples

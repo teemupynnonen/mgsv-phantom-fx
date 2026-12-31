@@ -126,7 +126,8 @@ using JitterSource = std::array<float, 2> (*)() noexcept;
 // so the game's own call must be skipped.
 // A draw of the engine's 2D pass into the scene target. Without upscaling, a depth-tested one is made
 // in place against the scene's depth without the jitter, and also returns true.
-bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter) noexcept;
+// gradedCopy: Surface::Copy holds this frame's graded scene, so filters can read it for the game's copy.
+bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter, bool gradedCopy) noexcept;
 // A clear of the scene target within the 2D pass.
 bool clearTarget(ID3D11DeviceContext* context, ID3D11RenderTargetView* view, const float color[4]) noexcept;
 // GammaControl, which reads the scene target and writes the back buffer.

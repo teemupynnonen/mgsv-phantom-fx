@@ -13,6 +13,7 @@
 #include <cmath>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 
 namespace phantom_fx::ui_redirect
@@ -746,6 +747,56 @@ bool copyScene(ID3D11DeviceContext* context, const Targets& output, ID3D11Buffer
     return true;
 }
 
+// The camera filters (water drops, chromatic aberration, radial blur and the others) read the
+// render-size copy of the scene. While one is redirected to the output target, put the add-on's
+// output-size graded copy in its place so the image under it keeps the upscaler's detail.
+class OutputSceneCopy
+{
+public:
+    OutputSceneCopy(ID3D11DeviceContext* context, const Targets& output, ID3D11RenderTargetView* target) : context(context)
+    {
+        context->PSGetShaderResources(0, InputCount, game);
+        const auto targetResource = resourceOf(target);
+        const auto targetDesc = textureDesc(target);
+        auto* copy = output[Surface::Copy].view.Get();
+        if (!copy) return;
+
+        for (UINT i = 0; i < InputCount; ++i)
+        {
+            replaced[i] = game[i];
+            if (!game[i]) continue;
+
+            const auto resource = resourceOf(game[i]);
+            const auto desc = textureDesc(resource.Get());
+            const bool isSceneFormat = desc.Format == hdr::sceneFormat() || desc.Format == drawFormat();
+            if (!isSceneFormat || resource.Get() == targetResource.Get() || desc.Width != targetDesc.Width || desc.Height != targetDesc.Height)
+                continue;
+
+            replaced[i] = copy;
+            swapped = true;
+        }
+        if (swapped) context->PSSetShaderResources(0, InputCount, replaced);
+    }
+
+    ~OutputSceneCopy()
+    {
+        if (swapped) context->PSSetShaderResources(0, InputCount, game);
+        for (auto* view : game)
+            if (view) view->Release();
+    }
+
+    OutputSceneCopy(const OutputSceneCopy&) = delete;
+    OutputSceneCopy& operator=(const OutputSceneCopy&) = delete;
+
+private:
+    static constexpr UINT InputCount = 8;
+
+    ID3D11DeviceContext* context;
+    ID3D11ShaderResourceView* game[InputCount]{};
+    ID3D11ShaderResourceView* replaced[InputCount]{};
+    bool swapped{};
+};
+
 BoundShader* slotOf(ID3D11DeviceContext* context, bool add)
 {
     thread_local BoundShader* lastSlot{};
@@ -869,7 +920,7 @@ bool drawDepthTestedInPlace(ID3D11DeviceContext* context, const DrawCall& call, 
     return true;
 }
 
-bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter) noexcept
+bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jitter, bool gradedCopy) noexcept
 {
     try
     {
@@ -896,6 +947,8 @@ bool draw2D(ID3D11DeviceContext* context, const DrawCall& call, JitterSource jit
         const auto output = currentTargets();
         if (!output) return false;
 
+        std::optional<OutputSceneCopy> sceneInputs;
+        if (gradedCopy) sceneInputs.emplace(context, *output, views[0].Get());
         const bool testsDepth = depth && depthState(context).DepthEnable;
         const auto shift = testsDepth ? jitter() : std::array<float, 2>{};
 
