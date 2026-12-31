@@ -2033,6 +2033,12 @@ publishes a licence.
 - **Path.** ANR picks how it runs by GPU (`path_table.json`): the log and the overlay's status line name it. Its Direct3D 12
   paths need Shader Model 6.10 (Agility SDK 1.621), which this device, on the system's runtime, does not have; ANR
   then goes through Vulkan.
+- **Proton** (`src/features/upscaling/anr_vulkan.cpp`). vkd3d-proton hides `VK_KHR_cooperative_matrix` on GPUs without 8-bit
+  matrices, which Intel is (it exposes the extension only for FSR 4), so ANR's Vulkan path there lacks it. Under Wine the
+  add-on hooks `vkCreateDevice` and adds the extension and its feature to every vkd3d-proton device from then on, and
+  hooks vkd3d-proton's `ID3D12DXVKInteropDevice` so it reports them, as OptiScaler does. Plain Windows is untouched.
+- **Cost.** Very heavy today: on an Arc B390 under Proton ANR took 12.7 ms a frame at Native AA (1440x810), 6.7 ms at
+  Performance and 3.0 ms at Ultra Performance.
 
 ## FSR frame generation
 

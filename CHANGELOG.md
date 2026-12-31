@@ -3,7 +3,8 @@
 ## Unreleased
 
 - **Apex Neural Rendering (ANR) joins DLSS and FSR.** ANR is a new, experimental **Upscaler** choice for recent NVIDIA, AMD and
-  Intel GPUs: a neural upscaler with Native AA and the usual quality modes. Its files go in `PhantomFX/ANR`.
+  Intel GPUs: a neural upscaler with Native AA and the usual quality modes. It is very heavy and may not look right yet. Its
+  files go in `PhantomFX/ANR`.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

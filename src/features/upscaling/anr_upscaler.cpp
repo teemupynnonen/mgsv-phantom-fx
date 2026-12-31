@@ -2,6 +2,7 @@
 #include "features/upscaling/anr_upscaler.hpp"
 
 #include "d3d11_helpers.hpp"
+#include "features/upscaling/anr_vulkan.hpp"
 #include "features/upscaling/d3d12_host.hpp"
 #include "log.hpp"
 
@@ -168,6 +169,7 @@ void shutDown(State& s) noexcept
 
     if (s.context) s.api->shutdown(s.context);
     s.context = nullptr;
+    anr_vulkan::detach();
 }
 }
 
@@ -177,23 +179,35 @@ void start(ID3D11Device* device, const std::filesystem::path& directory)
 
     log("ANR start-up: loading anr.dll.");
     const auto& api = load(directory);
+    const bool hooked = anr_vulkan::install();
     auto made = std::make_unique<State>(api, device);
-    made->exposure = makeExposure(device);
-
-    // ANR finds its models beside anr.dll.
-    auto init = anrD3D12InitDesc(made->host.device(), nullptr);
-    init.app_name = "Phantom FX";
-    init.log_callback = &logMessage;
-    log("ANR start-up: initialising.");
-    checkAnr(api, nullptr, api.init(&init, &made->context), "Starting ANR");
-
+    if (hooked) anr_vulkan::attach(made->host.device());
     AnrFeatureCaps caps{};
     caps.struct_size = sizeof(caps);
-    const auto result = api.queryCapabilities(made->context, ANR_FEATURE_SR, &caps);
-    if (ANR_FAILED(result) || !caps.supported)
+    try
     {
-        shutDown(*made);
-        throw std::runtime_error("ANR cannot run on this GPU" + (caps.reason[0] ? ": " + std::string(caps.reason) : "."));
+        made->exposure = makeExposure(device);
+
+        // ANR finds its models beside anr.dll.
+        auto init = anrD3D12InitDesc(made->host.device(), nullptr);
+        init.app_name = "Phantom FX";
+        init.log_callback = &logMessage;
+        log("ANR start-up: initialising.");
+        checkAnr(api, nullptr, api.init(&init, &made->context), "Starting ANR");
+
+        const auto result = api.queryCapabilities(made->context, ANR_FEATURE_SR, &caps);
+        if (ANR_FAILED(result) || !caps.supported)
+        {
+            shutDown(*made);
+            throw std::runtime_error("ANR cannot run on this GPU" + (caps.reason[0] ? ": " + std::string(caps.reason) : "."));
+        }
+    }
+    catch (...)
+    {
+        if (made->context) api.shutdown(made->context);
+        made->context = nullptr;
+        anr_vulkan::detach();
+        throw;
     }
 
     log("ANR started on Direct3D 12: " + std::string(caps.gpu_name) + " (" + caps.gpu_architecture + "), path " + caps.selected_path + "."
