@@ -13,7 +13,7 @@ cbuffer cPSScene : register(b2)
 
 Texture2D<float> SceneDepth : register(t13);
 Texture2D<float4> LowColor : register(t19);   // The cloud, premultiplied, as the game's blend takes it
-Texture2D<float> LowDistance : register(t20); // How far its near edge is, metres
+Texture2D<float> LowDistance : register(t20); // How far its near edge is, metres, at the history's size
 
 // cCloudSettings (cloud_density.hlsli), still bound: only its scale, the render's pixels across one of the march's.
 cbuffer cCloudSettings : register(b7)
@@ -21,6 +21,8 @@ cbuffer cCloudSettings : register(b7)
     float4 g_cloudSettings[2];
     float g_cloudSettingsTail;
     float LowScale;
+    float g_cloudSkyOnly;
+    float Interleave; // Unused here: the resolved distance matches the resolved colour
 };
 
 float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position) : SV_Target

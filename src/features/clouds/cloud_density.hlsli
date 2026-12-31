@@ -33,7 +33,15 @@ cbuffer cCloudSettings : register(b7)
     float g_cloudWeather; // the weather's cloud cover (clouds.cpp, CoverOf), steady through the night
     float g_cloudScale; // the render's pixels across one of the march's: 2 at half size, 1 at full (clouds.cpp, fullResolution)
     float g_cloudSkyOnly; // 1 when drawn at the dome of a sky with no world under it, the ACC's (clouds.cpp, atDome)
+    float g_cloudInterleave; // the march's pixels across one of its own target's: 2 when a frame marches one pixel in four, else 1 (clouds.cpp)
 };
+
+// Which pixel of each 2 x 2 an interleaved frame marches: diagonal first, so two frames already cover every row and column.
+int2 CloudInterleaveOffset(float frame, float interleave)
+{
+    static const int2 Turns[4] = {int2(0, 0), int2(1, 1), int2(1, 0), int2(0, 1)};
+    return interleave > 1.5 ? Turns[(uint)frame % 4] : int2(0, 0);
+}
 
 // Where the ACC sees the clouds from. Its cabin is 1.2 km up with only sky around it: the deck is shifted down and the
 // eye put inside it so clouds hang below the horizon and fill the windows instead of ending halfway down them.
@@ -174,15 +182,21 @@ float CloudPresent(float3 p, float cover, float lod, float height)
     return smoothstep(gate - edge, gate + edge, presence);
 }
 
-float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, float footprint, bool coarse = false)
+// Where a cloud group is and how high its column ends: the same at every height, so samples up one column share it.
+float CloudGroup(float3 where, float2 windXZ)
+{
+    float frequency = 1.0 / clamp(g_cloudSize, 0.25, 4.0);
+    float3 g = float3(where.x * 0.00005 * frequency + windXZ.x, 0.5, where.z * 0.00005 * frequency + windXZ.y);
+    // Two lookups summed have a narrower spread than one: 0.7 (about 1/sqrt 2) gives it back, so the thresholds below still hold.
+    return 0.5 + (Noise3D(g, 0) + Turned(float3(g.x, 0.31, g.z), 1.21, 0.73, 0.17, 0) - 1) * 0.7;
+}
+
+float CloudDensityIn(float group, float3 where, float3 wind, float baseCover, float footprint, bool coarse = false)
 {
     float height = saturate((where.y - CloudLayerBase()) / (LayerTop - CloudLayerBase()));
     // Larger clouds from the same volume: a smaller frequency, so a cell spans more of the sky. Anchored on the world, so a cloud
     // stays where it is as the camera moves.
     float frequency = 1.0 / clamp(g_cloudSize, 0.25, 4.0);
-    float3 g = float3(where.x * 0.00005 * frequency + windXZ.x, 0.5, where.z * 0.00005 * frequency + windXZ.y);
-    // Two lookups summed have a narrower spread than one: 0.7 (about 1/sqrt 2) gives it back, so the thresholds below still hold.
-    float group = 0.5 + (Noise3D(g, 0) + Turned(float3(g.x, 0.31, g.z), 1.21, 0.73, 0.17, 0) - 1) * 0.7;
     // The region lifts the cloud or sinks it, never empties it: the coverage itself is the share of the sky that has cloud.
     float cover = baseCover;
     if (cover <= 0) return 0;
@@ -257,6 +271,12 @@ float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, fl
     float erode = lerp(detail, 1 - detail, saturate(height * 3));
     return saturate((mass - erode * erosion) / (1 - erode * erosion)) * density;
 }
+
+float CloudDensity(float3 where, float2 windXZ, float3 wind, float baseCover, float footprint, bool coarse = false)
+{
+    return CloudDensityIn(CloudGroup(where, windXZ), where, wind, baseCover, footprint, coarse);
+}
+
 // The shadow map's centre: the eye, snapped to a texel so the map does not shimmer as the camera moves.
 float2 CloudShadowCentre(float3 eye)
 {
