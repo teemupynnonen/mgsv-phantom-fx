@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- **Unlock frame rate works with the FoxPhysics mod.** FoxPhysics' own limiter held the game at 60 fps with **Unlock frame rate** on, or lost its settings to it, depending on which mod loaded first. Now the option decides: on, there is no limiter; off, FoxPhysics' limiter runs as set. Its `vsync`, on by default, still holds the frame rate to the display's.
 - **No more white haze over the right of the screen at low render resolutions.** With upscaling at a render size below 984x552 (Performance at 1440x810, for example), the game's bloom was cut off and the bright sky at its edge smeared over whatever was on the right and bottom of the screen. Bloom now stays where the light is.
 - **Lens effects keep the upscaled image's sharpness at low render resolutions.** With upscaling, the game's camera effects that redraw the screen (rain drops on the lens, blood, chromatic aberration, radial blur) used a copy of the scene at the internal render size and stretched it over the output, making the whole image look low-resolution while one was active. They now keep the output image's detail.
 - **Intel XeSS joins DLSS and FSR.** XeSS is a third **Upscaler** choice, with Native AA and its own quality modes, for
