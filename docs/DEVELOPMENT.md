@@ -4491,13 +4491,16 @@ game's clouds untouched.
   `cPSScene` (`c4`, `c5`, `c8` to `c10`) into a structured buffer after each frame. `clouds_composite.hlsl`
   then brings the history over the scene at full size with the game's blend: each pixel blends its four
   nearest, leaving out any whose cloud begins behind this pixel's own surface, so a ridge keeps a sharp edge.
+  The history also carries each pixel's cloud near edge (`R32_FLOAT`, resolved beside the colour), so the composite
+  tests every half-size tap against the distance that belongs to its own colour, not its 2 x 2 interleave block's.
   At full size the clouds cost 5 to 9 ms at a 1080p render on Ultra.
 - **One pixel in four a frame** (Low and Medium at half size; `g_cloudInterleave` 2). After Horizon Zero Dawn's one in
   sixteen: the march draws a target half as wide and high again, a different pixel of each 2 x 2 each frame
   (`CloudInterleaveOffset`), and `clouds_resolve.hlsl` keeps the other three from the history, clamped to the range of the
   3 x 3 marched around them. A marched pixel takes `1 - 0.9^4` of the new frame, so it settles in the time it did. A
-  pixel without a history (a turn's leading edge) blends the marched ones around it. High, Ultra and Full resolution
-  march every pixel.
+  pixel without a history (a turn's leading edge) blends the marched ones around it. The phase counts main-view draws
+  only, so a mirror draw does not skip one. Changing quality keeps the history textures; changing size remakes them and
+  clears the view history, so the first frame starts from the march. High, Ultra and Full resolution march every pixel.
 - **Edges against the sky.** A pixel covered by a surface marched to nothing, and that clear pixel bled into the sky beside
   it through the history, its neighbourhood clamp and the composite's blend: an outline along every edge, plainest with one
   pixel in four. A covered pixel with open sky within two of the march's target's pixels now marches on past its surface, when that

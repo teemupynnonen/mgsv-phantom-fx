@@ -15,6 +15,8 @@ cbuffer cPSScene : register(b2)
 SamplerState LinearClamp : register(s11);
 Texture2D<float4> Current : register(t19);  // This frame's march
 Texture2D<float4> History : register(t21);  // The resolved clouds of the frame before
+Texture2D<float> CurrentDistance : register(t20); // This frame's cloud near edge, at the march's size
+Texture2D<float> HistoryDistance : register(t23); // The resolved near edge of the frame before
 // Last frame's [0] m_scene[4], [1] m_scene[5], [2..4] m_scene[8..10]; [5].x 1 once it holds a frame.
 StructuredBuffer<float4> ViewHistory : register(t22);
 
@@ -45,20 +47,23 @@ float3 RayOf(float2 pixel)
     return normalize(m_scene[8].xyz * (ndc.x / m_scene[4].x) + m_scene[9].xyz * (ndc.y / m_scene[5].y) + m_scene[10].xyz);
 }
 
-float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position) : SV_Target
+struct Resolved
+{
+    float4 color : SV_Target0;
+    float distance : SV_Target1;
+};
+
+Resolved main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position)
 {
     int2 pixel = int2(position.xy);
     int2 at = uint2(pixel) / (uint)Interleave;
-    float4 now = Current.Load(int3(at, 0));
     const bool isMarched = all(pixel == at * (int)Interleave + MarchedOffset());
-    // Without a history to stand in for a pixel not marched, the marched ones around it do.
-    if (!isMarched)
-    {
-        float2 size;
-        Current.GetDimensions(size.x, size.y);
-        now = Current.SampleLevel(LinearClamp, ((pixel - MarchedOffset()) / Interleave + 0.5) / size, 0);
-    }
-    if (ViewHistory[5].x < 0.5) return now;
+    const float4 now = Current.Load(int3(at, 0));
+    const float nowDistance = CurrentDistance.Load(int3(at, 0));
+    Resolved result;
+    result.color = now;
+    result.distance = nowDistance;
+    if (ViewHistory[5].x < 0.5) return result;
 
     // The neighbourhood's range: a history outside it is a cloud that moved or a view that changed, and is pulled back into it
     // rather than left to smear.
@@ -73,13 +78,20 @@ float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOOR
 
     float3 ray = RayOf((floor(position.xy) + 0.5) * LowScale);
     float3 inLast = float3(dot(ray, ViewHistory[2].xyz), dot(ray, ViewHistory[3].xyz), dot(ray, ViewHistory[4].xyz));
-    if (inLast.z <= 0) return now;
+    if (inLast.z <= 0) return result;
     float2 ndc = inLast.xy / inLast.z * float2(ViewHistory[0].x, ViewHistory[1].y);
     float2 lastUV = float2(ndc.x * 0.5 + 0.5, 0.5 - ndc.y * 0.5);
-    if (any(lastUV < 0) || any(lastUV > 1)) return now;
+    if (any(lastUV < 0) || any(lastUV > 1)) return result;
 
     float4 before = clamp(History.SampleLevel(LinearClamp, lastUV, 0), low, high);
-    if (!isMarched) return before;
+    float beforeDistance = HistoryDistance.SampleLevel(LinearClamp, lastUV, 0);
+    if (!isMarched)
+    {
+        result.color = before;
+        result.distance = beforeDistance;
+        return result;
+    }
 
-    return lerp(before, now, Interleave > 1.5 ? InterleavedBlend : Blend);
+    result.color = lerp(before, now, Interleave > 1.5 ? InterleavedBlend : Blend);
+    return result;
 }

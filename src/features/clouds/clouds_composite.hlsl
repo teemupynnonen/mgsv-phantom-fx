@@ -13,7 +13,7 @@ cbuffer cPSScene : register(b2)
 
 Texture2D<float> SceneDepth : register(t13);
 Texture2D<float4> LowColor : register(t19);   // The cloud, premultiplied, as the game's blend takes it
-Texture2D<float> LowDistance : register(t20); // How far its near edge is, metres
+Texture2D<float> LowDistance : register(t20); // How far its near edge is, metres, at the history's size
 
 // cCloudSettings (cloud_density.hlsli), still bound: only its scale, the render's pixels across one of the march's.
 cbuffer cCloudSettings : register(b7)
@@ -22,7 +22,7 @@ cbuffer cCloudSettings : register(b7)
     float g_cloudSettingsTail;
     float LowScale;
     float g_cloudSkyOnly;
-    float Interleave; // The clouds' pixels across one of the march's target
+    float Interleave; // Unused here: the resolved distance matches the resolved colour
 };
 
 float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOORD1, float4 position : SV_Position) : SV_Target
@@ -48,7 +48,7 @@ float4 main(float4 color : COLOR0, float4 uv : TEXCOORD0, float4 world : TEXCOOR
         float w = (offset.x ? f.x : 1 - f.x) * (offset.y ? f.y : 1 - f.y) + 1e-4;
         // A cloud that begins behind this pixel's surface is hidden by it; clear sky counts as clear.
         float4 cloud = LowColor.Load(int3(at, 0));
-        if (cloud.a > 0 && LowDistance.Load(int3(uint2(at) / (uint)Interleave, 0)) > sceneDistance) w = 0;
+        if (cloud.a > 0 && LowDistance.Load(int3(at, 0)) > sceneDistance) w = 0;
         sum += cloud * w;
         weights += w;
     }

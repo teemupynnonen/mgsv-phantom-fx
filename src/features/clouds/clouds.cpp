@@ -168,6 +168,10 @@ ComPtr<ID3D11PixelShader> resolvePixel;
 ComPtr<ID3D11Texture2D> history[2];
 ComPtr<ID3D11RenderTargetView> historyTarget[2];
 ComPtr<ID3D11ShaderResourceView> historyView[2];
+// Each resolved pixel's cloud near edge, alongside its colour: the composite tests cloud against terrain with the pixel's own distance.
+ComPtr<ID3D11Texture2D> historyDistance[2];
+ComPtr<ID3D11RenderTargetView> historyDistanceTarget[2];
+ComPtr<ID3D11ShaderResourceView> historyDistanceView[2];
 UINT historyIndex{}; // The one drawn last
 ComPtr<ID3D11Buffer> viewHistory;
 ComPtr<ID3D11UnorderedAccessView> viewHistoryAccess;
@@ -338,11 +342,14 @@ void drawOverScene(ID3D11DeviceContext* context)
     context->RSSetState(gameRaster.Get());
 }
 
-// The half-size targets, made again when the render size changes. Call with resourceMutex held.
-bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave)
+// The half-size targets, made again when the render size changes. `historyReset` says the history textures were made again. Call
+// with resourceMutex held.
+bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave, bool& historyReset)
 {
+    historyReset = false;
     const UINT wantedWidth = (width + scale - 1) / scale, wantedHeight = (height + scale - 1) / scale;
     if (lowColor && wantedWidth == lowWidth && wantedHeight == lowHeight && interleave == lowInterleave) return true;
+    const bool sizeChanged = !lowColor || wantedWidth != lowWidth || wantedHeight != lowHeight;
 
     lowColor.Reset();
     lowDistance.Reset();
@@ -350,12 +357,6 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave)
     lowDistanceTarget.Reset();
     lowColorView.Reset();
     lowDistanceView.Reset();
-    for (UINT i = 0; i < 2; ++i)
-    {
-        history[i].Reset();
-        historyTarget[i].Reset();
-        historyView[i].Reset();
-    }
     D3D11_TEXTURE2D_DESC desc{};
     desc.Width = wantedWidth;
     desc.Height = wantedHeight;
@@ -363,18 +364,36 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave)
     desc.SampleDesc.Count = 1;
     desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
-    for (UINT i = 0; i < 2; ++i)
-        if (FAILED(device->CreateTexture2D(&desc, nullptr, history[i].GetAddressOf()))
-            || FAILED(device->CreateRenderTargetView(history[i].Get(), nullptr, historyTarget[i].GetAddressOf()))
-            || FAILED(device->CreateShaderResourceView(history[i].Get(), nullptr, historyView[i].GetAddressOf())))
+    if (sizeChanged)
+    {
+        for (UINT i = 0; i < 2; ++i)
         {
-            lowColor.Reset();
-            return false;
+            history[i].Reset();
+            historyTarget[i].Reset();
+            historyView[i].Reset();
+            historyDistance[i].Reset();
+            historyDistanceTarget[i].Reset();
+            historyDistanceView[i].Reset();
         }
-    // The march's own targets: a pixel for each it marches in a frame.
+        historyIndex = 0;
+        desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
+        for (UINT i = 0; i < 2; ++i)
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, history[i].GetAddressOf()))
+                || FAILED(device->CreateRenderTargetView(history[i].Get(), nullptr, historyTarget[i].GetAddressOf()))
+                || FAILED(device->CreateShaderResourceView(history[i].Get(), nullptr, historyView[i].GetAddressOf())))
+                return false;
+        desc.Format = DXGI_FORMAT_R32_FLOAT;
+        for (UINT i = 0; i < 2; ++i)
+            if (FAILED(device->CreateTexture2D(&desc, nullptr, historyDistance[i].GetAddressOf()))
+                || FAILED(device->CreateRenderTargetView(historyDistance[i].Get(), nullptr, historyDistanceTarget[i].GetAddressOf()))
+                || FAILED(device->CreateShaderResourceView(historyDistance[i].Get(), nullptr, historyDistanceView[i].GetAddressOf())))
+                return false;
+        historyReset = true;
+    }
+    // The march's own targets: a pixel for each it marches in a frame. An interleave change only remakes these; the history is kept.
     desc.Width = (wantedWidth + interleave - 1) / interleave;
     desc.Height = (wantedHeight + interleave - 1) / interleave;
+    desc.Format = DXGI_FORMAT_R16G16B16A16_FLOAT;
     if (FAILED(device->CreateTexture2D(&desc, nullptr, lowColor.GetAddressOf()))) return false;
     desc.Format = DXGI_FORMAT_R32_FLOAT;
     if (FAILED(device->CreateTexture2D(&desc, nullptr, lowDistance.GetAddressOf()))) return false;
@@ -382,10 +401,7 @@ bool ensureLowTargets(UINT width, UINT height, UINT scale, UINT interleave)
         || FAILED(device->CreateRenderTargetView(lowDistance.Get(), nullptr, lowDistanceTarget.GetAddressOf()))
         || FAILED(device->CreateShaderResourceView(lowColor.Get(), nullptr, lowColorView.GetAddressOf()))
         || FAILED(device->CreateShaderResourceView(lowDistance.Get(), nullptr, lowDistanceView.GetAddressOf())))
-    {
-        lowColor.Reset();
         return false;
-    }
 
     lowWidth = wantedWidth;
     lowHeight = wantedHeight;
@@ -408,9 +424,16 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale, UINT interleave)
     if (FAILED(targetResource.As(&targetTexture))) return false;
     D3D11_TEXTURE2D_DESC targetDesc{};
     targetTexture->GetDesc(&targetDesc);
+    bool historyReset = false;
     {
         std::lock_guard lock(resourceMutex);
-        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height, scale, interleave)) return false;
+        if (!ensureLowTargets(targetDesc.Width, targetDesc.Height, scale, interleave, historyReset)) return false;
+    }
+    if (historyReset && viewHistory)
+    {
+        // New history textures hold nothing: tell the resolve so it starts from this frame rather than reading them.
+        const float noView[24]{};
+        context->UpdateSubresource(viewHistory.Get(), 0, nullptr, noView, 0, 0);
     }
 
     UINT viewports = 1;
@@ -431,15 +454,16 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale, UINT interleave)
     drawOverScene(context);
 
     // The history: this frame's march blended into the last, at the same size.
-    ID3D11ShaderResourceView* gameViews[4]{};
-    context->PSGetShaderResources(LowColorSlot, 4, gameViews);
+    ID3D11ShaderResourceView* gameViews[5]{};
+    context->PSGetShaderResources(LowColorSlot, 5, gameViews);
     const UINT next = historyIndex ^ 1;
-    auto* resolveTarget = historyTarget[next].Get();
-    context->OMSetRenderTargets(1, &resolveTarget, nullptr);
+    ID3D11RenderTargetView* const resolveTargets[]{historyTarget[next].Get(), historyDistanceTarget[next].Get()};
+    context->OMSetRenderTargets(2, resolveTargets, nullptr);
     const D3D11_VIEWPORT viewport{0, 0, static_cast<float>(lowWidth), static_cast<float>(lowHeight), 0, 1};
     context->RSSetViewports(1, &viewport);
-    ID3D11ShaderResourceView* const resolveViews[]{lowColorView.Get(), nullptr, historyView[historyIndex].Get(), viewHistoryView.Get()};
-    context->PSSetShaderResources(LowColorSlot, 4, resolveViews);
+    ID3D11ShaderResourceView* const resolveViews[]{lowColorView.Get(), lowDistanceView.Get(), historyView[historyIndex].Get(),
+        viewHistoryView.Get(), historyDistanceView[historyIndex].Get()};
+    context->PSSetShaderResources(LowColorSlot, 5, resolveViews);
     context->PSSetShader(resolvePixel.Get(), nullptr, 0);
     drawOverScene(context);
 
@@ -447,11 +471,11 @@ bool drawAtHalfSize(ID3D11DeviceContext* context, UINT scale, UINT interleave)
     context->OMSetRenderTargets(1, &restoreTarget, gameDepthView.Get());
     context->RSSetViewports(1, &gameViewport);
     context->OMSetBlendState(gameBlend.Get(), blendFactor, sampleMask);
-    ID3D11ShaderResourceView* const lowViews[]{historyView[next].Get(), lowDistanceView.Get(), nullptr, nullptr};
-    context->PSSetShaderResources(LowColorSlot, 4, lowViews);
+    ID3D11ShaderResourceView* const lowViews[]{historyView[next].Get(), historyDistanceView[next].Get(), nullptr, nullptr, nullptr};
+    context->PSSetShaderResources(LowColorSlot, 5, lowViews);
     context->PSSetShader(compositePixel.Get(), nullptr, 0);
     drawOverScene(context);
-    context->PSSetShaderResources(LowColorSlot, 4, gameViews);
+    context->PSSetShaderResources(LowColorSlot, 5, gameViews);
     historyIndex = next;
 
     // This frame's view, for the next frame's history.
@@ -586,6 +610,9 @@ void detach() noexcept
         history[i].Reset();
         historyTarget[i].Reset();
         historyView[i].Reset();
+        historyDistance[i].Reset();
+        historyDistanceTarget[i].Reset();
+        historyDistanceView[i].Reset();
     }
     lowColor.Reset();
     lowDistance.Reset();
@@ -683,7 +710,7 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     context->PSGetConstantBuffers(SettingsSlot, 1, gameSettings.GetAddressOf());
     {
         static std::chrono::steady_clock::time_point lastDraw{};
-        static std::uint32_t drawCount = 0;
+        static std::uint32_t drawCount = 0, mainDrawCount = 0;
         static float weatherCover = -1;
         const auto now = std::chrono::steady_clock::now();
         const float elapsed = lastDraw.time_since_epoch().count() && !weather::isGamePaused() ? std::chrono::duration<float>(now - lastDraw).count() : 0;
@@ -707,9 +734,11 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
         }
         else lastClock = -1;
         const float travel = driftSeconds * CloudWindScale * WindOf(weather::state().requested.value_or(weather::Type::Sunny));
+        // Main-view draws have their own phase so a mirror or other auxiliary draw does not skip one of the four pixels marched.
+        const float cloudFrame = static_cast<float>((mainView ? mainDrawCount++ : drawCount++) % 1024);
         const ShaderSettings values{steps.load(std::memory_order_relaxed), coverage.load(std::memory_order_relaxed),
             size.load(std::memory_order_relaxed), shadow.load(std::memory_order_relaxed),
-            travel * WindDirectionX, travel * WindDirectionZ, 1.0f, static_cast<float>(drawCount++ % 1024), weatherCover,
+            travel * WindDirectionX, travel * WindDirectionZ, 1.0f, cloudFrame, weatherCover,
             static_cast<float>(marchScale), atDome ? 1.0f : 0.0f, static_cast<float>(interleave)};
         std::lock_guard lock(resourceMutex);
         if (settingsBuffer && !FAILED(write(context, settingsBuffer.Get(), values)))
