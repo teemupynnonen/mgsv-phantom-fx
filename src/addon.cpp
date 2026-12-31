@@ -301,6 +301,7 @@ bool onDraw(command_list* list, uint32_t vertices, uint32_t instances, uint32_t 
     reflections::note(context, call, shader);
     forward_surfaces::note(context, shader);
     sea::note(context, call, shader);
+    clouds::note(call, shader);
 
     // 2. While upscaling, the game's grading draws at the output size, whoever draws it.
     if (upscaler::beforePostDraw(context, call, shader))

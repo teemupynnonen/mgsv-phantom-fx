@@ -95,9 +95,11 @@ std::atomic<bool> fullResolution{};
 // The clouds' drift (cloud_wind below): the distance travelled in metres, summed on the GPU from each draw's step.
 // A structured buffer of two float4s, [0].xy the distance.
 // The weather's wind at the cloud layer in metres a second (the sea's table, as the clouds follow the same wind), and its
-// direction: the layer's own is not in the game's constants, only an offset that stops with its clock.
-constexpr float CloudWindScale = 2;
-constexpr float WindDirectionX = 0.8f, WindDirectionZ = 0.6f;
+// direction: the game's cloud offset (cPSMaterial c5.zw) drifts towards (-0.530, 0.848), moving 1.7 times faster in rain
+// than in sun (23 against 13.5 m/s at normal time). The deck's cloud cells are wider than the game's, so its wind runs
+// faster to cross the sky at the game's pace: 30 m/s in sun to 70 in rain.
+constexpr float CloudWindScale = 5;
+constexpr float WindDirectionX = -0.530f, WindDirectionZ = 0.848f;
 // The game's clock at its normal pace, in game seconds per real second (measured: 587 in 29.4 s), what the wind's speed is
 // for; and the most the drift follows it, in times the real step, so a set clock does not fling the clouds across the sky.
 constexpr float NormalClockRate = 20, MostClockSpeedUp = 50, SecondsPerDay = 86400;
@@ -151,6 +153,7 @@ std::atomic<bool> isOn{};
 bool hasFailed{};
 std::atomic<bool> drawn{}; // The add-on has drawn the clouds over the scene at least once since they were turned on
 bool cloudDrawSeen{}; // The main view's cloud draw came since its last dome draw (render thread only)
+std::atomic<bool> skyHasSun{true}; // The last sky draw had the sun's or moon's sprite: not fog or a sandstorm
 
 // The march at half the render size (ShaderSettings::scale): a quarter of the pixels, each for a 2 x 2 block, and then
 // clouds_composite.hlsl over the scene at full size. At full size the clouds cost 5 to 9 ms at 1080p, so that is the
@@ -592,7 +595,16 @@ void detach() noexcept
     isOn.store(false, std::memory_order_relaxed);
     drawn.store(false, std::memory_order_relaxed);
     cloudDrawSeen = false;
+    skyHasSun.store(true, std::memory_order_relaxed);
     hasFailed = false;
+}
+
+void note(const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
+{
+    if (call.indexed || call.count != 3 || !isOn.load(std::memory_order_relaxed)) return;
+
+    if (const auto* row = shader.row(); row && row->pass == game_shaders::GamePass::Sky)
+        skyHasSun.store(row->hasSprite, std::memory_order_relaxed);
 }
 
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
@@ -609,6 +621,12 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
     {
         if (!isOn.load(std::memory_order_relaxed)) return false;
         if (!isMainView(context) || std::exchange(cloudDrawSeen, false)) return true;
+        // Fog draws the dome alone too, as the ACC does, but hides the clouds: the game's dome stays, without a deck or its shadow.
+        if (!skyHasSun.load(std::memory_order_relaxed))
+        {
+            shadowDrawn.store(false, std::memory_order_relaxed);
+            return false;
+        }
         // The main view's cloud draw did not come after the last dome: the ACC draws the dome alone (frame log, 2026-11-29), and
         // left out with nothing in its place the sky had no clouds. The deck is drawn here instead. The game's cloud material is not
         // bound at this draw: without the physical sky the light is the one the world's last cloud draw kept (cloud_wind.cs.hlsl).

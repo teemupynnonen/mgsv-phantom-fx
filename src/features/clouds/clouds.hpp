@@ -30,6 +30,8 @@ ID3D11Texture2D* shadowTexture() noexcept;
 // For the budget.
 Health health();
 
+// Before any draw: whether the game's sky has a sun, which tells the ACC's lone dome from fog's.
+void note(const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 // The cloud draw: true when it was drawn here, with the game's own pixel shader put back.
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 }

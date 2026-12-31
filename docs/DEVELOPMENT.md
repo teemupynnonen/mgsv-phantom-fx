@@ -4531,14 +4531,18 @@ game's clouds untouched.
   cloud shadow stands.
 - **The wind and a pause.** The game's cloud offset (`cPSMaterial` `c5.zw`) moves only with game time, so a
   stopped clock froze the clouds. Their drift is now the weather's own wind (the sea's table, 4 to 14 m/s)
-  times 2, over the real time since the last draw (the ACC, whose clock does not advance, uses real time directly and
-  doubles the drift); the direction is fixed, as the game's constants hold no wind direction at the layer. A one-thread compute shader adds each draw's step
-  to a structured buffer (`t17`); its x and y offset the group lookup (x 0.00005) and the 3D noise
-  (x 0.00022). The game's pause (`weather::isGamePaused`, the sea's own check) stops the step, so a pause
-  menu, photo mode or a frozen frame holds them, and 0% freezes them.
+  times 5, over the real time since the last draw (the ACC, whose clock does not advance, uses real time directly
+  too); the direction is fixed to the game's own, (-0.530, 0.848), and the scale matches the game's drift across the
+  sky in sun, running about a third faster in rain (its offset moves 1.7 times faster in rain than in sun, measured at
+  Mother Base on 2026-12-30). A
+  one-thread compute shader adds each draw's step to a structured buffer (`t17`); its x and y offset the group lookup
+  (x 0.00005) and the 3D noise (x 0.00022). The game's pause (`weather::isGamePaused`, the sea's own check) stops
+  the step, so a pause menu, photo mode or a frozen frame holds them, and 0% freezes them.
 - **The painted dome.** `tpp3dfw_constant_sky`, drawn just before the game's cloud draw, paints its own
   wisps of cloud; with the deck on, that draw is left out, or the sky showed two layers, the soft one
-  showing through the deck.
+  showing through the deck. Two skies draw the dome without a cloud draw after it. The ACC's gets the deck in
+  the dome's place. Fog's (`Sky_Draw_TppNoSky`, frame-14349, Mother Base) keeps the game's dome, with no deck
+  and no ground shadow: taken for the ACC, it had a dark deck in front of the fog.
 - **Mirrors.** The full-screen draw runs only when the viewport and the bound scene depth are the render
   target's own, single-sampled. A mirror's smaller camera keeps the game's dome draw, without depth, so a
   reflection does not show the main view's deck twice.
