@@ -4,6 +4,11 @@
 
 - **No more white haze over the right of the screen at low render resolutions.** With upscaling at a render size below 984x552 (Performance at 1440x810, for example), the game's bloom was cut off and the bright sky at its edge smeared over whatever was on the right and bottom of the screen. Bloom now stays where the light is.
 - **Lens effects keep the upscaled image's sharpness at low render resolutions.** With upscaling, the game's camera effects that redraw the screen (rain drops on the lens, blood, chromatic aberration, radial blur) used a copy of the scene at the internal render size and stretched it over the output, making the whole image look low-resolution while one was active. They now keep the output image's detail.
+- **Intel XeSS joins DLSS and FSR.** XeSS is a third **Upscaler** choice, with Native AA and its own quality modes, for
+  any recent GPU and best on Intel Arc. It adds `libxess.dll` beside the add-on.
+- **Fog hides the clouds again.** In foggy weather, dark clouds showed in front of fog thick enough to hide the buildings beside
+  you; the sky there is now the game's own fog, and the hidden clouds no longer shade the ground.
+- **Clouds drift at the game's own pace, faster in rain.** They moved several times slower than the game's clouds, most visibly in rain; they now cross the sky as the game's own clouds do, in the game's wind direction, and faster in rain than in any other weather.
 - **HDR turns on and off without a restart.** A new **Switch without a restart** setting (`hdr_hot`, off by default) keeps the scene
   in 16-bit float from start and turns **16-bit color precision** on, so the overlay's **HDR output** switch applies from the next
   frame: the colour space, the grading and the sky's clamp follow it, and the display is asked again each time, so turning HDR on in

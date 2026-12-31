@@ -13,8 +13,8 @@
 #include <string_view>
 #include <vector>
 
-// Direct3D 12 work at a point of the game's Direct3D 11 immediate context, for what runs on Direct3D 12 only: FSR
-// (fsr_upscaler.hpp) and Ray Reconstruction (ray_reconstruction.hpp). A native Direct3D 12 device on the game's GPU
+// Direct3D 12 work at a point of the game's Direct3D 11 immediate context, for FSR (fsr_upscaler.hpp),
+// XeSS (xess_upscaler.hpp) and Ray Reconstruction (ray_reconstruction.hpp). A native Direct3D 12 device on the game's GPU
 // works on textures Direct3D 11 shares, and the two take turns through a shared fence.
 namespace phantom_fx::d3d12_host
 {
