@@ -659,7 +659,6 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     if (makeGuideTextures) makeGuides(depth, *sceneCamera, sun ? sun->skyReflectionFloor : 0, reflections::isReflecting());
     const auto reconstructedFrames = reconstructions.load(std::memory_order_relaxed);
     const bool isDenoisedByReconstruction = reconstructedFrames != reconstructionsAtKick;
-    const bool isForReconstruction = asked.asksRayReconstruction && isDenoisedByReconstruction;
 
     // The point and spot lights recorded for this frame, a bit each in their shadow mask. Direct lighting lights
     // them itself, with their masks.
