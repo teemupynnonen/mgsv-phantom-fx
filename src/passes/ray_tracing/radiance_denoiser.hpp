@@ -67,7 +67,7 @@ class Denoiser
 {
 public:
     // Throws on Direct3D 12 or NRD errors. `guides` outlives it.
-    Denoiser(ID3D12Device* device, const Guides& guides, Signal signal);
+    Denoiser(ID3D12Device* device, const Guides& guides, Signal which);
     ~Denoiser();
     Denoiser(const Denoiser&) = delete;
     Denoiser& operator=(const Denoiser&) = delete;
