@@ -162,7 +162,6 @@ void movesAPrefabLight()
 
     // A placement turned a quarter turn about y and scaled twice: the lamp's local place is rotated and scaled in the world.
     const std::array<float, 12> transform{0, 0, 2, 10, 0, 2, 0, 20, -2, 0, 0, 30};
-    const std::array<float, 3> world{10, 20, 30};
     const std::array<float, 3> at{0.25f, 0.5f, -0.1f};
     const std::array<float, 3> lampWorld{10 + 2 * (-0.1f), 20 + 2 * 0.5f, 30 + (-2) * 0.25f};
     const auto roundTrip = toLocal(transform, lampWorld);

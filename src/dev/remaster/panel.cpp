@@ -484,11 +484,11 @@ void drawLampTune(const LampRow& lamp)
             ImGui::Dummy({1, ImGui::GetTextLineHeight()});
         }
 
-        float brightness = active.brightness;
+        float prefabBrightness = active.brightness;
         rowLabel("Brightness");
-        if (track("##prefabBrightness", brightness, 0.05f, 2.0f, 1.0f, false)) editPrefabBrightness(active, brightness);
+        if (track("##prefabBrightness", prefabBrightness, 0.05f, 2.0f, 1.0f, false)) editPrefabBrightness(active, prefabBrightness);
         ImGui::SetCursorPosX(ImGui::GetCursorPosX() + px(LabelWidth + 10));
-        text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:.2g} x", brightness));
+        text(ImGui::GetCursorScreenPos(), colour::Text, std::format("{:.2g} x", prefabBrightness));
         ImGui::Dummy({1, ImGui::GetTextLineHeight() + px(10)});
     }
 

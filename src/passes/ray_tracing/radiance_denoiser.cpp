@@ -52,18 +52,18 @@ void Guides::record(gi_d3d12::Recorder& r, std::uint32_t width, std::uint32_t he
     r.barrier();
 }
 
-void Denoiser::DestroyInstance::operator()(nrd::Instance* instance) const
+void Denoiser::DestroyInstance::operator()(nrd::Instance* toDestroy) const
 {
-    nrd::DestroyInstance(*instance);
+    nrd::DestroyInstance(*toDestroy);
 }
 
-Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal signal)
-    : device(device), guides(guides), sizeX(guides.width()), sizeY(guides.height()), signal(signal)
+Denoiser::Denoiser(ID3D12Device* device, const Guides& guides, Signal which)
+    : device(device), guides(guides), sizeX(guides.width()), sizeY(guides.height()), signal(which)
 {
     const UINT width = sizeX, height = sizeY;
     std::vector<nrd::DenoiserDesc> denoisers;
-    if (signal == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR_SH}};
-    else if (signal == Signal::Lamps) denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
+    if (which == Signal::Reflections) denoisers = {{Reflection, nrd::Denoiser::RELAX_SPECULAR_SH}};
+    else if (which == Signal::Lamps) denoisers = {{Lamps, nrd::Denoiser::RELAX_DIFFUSE_SH}};
     else denoisers = {{Surface, nrd::Denoiser::RELAX_SPECULAR}};
 
     nrd::InstanceCreationDesc creation{};

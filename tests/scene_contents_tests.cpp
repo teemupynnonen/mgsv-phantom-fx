@@ -577,8 +577,8 @@ void characterRefitCadence()
             expect(skipped.skins.empty() && missed.memory.refitted.empty(), "Without a newer list no character is posed.");
             continue;
         }
-        const auto update = missed.run(missedFrame);
-        expect(missed.memory.refitted == std::vector<BlasId>{overdueBlas} && update.skins.size() == 2,
+        const auto overdueUpdate = missed.run(missedFrame);
+        expect(missed.memory.refitted == std::vector<BlasId>{overdueBlas} && overdueUpdate.skins.size() == 2,
             "An overdue far character is posed and refitted at the next snapshot, even when its parity frame had none.");
     }
 }

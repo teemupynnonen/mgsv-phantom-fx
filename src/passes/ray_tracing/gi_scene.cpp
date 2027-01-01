@@ -671,7 +671,6 @@ std::optional<std::uint32_t> Scene::openTexture(const SceneTexture& texture)
     auto& opened = textures[textureSlot];
     check(opened.open(device, texture.texture), "Opening one of the game's textures");
     freeTextures.pop_back();
-    const auto desc = opened.resource->GetDesc();
     writeTexture(textureSlot, opened.resource.Get(), texture.viewFormat, texture.mips);
 
     return textureSlot;
