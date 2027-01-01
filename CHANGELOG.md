@@ -1,6 +1,6 @@
 # Phantom FX changelog
 
-## Unreleased
+## 2.1.1
 
 - **Clouds cost much less on Low and Medium.** Each frame now draws a quarter of the clouds' pixels and keeps the rest from the
   frames before, and every quality reads the clouds' light less often deep inside them. Without a ray-traced **Lighting Mode** the
