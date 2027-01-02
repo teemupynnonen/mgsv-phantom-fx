@@ -561,9 +561,11 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const bool isScar = root[0] > SnakeScar[0] && root[1] < SnakeScar[1] && root[2] > SnakeScar[2];
             return isHorn || isScar || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth && !isOverEar);
         });
-        scalpSites = painted;
         std::vector<Vec3> grown;
         for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
+        // The ponytail's core wears the head's texture, but is no scalp: taken for some, the nape bulges out towards it.
+        std::erase_if(painted.strands, [&](const Strand& strand) { return std::ranges::any_of(paintedParts, [&](const ModelPart* part) { return part->mesh == strand.mesh && isTailCore(*part); }); });
+        scalpSites = painted;
         readCards(grown);
         // The locks over his forehead keep the cards' own paths: nothing fills, combs or copies them.
         takeFringe(groom, painted, headPoints, SnakeForehead);
