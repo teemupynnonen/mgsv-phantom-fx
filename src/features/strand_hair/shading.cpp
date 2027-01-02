@@ -166,6 +166,19 @@ Shading shadingOf(const Groom& hair, const Vec3& middle, const Vec3& tie)
     const auto median = sorted.begin() + static_cast<std::ptrdiff_t>(sorted.size() / 2);
     std::ranges::nth_element(sorted, median);
     for (const float depth : depths) shading.openness.push_back(std::exp(-0.7f * depth / std::max(*median, 1e-9f)));
+
+    const auto looks = looksOf(hair);
+    Grid counts(hair.points);
+    for (const Vec3& p : hair.points) counts.add(p, 1);
+    counts.blur(3);
+    shading.tones.resize(hair.points.size());
+    for (int c = 0; c < 3; ++c)
+    {
+        Grid sums(hair.points);
+        for (std::size_t i = 0; i < hair.points.size(); ++i) sums.add(hair.points[i], looks[i].color[c]);
+        sums.blur(3);
+        for (std::size_t i = 0; i < hair.points.size(); ++i) shading.tones[i][c] = sums.at(hair.points[i]) / std::max(counts.at(hair.points[i]), 1e-9f);
+    }
     return shading;
 }
 }

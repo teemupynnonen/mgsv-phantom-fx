@@ -1106,6 +1106,10 @@ void shadesByDepth()
     const std::size_t inner = 30 * 5 + 2, outer = (4 * 60 + 30) * 5 + 2;
     expect(shading.normals.size() == hair.points.size() && shading.normals[outer][1] > 0.95f && shading.normals[inner][1] > 0.8f, "Hair faces away from the head.");
     expect(shading.openness[outer] > 0.4f && shading.openness[inner] < shading.openness[outer] * 0.6f, "Hair under other hair is darker.");
+    hair.looks = looksOf(hair);
+    for (std::size_t i = 0; i < hair.looks.size(); ++i) hair.looks[i].color = i / 5 % 2 ? Vec3{1, 1, 1} : Vec3{};
+    const auto tones = shadingOf(hair, {0.03f, 0, 0.024f}, {0, 0, -1}).tones;
+    expect(tones.size() == hair.points.size() && std::abs(tones[outer][0] - 0.5f) < 0.1f && std::abs(tones[outer + 5][0] - 0.5f) < 0.1f, "Hairs side by side share a tone.");
     const auto looks = looksOf(hair);
     expect(close(looks[2].uv[0], 0.2f) && close(looks[2].uv[1], 0.5f), "A point knows its place on the card.");
 }
@@ -1280,6 +1284,13 @@ void samplesAlphaImages()
 }
 }
 
+void soaksInTheRain()
+{
+    expect(wetnessAfter(0, 1, false) == 0 && wetnessAfter(1, 1, true) == 1, "Dry hair stays dry without rain, and soaked hair soaked in it.");
+    expect(wetnessAfter(0.4f, 0, true) == 0.4f && wetnessAfter(0.4f, 0, false) == 0.4f, "Hair stays as wet as it is while the game is paused.");
+    expect(std::abs(wetnessAfter(0, 15, true) - 0.5f) < 1e-4f && wetnessAfter(0.5f, 46, false) == 0, "Hair is half soaked after 15 seconds of rain, and dry 46 after it.");
+}
+
 int main()
 {
     try
@@ -1314,6 +1325,7 @@ int main()
         softensTheHairline();
         plantsRootsAndTakesTheFringe();
         laysLocksOverTheTop();
+        soaksInTheRain();
         takesTheLocksThatEndThere();
         keepsTheBodyUnderTheHead();
         looseHairFollowsItsGuides();

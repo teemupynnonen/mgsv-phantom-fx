@@ -199,14 +199,14 @@ void reloadShadersIfSaved()
 
 // Writes the replacement shaders' options on `context`; call with resourceMutex held. With the
 // ray-traced shadow, the shadow map's part is always soft.
-void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow, bool hasStrandHair)
+void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow, float strandHair)
 {
     constexpr float DegreesToRadians = 3.14159265f / 180;
     const ShaderOptions values{composition.softShadows || rayTraced ? 1.0f : 0.0f, std::tan(composition.sun.diameterDegrees * 0.5f * DegreesToRadians),
         turnPattern.load(std::memory_order_relaxed) ? static_cast<float>(frame.load(std::memory_order_relaxed) % PatternTurns) : 0.0f,
         hasContactShadow ? 1.0f : 0.0f, rayTraced ? 1.0f : 0.0f,
         // The rays trace the add-on's clouds' shadow (clouds::shadowTexture) into theirs: the game's cloud texture would shade twice.
-        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, hasStrandHair ? 1.0f : 0.0f};
+        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, strandHair};
     check(write(context, optionsBuffer.Get(), values), "Writing the sun shadow options");
 }
 
@@ -299,7 +299,9 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
     if (rayTraced && !composition.rayTraced.withGameShadows) isShadowMapped = false;
 
-    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
+    // The game's own pass has no sky in rain alone: one whose sky the reflections bring is no rain.
+    const float strandOption = !strandHair ? 0.0f : sun.reflectsSky ? 1.0f : 2.0f;
+    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, strandOption);
     ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView, gameStrandView;
     ComPtr<ID3D11Buffer> gameOptions;
     context->PSGetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
@@ -328,7 +330,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
                 game_shadow::draw(device.Get(), context, call, static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
 
             context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
-            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
+            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, strandOption);
         }
     }
 

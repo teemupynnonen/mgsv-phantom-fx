@@ -26,6 +26,8 @@ struct Interpolants
     nointerpolation float fade : TEXCOORD1;
     nointerpolation float lean : TEXCOORD7;     // How far this hair's highlight lies from its neighbours', -1 to 1
     nointerpolation uint isOnSkin : TEXCOORD9;  // A beard's
+    nointerpolation float soft : TEXCOORD11;    // How far locks are shaded as one, 0 to 1
+    nointerpolation float wet : TEXCOORD12;     // 0 to 1
     float3 sway : TEXCOORD10;                   // From where it hung in the last frame, in the head's space
 };
 

@@ -19,6 +19,10 @@ cbuffer Strands : register(b8)
     float g_VolumeCell;   // Metres
     uint3 g_VolumeSize;
     uint g_PointCount;
+    float g_Soft;       // How far locks are shaded as one, 0 to 1 (strands_vs.hlsl)
+    float g_LeastWidth; // Of a pixel's, as the G-buffer's draw takes it: less where a pixel has several samples
+    float g_Wet;        // By the rain, 0 to 1
+    float g_StrandsPadding;
 };
 
 struct Point

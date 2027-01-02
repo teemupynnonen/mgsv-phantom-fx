@@ -11,6 +11,9 @@ static const float HairPi = 3.14159265;
 static const float HairRoughness = 0.46;
 static const float SurfaceStrength = 0.25, ThroughStrength = 0.4, ReturnedStrength = 1.5, DiffuseStrength = 0.9;
 static const float ThroughAbsorption = 0.9; // 0.5 for a single hair
+// Water lies over a hair's scales: its shine narrows, and comes back a little stronger. More of it looks like metal.
+static const float WetRoughness = 0.31, WetSurfaceStrength = 0.7;
+static const float WetSkyShine = 0.8; // Of the clouds overhead in rain, which is all that wet hair has to shine with
 static const float HairWrap = 0.4;          // How far round the head the light handed from hair to hair reaches
 static const float SkinWrap = 0.25;         // The same of a beard's hairs, round the face
 // Of the light, how much each hair it comes through on the way takes, whatever its colour and by its colour; and of the light the
@@ -31,7 +34,7 @@ float HairFresnel(float cosine)
 // What a hair sends to the eye of the light on it, in three ways (Marschner et al., 2003), as Karis fits them to curves ("Physically
 // Based Hair Shading in Unreal", 2016): off its surface, white; through it, in its colour, when lit from behind; and off its far
 // side, in its colour twice over. `along` points to the tip, `lean` is in radians.
-float3 HairScattering(float3 along, float3 toEye, float3 toLight, float3 color, float lean)
+float3 HairScattering(float3 along, float3 toEye, float3 toLight, float3 color, float lean, float wet)
 {
     const float tilt = 0.035; // Of the hair's scales
     const float sinLight = clamp(dot(along, toLight), -1, 1), sinEye = clamp(dot(along, toEye), -1, 1);
@@ -40,7 +43,7 @@ float3 HairScattering(float3 along, float3 toEye, float3 toLight, float3 color, 
     const float cosPhi = dot(lightAcross, eyeAcross) * rsqrt(dot(lightAcross, lightAcross) * dot(eyeAcross, eyeAcross) + 1e-4);
     const float cosHalfPhi = sqrt(saturate(0.5 + 0.5 * cosPhi));
     const float angle = sinLight + sinEye - lean;
-    const float width = HairRoughness * HairRoughness;
+    const float roughness = lerp(HairRoughness, WetRoughness, wet), width = roughness * roughness;
 
     const float surfaceShift = 2 * sin(-2 * tilt) * (cos(2 * tilt) * cosHalfPhi * sqrt(1 - sinEye * sinEye) + sin(-2 * tilt) * sinEye);
     const float surface = HairLobe(width * sqrt(2.0) * max(cosHalfPhi, 0.05), angle - surfaceShift) * 0.25 * cosHalfPhi
@@ -56,7 +59,7 @@ float3 HairScattering(float3 along, float3 toEye, float3 toLight, float3 color, 
     const float3 returned = HairLobe(width * 2, angle - 4 * tilt) * (1 - inside) * (1 - inside) * inside * exp(17 * cosPhi - 16.78)
         * pow(color, 0.8 / cosDifference);
 
-    return surface * SurfaceStrength + through * ThroughStrength + returned * ReturnedStrength;
+    return surface * lerp(SurfaceStrength, WetSurfaceStrength, wet) + through * ThroughStrength + returned * ReturnedStrength;
 }
 
 // What is left of the light in each colour after `crossed` hairs: thin hair glows warm with the light behind it, thick hair is dark.
@@ -75,7 +78,7 @@ float HairOffSkin(Strand strand, float3 normal, float3 toLight)
 float3 HairShine(Strand strand, float3 normal, float3 toEye, float3 toLight, float crossed)
 {
     const float lean = strand.lean * 0.05; // Radians
-    return HairPi * HairScattering(strand.along, toEye, toLight, strand.color, lean) * HairPassed(strand.color, crossed)
+    return HairPi * HairScattering(strand.along, toEye, toLight, strand.color, lean, strand.wet) * HairPassed(strand.color, crossed)
         * HairOffSkin(strand, normal, toLight);
 }
 
