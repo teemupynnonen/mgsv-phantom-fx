@@ -1250,6 +1250,10 @@ dividing by zero.
     place of its own on the scalp (`growAt`), runs from a parting back to the tie (`Parting` in `comb.hpp`), and then `scruff` breaks
     it up into pointed locks of uneven length. Over it lie locks traced on the game's own cards (`takeOverlay`), which end short of the
     tie and stand off at their tips. Starts show at the hairline and the parting only; the rest lies under longer hair.
+  - In rain the hair gets wet (`wetnessAfter` in `shading.hpp`: soaked after 30 s, dry 90 s after it, in the game's time, by the weather
+    alone: under a roof too). Wet hair is darker and its shine narrower (`strands_vs.hlsl`, `strand_light.hlsli`); the strands' record
+    carries it to the sun and the lamps. Under rain clouds the sun gives it nothing to shine with, so `sun_light.ps.hlsl` adds the sky
+    overhead there. `strand_hair wet <0 to 1>` tries it in any weather.
   - The thin locks before his ears and over their front edge are the cards' own, picked by where they end (`takeEnding`). They are added
     after `leaveOutAstray`, which takes out all other hair that crosses an ear.
   - The eyepatch's straps lie on the scalp in the game's model, so strands bury them. `layStrap` finds their lines in the mesh, and where

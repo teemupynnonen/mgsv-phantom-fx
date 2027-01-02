@@ -15,6 +15,7 @@
 #include "passes/ray_tracing/engine_scene.hpp"
 #include "passes/ray_tracing/half_float.hpp"
 #include "passes/ray_tracing/scene_description.hpp"
+#include "weather.hpp"
 
 #include <Windows.h>
 #include <wrl/client.h>
@@ -1056,10 +1057,25 @@ void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newMo
     }
 }
 
+namespace
+{
+// In the game's time, as the rain falls.
+void soak(ID3D11DeviceContext* immediate) noexcept
+{
+    static double last = game_loop::seconds();
+    static float wetness{};
+    const double now = game_loop::seconds();
+    const auto sky = weather::state();
+    wetness = wetnessAfter(wetness, static_cast<float>(std::max(now - std::exchange(last, now), 0.0)), sky.available && sky.requested == weather::Type::Rainy);
+    render::setWetness(immediate, wetness);
+}
+}
+
 void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& camera,
     std::span<scene_description::CharacterInstance> characters) noexcept
 {
     placeSwing(characters);
+    soak(immediate);
     if (!live || !live->simulation) return;
 
     try

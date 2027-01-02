@@ -121,6 +121,7 @@ Interpolants main(uint corner : SV_VertexID)
     // No two hairs alike, and those that lie deeper get less light.
     if (isHeadHair) output.color *= lerp(lerp(0.85, 1.1, other.y), lerp(0.95, 1.0, other.y), g_Soft) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
     else output.color *= lerp(1.0, 1.4, other.y); // Lone hairs over skin: much darker than the cards they look black, much lighter grey
+    output.wet = smoothstep(0, 1, saturate(g_Wet * 1.5 - 0.5 * other.z)); // Each hair soaks and dries at a time of its own
     // Hairs on a strand's one side face that way a little; much, and each glints apart like wire.
     const float3 facing = lerp(Bytes(found.normal), Bytes(following.normal), t) / 127.5 - 1 + offset * (isHeadHair ? lerp(60, 15, g_Soft) : 80);
     const float4 inLock = g_Soft && isHeadHair ? InLock(now, normalize(facing)) : float4(facing, 1);
@@ -129,6 +130,8 @@ Interpolants main(uint corner : SV_VertexID)
     output.uv = uv == 0xFFFFFFFF ? 0 : float3((uv & 0xFFFF) / 65535.0, (uv >> 16) / 65535.0, 1);
     output.open = isHeadHair ? lerp(found.normal >> 24, following.normal >> 24, t) / 255.0 : BeardOpenness;
     if (g_Soft && isHeadHair) output.open = lerp(output.open, inLock.w, g_Soft);
+    // Water lets light in and keeps it: darker, and deeper in colour. Less so under other hair, which the game's grading would turn green.
+    output.color = pow(output.color, 1 + 0.15 * output.wet) * (1 - (isHeadHair ? 0.22 * output.open : 0.05) * output.wet);
     output.soft = isHeadHair ? g_Soft : 0;
     // By the strand's own way, not the hair's, whose waves would each glint apart.
     output.along = normalize(ViewOf(now + way) - ViewOf(now) + 1e-9);

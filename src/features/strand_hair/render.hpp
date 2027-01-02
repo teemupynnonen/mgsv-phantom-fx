@@ -6,6 +6,7 @@
 
 #include <wrl/client.h>
 #include <cstdint>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -47,6 +48,8 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
 void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points);
 // Instead of it, a frame that has no newer points: they stand still in the motion vectors.
 void keepPoints(ID3D11DeviceContext* immediate);
+// The render thread, once a frame: how wet the rain has made the hair, 0 to 1.
+void setWetness(ID3D11DeviceContext* immediate, float wetness) noexcept;
 // How wide a pixel is at the head, in metres: near, more hairs are drawn along each strand, and rounder.
 void setPixelWidth(float metres) noexcept;
 // A draw owner, on the game's recording threads.
@@ -90,6 +93,7 @@ void present() noexcept;
 // Development: the game's cards instead, to compare; and what was drawn since the last call.
 void show(bool strands) noexcept;
 void trySoftness(const Softness& softness) noexcept; // Until the settings change
+void tryWetness(std::optional<float> wetness) noexcept; // In place of the rain's, until it is given nothing
 std::string takeReport();
 void detach() noexcept;
 }

@@ -15,6 +15,13 @@ struct Shading
     std::vector<Vec3> tones;     // The colour of the hair about each point, sRGB
 };
 
+// How wet hair is after `seconds` more: soaked in half a minute of rain, and dry a minute and a half after it.
+constexpr float wetnessAfter(float wetness, float seconds, bool isRaining)
+{
+    const float next = wetness + (isRaining ? seconds / 30.0f : -seconds / 90.0f);
+    return next < 0.0f ? 0.0f : next > 1.0f ? 1.0f : next;
+}
+
 // `middle` is the head's, which fills what the hair on it surrounds; hair behind `tie` hangs free of it.
 Shading shadingOf(const Groom& hair, const Vec3& middle, const Vec3& tie);
 }

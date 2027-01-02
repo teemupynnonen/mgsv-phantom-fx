@@ -419,6 +419,7 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     float3 specular = specularPower * (lightColor.xyz * specularColor) + glints;
     float3 diffuse = lightColor.xyz * (LNTranslucent * 1 * 1);
 
+    float3 clouds = 0; // What wet hair reflects of them
     [branch] if (g_strandHair)
     {
         Strand strand;
@@ -428,6 +429,11 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
             specular = lightColor.xyz * HairShine(strand, normal, toEye, lightDirection, crossed);
             diffuse = lightColor.xyz * HairDiffuse(strand, normal, lightDirection, crossed);
             specularShadow = shadow; // No floor: hair in the shade does not shine
+#if !SKY_REFLECTION
+            const float3 up = float3(m_view[0].y, m_view[1].y, m_view[2].y);
+            const float above = HairCrossed(g_StrandDensity, g_StrandDensityFromView, g_samplerLinear_Clamp, viewPosition, up, 0.05);
+            clouds = m_lightParams[3].xyz * (WetSkyShine * strand.wet) * HairShine(strand, normal, toEye, up, above);
+#endif
         }
     }
 
@@ -449,6 +455,6 @@ void main(float4 position : SV_Position, float4 clipPosition : TEXCOORD0, float4
     outSpecular = float4(specularShadow * specular * 1 + environmentRate * environmentSpecular, 1);
 #else
     outDiffuse = float4(shadow * diffuse * 1 + -0.0, 1);
-    outSpecular = float4(specularShadow * specular * 1, 1);
+    outSpecular = float4(specularShadow * specular * 1 + clouds, 1);
 #endif
 }

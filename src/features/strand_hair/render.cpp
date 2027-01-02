@@ -49,7 +49,7 @@ struct Constants
     float volumeCell;
     std::array<std::uint32_t, 3> volumeSize;
     std::uint32_t pointCount;
-    float soft, leastWidth, padding[2];
+    float soft, leastWidth, wet, padding;
 };
 static_assert(sizeof(Point) == 16 && sizeof(Constants) == 80);
 
@@ -83,6 +83,7 @@ struct Hair
     ComPtr<ID3D11PixelShader> gBuffer, fine, velocity;
     ComPtr<ID3D11SamplerState> linearClamp;
     std::array<std::array<ComPtr<ID3D11Buffer>, 2>, 2> constants; // By soft light, then by the fine draw
+    std::array<std::array<Constants, 2>, 2> constantValues;
     ComPtr<ID3D11Buffer> positions, lastPositions;
     ComPtr<ID3D11ShaderResourceView> softPoints; // The points with the colours soft light takes
     std::array<ComPtr<ID3D11ShaderResourceView>, Views> views;
@@ -94,9 +95,12 @@ struct Hair
 std::mutex mutex;
 std::shared_ptr<const Hair> current;
 bool isMoving{}; // The render thread's
+float drawnWetness{}; // With mutex
 std::atomic<std::uint64_t> pointsAt{};
 std::atomic<bool> showsStrands{true};
 std::atomic<std::size_t> nearness{};
+constexpr float RainsWetness = -1;
+std::atomic<float> triedWetness{RainsWetness};
 std::atomic<ID3D11Buffer*> cardIndices{}; // The model's index buffer, as the cards' draws bind it: only compared
 std::atomic<std::uint32_t> gBufferDraws{}, velocityDraws{}, cardsHidden{};
 
@@ -460,7 +464,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
     hair->velocity = pixelShader(device, shaders::Velocity, "Creating the strands' velocity shader");
     D3D11_BUFFER_DESC desc{};
     desc.ByteWidth = sizeof(constants);
-    desc.Usage = D3D11_USAGE_IMMUTABLE;
+    desc.Usage = D3D11_USAGE_DEFAULT;
     desc.BindFlags = D3D11_BIND_CONSTANT_BUFFER;
     const D3D11_SUBRESOURCE_DATA data{.pSysMem = &constants};
     for (const std::size_t soft : {0, 1})
@@ -468,12 +472,14 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
         {
             constants.soft = soft ? SoftLight : 0;
             constants.leastWidth = fine ? FineWidth : 1;
+            hair->constantValues[soft][fine] = constants;
             check(device->CreateBuffer(&desc, &data, hair->constants[soft][fine].GetAddressOf()), "Creating the strands' constants");
         }
     const D3D11_SAMPLER_DESC sampling{.Filter = D3D11_FILTER_MIN_MAG_MIP_LINEAR, .AddressU = D3D11_TEXTURE_ADDRESS_CLAMP, .AddressV = D3D11_TEXTURE_ADDRESS_CLAMP,
         .AddressW = D3D11_TEXTURE_ADDRESS_CLAMP, .ComparisonFunc = D3D11_COMPARISON_NEVER, .MaxLOD = D3D11_FLOAT32_MAX};
     check(device->CreateSamplerState(&sampling, hair->linearClamp.GetAddressOf()), "Creating the strands' sampler");
     desc.ByteWidth = static_cast<UINT>(corners.size() * sizeof(corners[0]));
+    desc.Usage = D3D11_USAGE_IMMUTABLE;
     desc.BindFlags = D3D11_BIND_INDEX_BUFFER;
     const D3D11_SUBRESOURCE_DATA cornerData{.pSysMem = corners.data()};
     check(device->CreateBuffer(&desc, &cornerData, hair->corners.GetAddressOf()), "Creating the strands' ribbons");
@@ -486,6 +492,24 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
 
     std::lock_guard lock(mutex);
     current = std::move(hair);
+    drawnWetness = 0;
+}
+
+void setWetness(ID3D11DeviceContext* immediate, float wetness) noexcept
+{
+    const float tried = triedWetness.load(std::memory_order_relaxed);
+    const float wanted = std::round((tried >= 0 ? std::min(tried, 1.0f) : wetness) * 255) / 255;
+    std::lock_guard lock(mutex);
+    if (!current || wanted == drawnWetness) return;
+
+    drawnWetness = wanted;
+    for (const std::size_t soft : {0, 1})
+        for (const std::size_t fine : {0, 1})
+        {
+            Constants constants = current->constantValues[soft][fine];
+            constants.wet = wanted;
+            immediate->UpdateSubresource(current->constants[soft][fine].Get(), 0, nullptr, &constants, 0, 0);
+        }
 }
 
 void setPoints(ID3D11DeviceContext* immediate, std::span<const Vec3> points)
@@ -683,6 +707,11 @@ void trySoftness(const Softness& softness) noexcept
     isSeeThrough = softness.isSeeThrough;
 }
 
+void tryWetness(std::optional<float> wetness) noexcept
+{
+    triedWetness = wetness.value_or(RainsWetness);
+}
+
 Softened soften(ID3D11DeviceContext* immediate, ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* depth, std::uint32_t width, std::uint32_t height) noexcept
 {
     const bool blends = hasSoftStrands.load(std::memory_order_relaxed), wantsFine = isSeeThrough.load(std::memory_order_relaxed);
@@ -753,8 +782,9 @@ void show(bool strands) noexcept
 
 std::string takeReport()
 {
-    return std::format("strands {}, drawn {} times into the G-buffer and {} into the motion vectors, {} card draws hidden",
-        showsStrands ? "on" : "off", gBufferDraws.exchange(0), velocityDraws.exchange(0), cardsHidden.exchange(0));
+    const float wetness = [] { std::lock_guard lock(mutex); return drawnWetness; }();
+    return std::format("strands {}, {:.0f}% wet, drawn {} times into the G-buffer and {} into the motion vectors, {} card draws hidden",
+        showsStrands ? "on" : "off", wetness * 100, gBufferDraws.exchange(0), velocityDraws.exchange(0), cardsHidden.exchange(0));
 }
 
 void detach() noexcept

@@ -1284,6 +1284,13 @@ void samplesAlphaImages()
 }
 }
 
+void soaksInTheRain()
+{
+    expect(wetnessAfter(0, 1, false) == 0 && wetnessAfter(1, 1, true) == 1, "Dry hair stays dry without rain, and soaked hair soaked in it.");
+    expect(wetnessAfter(0.4f, 0, true) == 0.4f && wetnessAfter(0.4f, 0, false) == 0.4f, "Hair stays as wet as it is while the game is paused.");
+    expect(std::abs(wetnessAfter(0, 15, true) - 0.5f) < 1e-4f && wetnessAfter(0.5f, 46, false) == 0, "Hair is half soaked after 15 seconds of rain, and dry 46 after it.");
+}
+
 int main()
 {
     try
@@ -1318,6 +1325,7 @@ int main()
         softensTheHairline();
         plantsRootsAndTakesTheFringe();
         laysLocksOverTheTop();
+        soaksInTheRain();
         takesTheLocksThatEndThere();
         keepsTheBodyUnderTheHead();
         looseHairFollowsItsGuides();
