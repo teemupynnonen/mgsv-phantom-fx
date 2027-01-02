@@ -521,9 +521,9 @@ void ensureHudless()
 
     hudless = std::move(created);
     log("Created the hudless texture at " + std::to_string(outputSize[0]) + "x" + std::to_string(outputSize[1])
-        + (created->width == created->targetWidth && created->height == created->targetHeight
+        + (hudless->width == hudless->targetWidth && hudless->height == hudless->targetHeight
                 ? ""
-                : " into " + std::to_string(created->targetWidth) + "x" + std::to_string(created->targetHeight))
+                : " into " + std::to_string(hudless->targetWidth) + "x" + std::to_string(hudless->targetHeight))
         + " for frame generation.");
 }
 

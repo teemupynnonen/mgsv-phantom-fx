@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-- **Frame generation works again in SDR.** 2.1.1 made SDR present through the 10-bit swap chain meant for HDR10, which DLSS Frame Generation does not take for SDR; plain SDR keeps the game's 8-bit swap chain, while HDR output and **Switch without a restart** still use the 10-bit one.
+- **Turning on frame generation no longer crashes the game.** 2.1.1 could crash as soon as DLSS or FSR Frame Generation started, in SDR and HDR alike. Plain SDR also goes back to the game's 8-bit swap chain, as in 2.1.0; HDR output and **Switch without a restart** still use the 10-bit one.
 
 ## 2.1.1
 
