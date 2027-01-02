@@ -31,6 +31,7 @@
 #include <future>
 #include <limits>
 #include <memory>
+#include <iterator>
 #include <mutex>
 #include <numeric>
 #include <optional>
@@ -51,6 +52,9 @@ using scene_description::ModelPart;
 
 constexpr std::uint64_t SnakeHairModels[]{0x84a0c8705a4a98caull, 0x84a2a3e57e9cec2bull};
 constexpr std::uint64_t SnakeHeadTexture = 0x15690f74ae4ad3adull;
+constexpr Vec3 SnakeStrapShown{-0.057f, 0.515f, -0.056f}; // Where the game's hair leaves one of them to be seen: behind, on his right
+constexpr std::uint64_t SnakeEyepatchTexture = 0x156ac73f4b571296ull; // And its straps'
+constexpr float SnakeStrapLow = 0.455f;                               // Behind the ear hair hangs over them
 // The beard's strips on the hair cards' texture.
 constexpr UvBox SnakeBeard{{0.0f, 0.25f}, {0.5f, 0.5f}};
 // His scalp: above the brows, or behind the ears, in the bind pose.
@@ -75,6 +79,7 @@ constexpr Parting SnakeParting{.front = {0.033f, 0.55f, 0.105f}, .back = {0.022f
 constexpr std::uint32_t SweptPoints = 24; // Of a strand over the top: it is long
 // His hairband, which the game models as a ring.
 constexpr Band SnakeBand{.middle = {0.0f, 0.452f, -0.0987f}, .axis = {0.0f, -0.284f, -0.959f}, .wide = 0.0086f, .high = 0.0070f};
+constexpr std::uint32_t BodyHeadBone = 4; // In the player's bodies, which have FewestBodyBones at least
 constexpr Vec3 SnakeSkull{0.0f, 0.49f, -0.01f}; // Its middle
 constexpr float SnakeCollar = 0.352f; // Hair hangs no lower beside his neck
 // His loose hair: the ponytail, what hangs over the nape, and the wisps over the forehead.
@@ -85,8 +90,7 @@ enum LooseGroup : std::uint32_t
     Fringe,
     LooseGroups
 };
-constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 0.015f}, {.share = 0.35f, .most = 0.015f, .inward = 0.003f}, {.share = 0.5f, .most = 0.010f, .inward = 0.002f, .along = {1.0f, 0.1f, 0.1f}}};
-constexpr std::uint32_t GuidesPerGroup = 120;
+constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 0.015f, .together = 0.75f}, {.share = 0.35f, .most = 0.015f, .inward = 0.003f, .guides = 50}, {.share = 0.5f, .most = 0.010f, .inward = 0.002f, .along = {1.0f, 0.1f, 0.1f}, .guides = 30}};
 // The beard painted on his face, without the nostrils above it.
 constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePaintedWhiskers[]{{{0.25f, 0.46f}, {0.40f, 0.585f}}, {{0.60f, 0.46f}, {0.75f, 0.585f}}};
 // His moustache grows above this and in front of it, and hangs over the lip as far down as the mouth.
@@ -145,15 +149,17 @@ struct Live
     // World places are taken from here, where floats are finer than at the map's coordinates.
     std::optional<Vec3> origin;
     Vec3 headAt{};
+    FeltHead feltHead;
     float heading{}, unfelt{}; // Radians: where the head faces, and how far it turned without the hair feeling it
     std::vector<Vec3> swayed; // The guides' points, eased
     std::array<float, 2> swing{}; // Stepped's, of the last step
     std::vector<Vec3> rest;
-    std::vector<Strand> hairs; // The simulated ones, without the beard
+    std::vector<Strand> hanging; // The loose strands, from where they come loose: what the body can touch
     // The body the colliders are made from, and the bone each hangs from.
     std::uint64_t body{};
     std::vector<bool> bodyGroups;
     std::vector<std::uint32_t> bodyBones;
+    HeadLink headLink;
     // The strands past the simulated ones, a beard's: carried by the face's bones, each by its root's.
     struct Carried
     {
@@ -367,7 +373,10 @@ std::uint32_t bandIndicesOf(const ModelPart& core)
 // which placeSwing sets. The rest sways too little to show in a shadow.
 std::shared_ptr<const Model> tracedModelOf(const Model& model, const Groom& hair, std::uint32_t headBone)
 {
-    const auto ribbons = ribbonsOf(hair);
+    const auto room = static_cast<std::size_t>(std::ranges::count(model.parts, scene_description::MeshRole::Hair, &ModelPart::role));
+    std::uint32_t every = 3;
+    auto ribbons = ribbonsOf(hair, every);
+    while (ribbons.size() > room && room) ribbons = ribbonsOf(hair, ++every);
     auto traced = std::make_shared<Model>(model);
     traced->isReplacing = true;
     traced->bones = model.bones + 1;
@@ -502,6 +511,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         }
     };
 
+    Groom scalpSites;
     if (!paintedParts.empty())
     {
         struct PaintedSource
@@ -544,6 +554,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const bool isScar = root[0] > SnakeScar[0] && root[1] < SnakeScar[1] && root[2] > SnakeScar[2];
             return isHorn || isScar || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth && !isOverEar);
         });
+        scalpSites = painted;
         std::vector<Vec3> grown;
         for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
         readCards(grown);
@@ -652,31 +663,44 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     }
 
     addWisps(groom, SnakeTie);
-    std::vector<Loose> loose(groom.strands.size());
-    for (std::size_t s = 0; s < groom.strands.size(); ++s)
-    {
-        const Strand& strand = groom.strands[s];
-        const Vec3* points = groom.points.data() + strand.firstPoint;
-        // Where along it a strand passes `from`, going down along that axis.
-        const auto passes = [&](int axis, float from) {
-            if (points[0][axis] < from) return 0.0f;
-            for (std::uint32_t i = 1; i < strand.pointCount; ++i)
-                if (points[i][axis] < from) return static_cast<float>(i - 1) + (points[i - 1][axis] - from) / (points[i - 1][axis] - points[i][axis]);
-            return Loose::Never;
-        };
-        if (s >= fringeFirst) loose[s] = {.group = Fringe, .from = 0};
-        else if (isInPonytail(groom, strand, SnakeTie))
+    const auto loosen = [&] {
+        std::vector<Loose> loose(groom.strands.size());
+        for (std::size_t s = 0; s < groom.strands.size(); ++s)
         {
-            // From where it passes the tie: the back of the head reaches as far back.
-            const auto nearest = std::ranges::min_element(points, points + strand.pointCount, {}, [](const Vec3& p) { return distanceOf(p, SnakeBand.middle); }) - points;
-            const auto tied = std::min<std::ptrdiff_t>(nearest, strand.pointCount - 2);
-            loose[s] = {.group = Tail, .from = static_cast<float>(tied), .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
+            const Strand& strand = groom.strands[s];
+            const Vec3* points = groom.points.data() + strand.firstPoint;
+            // Where along it a strand passes `from`, going down along that axis.
+            const auto passes = [&](int axis, float from) {
+                if (points[0][axis] < from) return 0.0f;
+                for (std::uint32_t i = 1; i < strand.pointCount; ++i)
+                    if (points[i][axis] < from) return static_cast<float>(i - 1) + (points[i - 1][axis] - from) / (points[i - 1][axis] - points[i][axis]);
+                return Loose::Never;
+            };
+            if (s >= fringeFirst) loose[s] = {.group = Fringe, .from = 0};
+            else if (isInPonytail(groom, strand, SnakeTie))
+            {
+                // From where it passes the tie: the back of the head reaches as far back.
+                const auto nearest = std::ranges::min_element(points, points + strand.pointCount, {}, [](const Vec3& p) { return distanceOf(p, SnakeBand.middle); }) - points;
+                const auto tied = std::min<std::ptrdiff_t>(nearest, strand.pointCount - 2);
+                loose[s] = {.group = Tail, .from = static_cast<float>(tied), .skipped = tied > 0 ? 0 : distanceOf(points[0], SnakeTie)};
+            }
+            // What runs from the nape up to the tie is held at both ends.
+            else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never && points[strand.pointCount - 1][1] < SnakeFreeHeight) loose[s] = {.group = Nape, .from = freed};
         }
-        // What runs from the nape up to the tie is held at both ends.
-        else if (const float freed = passes(1, SnakeFreeHeight + 0.01f); freed != Loose::Never && points[strand.pointCount - 1][1] < SnakeFreeHeight) loose[s] = {.group = Nape, .from = freed};
-    }
+        return loose;
+    };
+    auto loose = loosen();
     gather(groom, loose, 0.008f, 0.65f);
     roundOff(groom, {.middle = SnakeSkull, .band = SnakeBand});
+    Strap strap{.low = SnakeStrapLow, .shown = SnakeStrapShown, .shownWithin = 0.036f, .high = 0.0035f};
+    for (const ModelPart& part : model.parts)
+        if (part.baseTexture == SnakeEyepatchTexture) std::ranges::move(strapLinesOf(part.vertices, part.indices), std::back_inserter(strap.lines));
+    // It hangs on the head as the beard does, and sways no more than that.
+    Groom threads = layStrap(groom, scalpSites, SnakeSkull, strap);
+    log(std::format("Strand hair: {} straps of the eyepatch, {} threads.", strap.lines.size(), threads.strands.size()));
+    append(threads, std::move(beard));
+    beard = std::move(threads);
+    loose = loosen(); // Some strands have more points now
     const Groom simulated = groom;
     log(std::format("Strand hair: {} strands of hair, {} of beard.", simulated.strands.size(), beard.strands.size()));
     append(groom, std::move(beard));
@@ -755,9 +779,17 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     simulationSettings.simulationStrandsFraction = 1.0f;
     auto next = std::make_unique<Live>();
     for (std::size_t s = 0; s < simulated.strands.size(); ++s)
-        if (loose[s].from != Loose::Never) next->tips[loose[s].group].push_back(simulated.strands[s].firstPoint + simulated.strands[s].pointCount - 1);
+    {
+        if (loose[s].from == Loose::Never) continue;
+        Strand strand = simulated.strands[s];
+        next->tips[loose[s].group].push_back(strand.firstPoint + strand.pointCount - 1);
+        const auto held = std::min(static_cast<std::uint32_t>(loose[s].from), strand.pointCount - 1);
+        strand.firstPoint += held;
+        strand.pointCount -= held;
+        next->hanging.push_back(strand);
+    }
     log(std::format("Strand hair: loose are {} strands of the ponytail, {} over the nape, {} over the forehead.", next->tips[Tail].size(), next->tips[Nape].size(), next->tips[Fringe].size()));
-    next->guides = std::make_unique<Guides>(simulated, std::move(loose), std::vector<Sway>(std::begin(SnakeSways), std::end(SnakeSways)), GuidesPerGroup, middle);
+    next->guides = std::make_unique<Guides>(simulated, std::move(loose), std::vector<Sway>(std::begin(SnakeSways), std::end(SnakeSways)), middle);
     // The hair hangs from the head alone: the cards' own bones swing as the game animates them, and would swing it twice. Each
     // guide has a triangle of its own at its root, which sets which way it stands: the game's meshes have slivers that set none.
     ScalpMesh scalp{.joints = std::max(1u, model.bones)};
@@ -780,7 +812,6 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     next->middle = middle;
     next->headBone = headBone;
     next->rest = next->points = groom.points;
-    next->hairs = simulated.strands;
     for (std::size_t i = simulated.strands.size(); i < groom.strands.size(); ++i)
     {
         const Strand& strand = groom.strands[i];
@@ -927,6 +958,7 @@ const scene_description::CharacterInstance* bodyOf(const scene_description::Char
     }
     if (live->body == body->hash && live->bodyGroups == body->shownGroups) return &*body;
 
+    if (live->body != body->hash) live->headLink.reset();
     live->body = body->hash;
     live->bodyGroups = body->shownGroups;
     live->simulation->clearColliders();
@@ -1078,7 +1110,11 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
 
         std::vector<Matrix> bodyParts;
         if (const auto* body = bodyOf(*chosen, characters))
-            for (const std::uint32_t bone : live->bodyBones) bodyParts.push_back(worldOf(chosen->transform, body->palette.data() + std::size_t{bone} * 12, *live->origin));
+        {
+            const auto placeOf = [&](std::uint32_t bone) { return worldOf(chosen->transform, body->palette.data() + std::size_t{bone} * 12, *live->origin); };
+            const Matrix back = live->headLink.step(head, placeOf(BodyHeadBone));
+            for (const std::uint32_t bone : live->bodyBones) bodyParts.push_back(product(back, placeOf(bone)));
+        }
 
         std::vector<Matrix> joints(chosen->palette.size() / 12);
         for (std::size_t i = 0; i < joints.size(); ++i) joints[i] = worldOf(chosen->transform, chosen->palette.data() + i * 12, *live->origin);
@@ -1117,6 +1153,12 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
         turnAbout(head, felt, -live->unfelt);
         for (Matrix& joint : joints) turnAbout(joint, felt, -live->unfelt);
         for (Matrix& part : bodyParts) turnAbout(part, felt, -live->unfelt);
+        if (isTeleported) live->feltHead.reset(head, live->middle);
+        const Matrix moves = live->feltHead.step(head, live->middle, deltaTime);
+        const auto move = [&](Matrix& place) { place = product(moves, place); };
+        move(head);
+        std::ranges::for_each(joints, move);
+        std::ranges::for_each(bodyParts, move);
         live->simulation->moveColliders(bodyParts);
         live->simulation->setWorldTransform(head);
         {
@@ -1135,7 +1177,7 @@ void tick(ID3D11DeviceContext* immediate, const game_constants::SceneConstants& 
             for (std::size_t i = 0; i < simulated.size(); ++i)
                 for (int axis = 0; axis < 3; ++axis) step->swayed[i][axis] += (simulated[i][axis] - step->swayed[i][axis]) * taken;
             step->guides->follow(step->swayed, step->points);
-            const std::size_t pushed = step->simulation->pushOut(step->points, step->hairs);
+            const std::size_t pushed = step->simulation->pushOut(step->points, step->hanging);
             carry(*step, head, joints);
             const Stepped stepped = reviewed(*step, step->lastTips);
             const auto milliseconds = [&](auto until) { return std::chrono::duration<double, std::milli>(until - start).count(); };

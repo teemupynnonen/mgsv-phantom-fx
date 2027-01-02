@@ -16,6 +16,29 @@ namespace
 constexpr Vec3 Neck{0.0f, 0.45f, -0.03f};
 constexpr float Reach = 0.25f, Lowest = 0.25f;
 constexpr std::size_t FewestPoints = 12;
+
+// Of places whose axes are square to each other and a metre long.
+Matrix inverseOf(const Matrix& place) noexcept
+{
+    Matrix inverse{};
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 3; ++c)
+        {
+            inverse[r * 4 + c] = place[c * 4 + r];
+            inverse[r * 4 + 3] -= place[c * 4 + r] * place[c * 4 + 3];
+        }
+    inverse[15] = 1;
+    return inverse;
+}
+}
+
+Matrix product(const Matrix& a, const Matrix& b) noexcept
+{
+    Matrix both{};
+    for (int r = 0; r < 4; ++r)
+        for (int c = 0; c < 4; ++c)
+            for (int k = 0; k < 4; ++k) both[r * 4 + c] += a[r * 4 + k] * b[k * 4 + c];
+    return both;
 }
 
 std::vector<BodyPiece> bodyPiecesOf(const scene_description::Model& model)
@@ -52,5 +75,28 @@ std::vector<BodyShape> bodyShapesOf(std::span<const BodyPiece> pieces, const std
     for (auto& [bone, points] : bones)
         if (points.size() >= FewestPoints) result.push_back({bone, std::move(points)});
     return result;
+}
+
+Matrix HeadLink::step(const Matrix& head, const Matrix& bodysHead) noexcept
+{
+    constexpr std::uint32_t Steady = 20; // Steps
+    constexpr float Same = 0.001f;
+    Matrix between = product(inverseOf(head), bodysHead);
+    bool isSame = true, isUpright = true; // Both models' head bones have the same axes: else it is another bone
+    for (int r = 0; r < 3; ++r)
+        for (int c = 0; c < 4; ++c)
+        {
+            isSame &= std::abs(between[r * 4 + c] - last[r * 4 + c]) < Same;
+            if (c < 3) isUpright &= std::abs(between[r * 4 + c] - (r == c ? 1.0f : 0.0f)) < 0.01f;
+        }
+    last = between;
+    steady = isSame && isUpright ? steady + 1 : 0;
+    if (steady >= Steady)
+    {
+        settled = between;
+        isSettled = true;
+    }
+    if (!isSettled) return {1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1};
+    return product(product(head, settled), inverseOf(bodysHead));
 }
 }

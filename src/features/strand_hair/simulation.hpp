@@ -58,6 +58,20 @@ struct Collider
 // counts next time, or slow motion would lose it. None while the time stands still, or when it started again.
 float takeTime(double& last, double now) noexcept;
 
+// The head's way as the hair feels it. The game poses him less often than it draws, so his head stands still for a step or two and
+// then jumps, each a kick to the hair; and a crouch drops it faster than hair should be thrown.
+class FeltHead
+{
+public:
+    void reset(const Matrix& head, const Vec3& middle) noexcept;
+    // What takes places about the head, `head` among them, to where the hair feels them `deltaTime` seconds on; rigid.
+    Matrix step(const Matrix& head, const Vec3& middle, float deltaTime) noexcept;
+
+private:
+    std::array<Matrix, 2> eased{}; // One after the other, for its speed to be even too; placed at the hair's middle
+    float unfelt{};                // Metres of height
+};
+
 class Simulation
 {
 public:

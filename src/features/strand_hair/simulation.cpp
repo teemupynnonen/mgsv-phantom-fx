@@ -397,6 +397,72 @@ float takeTime(double& last, double now) noexcept
     return static_cast<float>(taken);
 }
 
+namespace
+{
+// The head's axes, each a metre long, and where the hair's middle is.
+Matrix placeOf(const Matrix& head, const Vec3& middle) noexcept
+{
+    const float scale = std::max(std::hypot(head[0], head[4], head[8]), 1e-6f);
+    Matrix place{};
+    for (int r = 0; r < 3; ++r)
+    {
+        for (int c = 0; c < 3; ++c) place[r * 4 + c] = head[r * 4 + c] / scale;
+        place[r * 4 + 3] = head[r * 4] * middle[0] + head[r * 4 + 1] * middle[1] + head[r * 4 + 2] * middle[2] + head[r * 4 + 3];
+    }
+    place[15] = 1;
+    return place;
+}
+
+// Its axes square to each other again, after a blend.
+void square(Matrix& place) noexcept
+{
+    J::Vec3 x(place[0], place[4], place[8]), y(place[1], place[5], place[9]);
+    x = x.NormalizedOr(J::Vec3::sAxisX());
+    y = (y - x * x.Dot(y)).NormalizedOr(x.GetNormalizedPerpendicular());
+    const J::Vec3 z = x.Cross(y);
+    for (int r = 0; r < 3; ++r)
+    {
+        place[r * 4] = x[r];
+        place[r * 4 + 1] = y[r];
+        place[r * 4 + 2] = z[r];
+    }
+}
+}
+
+void FeltHead::reset(const Matrix& head, const Vec3& middle) noexcept
+{
+    eased.fill(placeOf(head, middle));
+    unfelt = 0;
+}
+
+Matrix FeltHead::step(const Matrix& head, const Vec3& middle, float deltaTime) noexcept
+{
+    constexpr float EaseSeconds = 0.03f; // Of each of the two; the game's poses are 1/30 s apart
+    constexpr float MostRise = 0.8f;     // Metres a second up or down, neared but never passed: a run's bob stays below
+    const Matrix now = placeOf(head, middle);
+    const float taken = 1 - std::exp(-deltaTime / EaseSeconds), before = eased[0][7];
+    const auto ease = [&](Matrix& place, const Matrix& towards) {
+        for (int i = 0; i < 12; ++i) place[i] += (towards[i] - place[i]) * taken;
+        square(place);
+    };
+    ease(eased[0], now);
+    if (const float risen = eased[0][7] - before, most = MostRise * deltaTime; most > 0) unfelt += risen - risen * most / std::hypot(risen, most);
+    Matrix slowed = eased[0];
+    slowed[7] -= unfelt;
+    ease(eased[1], slowed);
+
+    Matrix moves{};
+    for (int r = 0; r < 3; ++r)
+    {
+        for (int c = 0; c < 3; ++c)
+            for (int k = 0; k < 3; ++k) moves[r * 4 + c] += eased[1][r * 4 + k] * now[c * 4 + k];
+        moves[r * 4 + 3] = eased[1][r * 4 + 3];
+        for (int k = 0; k < 3; ++k) moves[r * 4 + 3] -= moves[r * 4 + k] * now[k * 4 + 3];
+    }
+    moves[15] = 1;
+    return moves;
+}
+
 Simulation::Simulation(const Groom& groom, const ScalpMesh& scalp, const SimulationSettings& settings) : impl(std::make_unique<Impl>(groom, scalp, settings)) {}
 Simulation::~Simulation() = default;
 Simulation::Simulation(Simulation&&) noexcept = default;

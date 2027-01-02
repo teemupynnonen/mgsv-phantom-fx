@@ -97,7 +97,7 @@ void gather(Groom& hair, std::span<const Loose> loose, float apart, float share)
     }
 }
 
-Guides::Guides(const Groom& hair, std::vector<Loose> loose, std::vector<Sway> swayOf, std::uint32_t count, const Vec3& middle)
+Guides::Guides(const Groom& hair, std::vector<Loose> loose, std::vector<Sway> swayOf, const Vec3& middle)
     : rest(hair.points), strands(hair.strands), looses(std::move(loose)), sways(std::move(swayOf))
 {
     if (looses.size() != strands.size()) throw std::runtime_error("the hair's strands differ in number from where they come loose");
@@ -119,9 +119,10 @@ Guides::Guides(const Groom& hair, std::vector<Loose> loose, std::vector<Sway> sw
     }
     const auto alongOfStrand = [&](std::uint32_t s) { return std::span<const float>(alongs).subspan(strands[s].firstPoint, strands[s].pointCount); };
 
-    std::vector<std::pair<std::uint32_t, std::uint32_t>> ranges; // The groups' first guides and the ones past their last
-    for (auto& candidates : able)
+    for (std::size_t group = 0; group < able.size(); ++group)
     {
+        auto& candidates = able[group];
+        const std::uint32_t count = sways[group].guides;
         // The longer half, as a guide tells nothing of hair beyond its own tip; and of those every so manieth, which spreads them.
         std::ranges::stable_sort(candidates, std::greater{}, [&](std::uint32_t s) { return alongOfStrand(s).back(); });
         if (candidates.size() > count) candidates.resize(std::max<std::size_t>(count, candidates.size() / 2));
@@ -182,9 +183,42 @@ void Guides::follow(std::span<const Vec3> simulated, std::span<Vec3> points) con
     std::vector<Vec3> swayed(guides.points.size());
     for (std::size_t i = 0; i < swayed.size(); ++i)
         for (int axis = 0; axis < 3; ++axis) swayed[i][axis] = simulated[i][axis] - guides.points[i][axis];
+    const auto swayAt = [&](std::uint32_t guide, float along) {
+        const float at = std::min(along / steps[guide], static_cast<float>(GuidePoints - 1));
+        const std::uint32_t below = std::min(static_cast<std::uint32_t>(at), GuidePoints - 2), first = guides.strands[guide].firstPoint;
+        return between(swayed[first + below], swayed[first + below + 1], at - static_cast<float>(below));
+    };
+    // What a group's guides do on average, by the metres along them.
+    constexpr std::size_t Samples = 24;
+    std::vector<Vec3> mixed = swayed;
+    for (std::size_t group = 0; group < ranges.size(); ++group)
+    {
+        const auto [first, last] = ranges[group];
+        if (sways[group].together <= 0 || first == last) continue;
+
+        const float each = *std::max_element(steps.begin() + first, steps.begin() + last) * static_cast<float>(GuidePoints - 1) / static_cast<float>(Samples - 1);
+        std::array<Vec3, Samples> mean{};
+        for (std::size_t n = 0; n < Samples; ++n)
+            for (std::uint32_t g = first; g < last; ++g)
+            {
+                const Vec3 by = swayAt(g, each * static_cast<float>(n));
+                for (int axis = 0; axis < 3; ++axis) mean[n][axis] += by[axis] / static_cast<float>(last - first);
+            }
+        for (std::uint32_t g = first; g < last; ++g)
+            for (std::uint32_t i = 0; i < GuidePoints; ++i)
+            {
+                const float at = std::min(steps[g] * static_cast<float>(i) / each, static_cast<float>(Samples - 1));
+                const std::size_t below = std::min(static_cast<std::size_t>(at), Samples - 2);
+                Vec3& own = mixed[guides.strands[g].firstPoint + i];
+                own = between(own, between(mean[below], mean[below + 1], at - static_cast<float>(below)), sways[group].together);
+            }
+    }
+    swayed = std::move(mixed);
 
     std::for_each(std::execution::par, followers.begin(), followers.end(), [&](const Follower& follower) {
         const auto s = static_cast<std::size_t>(&follower - followers.data());
+        if (alongs[strands[s].firstPoint + strands[s].pointCount - 1] <= 0) return;
+
         for (std::uint32_t i = strands[s].firstPoint; i < strands[s].firstPoint + strands[s].pointCount; ++i)
         {
             points[i] = rest[i];
@@ -195,10 +229,7 @@ void Guides::follow(std::span<const Vec3> simulated, std::span<Vec3> points) con
             for (std::size_t g = 0; g < Followed; ++g)
             {
                 if (follower.shares[g] <= 0) continue;
-                const std::uint32_t guide = follower.guides[g], first = guides.strands[guide].firstPoint;
-                const float at = std::min(alongs[i] / steps[guide], static_cast<float>(GuidePoints - 1));
-                const std::uint32_t below = first + std::min(static_cast<std::uint32_t>(at), GuidePoints - 2);
-                const Vec3 by = between(swayed[below], swayed[below + 1], at - static_cast<float>(below - first));
+                const Vec3 by = swayAt(follower.guides[g], alongs[i]);
                 for (int axis = 0; axis < 3; ++axis) moved[axis] += by[axis] * follower.shares[g] * sway.share * sway.along[axis];
             }
 
@@ -210,6 +241,11 @@ void Guides::follow(std::span<const Vec3> simulated, std::span<Vec3> points) con
             if (far < 1e-9f) continue;
             const float kept = eased(far, sway.most) / far;
             for (int axis = 0; axis < 3; ++axis) points[i][axis] += moved[axis] * kept;
+            if (i == strands[s].firstPoint) continue;
+
+            // As long as it was: moved by an average, it would shrink as it swings.
+            const float whole = distance(rest[i], rest[i - 1]), now = distance(points[i], points[i - 1]);
+            if (now > 1e-6f) points[i] = between(points[i - 1], points[i], whole / now);
         }
     });
 }

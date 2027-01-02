@@ -233,6 +233,37 @@ void collidesWithConvexHull()
 }
 }
 
+void feelsTheHeadsWayEvenly()
+{
+    // A crouch: 0.7 m down in 0.35 s, posed at 30 frames a second and drawn at 60, the head nodding as it goes.
+    const Vec3 middle{0, 0.5f, 0};
+    const auto headAt = [](float seconds) {
+        const float share = std::clamp(std::floor(seconds * 30 + 0.01f) / 30 / 0.35f, 0.0f, 1.0f), nod = 0.5f * share;
+        return Matrix{1, 0, 0, 0, 0, std::cos(nod), -std::sin(nod), 1 - 0.7f * share, 0, std::sin(nod), std::cos(nod), 0, 0, 0, 0, 1};
+    };
+    const auto hairAt = [&](const Matrix& head, const Matrix& moves) {
+        const float y = head[5] * middle[1] + head[7], z = head[9] * middle[1] + head[11];
+        return moves[4] * 0 + moves[5] * y + moves[6] * z + moves[7];
+    };
+    FeltHead felt;
+    felt.reset(headAt(0), middle);
+    float last = hairAt(headAt(0), felt.step(headAt(0), middle, 0)), lastSpeed = 0, fastest = 0, kick = 0;
+    expect(std::abs(last - 1.5f) < 1e-4f, "It starts where the head is.");
+    for (int i = 1; i < 60; ++i)
+    {
+        const Matrix head = headAt(static_cast<float>(i) / 60), moves = felt.step(head, middle, 1.0f / 60);
+        const float at = hairAt(head, moves), speed = (at - last) * 60;
+        expect(std::abs(std::hypot(moves[4], moves[5], moves[6]) - 1) < 1e-4f && std::abs(moves[4 + 1] * moves[8 + 1] + moves[4 + 2] * moves[8 + 2]) < 1e-4f, "It is moved as a whole.");
+        fastest = std::max(fastest, std::abs(speed));
+        kick = std::max(kick, std::abs(speed - lastSpeed));
+        last = at;
+        lastSpeed = speed;
+    }
+    std::cout << "a crouch is felt at " << fastest << " m/s at the most, " << kick << " m/s more from one step to the next\n";
+    expect(fastest > 0.4f && fastest < 0.81f && kick < 0.4f, "A crouch in jumps is felt as one even, slower way.");
+    expect(std::abs(lastSpeed) < 0.001f, "It comes to rest with the head.");
+}
+
 void takesTheGamesTime()
 {
     double last = 10;
@@ -255,6 +286,7 @@ int main()
         swaysWithTheHead();
         turnsWithTheHead();
         collidesWithConvexHull();
+        feelsTheHeadsWayEvenly();
         takesTheGamesTime();
     }
     catch (const std::exception& error)

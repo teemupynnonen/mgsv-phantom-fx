@@ -172,6 +172,9 @@ struct Ribbons
 std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every = 3, float width = 0.0008f);
 // Each point's.
 std::vector<Look> looksOf(const Groom& groom);
+// How far along a strand each of its points lies, 0 to 1, as the renderer thins it and cuts its hairs to lengths of their own.
+// Towards both ends of a long strand as if it were `longest` metres: a share of all of it would take the whole ponytail.
+std::vector<float> placesAlong(std::span<const Vec3> points, float longest = 0.10f);
 // Adds `from` onto `into`, offsetting its strand vertex ranges.
 void append(Groom& into, Groom&& from);
 }

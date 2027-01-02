@@ -1,6 +1,7 @@
 #pragma once
 
 #include "features/strand_hair/groom.hpp"
+#include "features/strand_hair/simulation.hpp"
 
 #include <cstdint>
 #include <span>
@@ -31,4 +32,21 @@ struct BodyShape
 };
 
 std::vector<BodyShape> bodyShapesOf(std::span<const BodyPiece> pieces, const std::vector<bool>& shownGroups);
+
+Matrix product(const Matrix& a, const Matrix& b) noexcept;
+
+// The game poses the head and the body one after the other, and a reading in between has one a pose ahead: the shoulders, centimetres
+// off, would strike the hair. The body has a head bone too, always as far from the hair's, which tells how far off it is.
+class HeadLink
+{
+public:
+    void reset() noexcept { *this = {}; }
+    // What takes the body's bones to where they belong under `head`; nothing until the two have stood in step for a while.
+    Matrix step(const Matrix& head, const Matrix& bodysHead) noexcept;
+
+private:
+    Matrix last{}, settled{}; // The body's head bone in the head's space
+    std::uint32_t steady{};
+    bool isSettled{};
+};
 }

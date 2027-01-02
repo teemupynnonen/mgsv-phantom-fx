@@ -3,6 +3,8 @@
 #include "features/strand_hair/groom.hpp"
 
 #include <cstdint>
+#include <span>
+#include <vector>
 
 // The back of the head combed anew. The game's cards stand off it in steps, which strands traced from them would show.
 namespace phantom_fx::strand_hair
@@ -89,7 +91,9 @@ struct Scruff
     float gathered{0.9f};                 // How far a lock's hairs draw together to its tip
     float ending{0.72f};                  // The share of locks that end on the head, not at the tie
     float shortest{0.3f}, longest{0.85f}; // Where, of their way
-    float wander{0.016f}, lift{0.013f};   // How far locks go aside and stand off towards their tips, metres
+    float wander{0.016f}, lift{0.007f};   // How far locks go aside and stand off towards their tips, metres
+    float most{0.0065f}, mostInFront{0.010f}; // And what the hair nears as it stands off the head, and never passes
+    float tips{0.008f};                   // The most the ends of locks on the head stand off beyond that: tufts, not bulk
     float alone{0.08f};                   // The share of hairs that leave their lock
     float flatFrom{0.03f}, flatWithin{0.04f}; // Further forward than this they lift less
     std::uint64_t seed{0x5BE0CD19137E2179ull};
@@ -134,6 +138,30 @@ struct Band
 // Draws all that reaches the tie in through the band, and lets it fan out into the ponytail behind. The head's hair about the
 // band lies lower than it, or would bury it.
 void tieUp(Groom& hair, const Vec3& tie, const Band& band);
+
+// The lines along the middle of the straps among a mesh's pieces: those one quad wide and longer than a few centimetres.
+std::vector<std::vector<Vec3>> strapLinesOf(std::span<const Vec3> positions, std::span<const std::uint16_t> indices);
+
+struct Strap
+{
+    std::vector<std::vector<Vec3>> lines; // As the game has it: on the scalp, where strands bury it
+    float low{};                 // Lower than this hair hangs over it, and it stays where it is
+    Vec3 shown{};                // The middle of the stretch that lies on the hair: the rest stays buried
+    float shownWithin{1.0f};     // Metres to either side of it
+    float high{0.0045f}, highest{0.009f}; // Off the scalp where hair grows, metres: as high as half the hair about it
+    float wide{0.004f};
+    std::uint32_t rows{14};      // Threads side by side
+    float threadLength{0.06f};   // They overlap: a thread ends, the strap does not
+    Vec3 color{0.20f, 0.21f, 0.22f}; // As Strand::color
+    float clear{0.0012f};        // How far under it hair passes: drawn hairs stray from their strand
+    float beside{0.026f}, slope{0.3f}; // Over what distance the hair next to it rises again, metres, and how steeply at the most
+    float over{0.25f};           // The share of it that locks lie across
+    float apart{0.0025f};        // Between two points of a strand next to it
+    std::uint64_t seed{0x3C6EF372FE94F82Bull};
+};
+// Lifts the strap onto the hair, and presses the hair in under it; strands get more points there. Here and there a lock lies
+// over it. Returns the strap, woven from threads: the game's own stays below, and shows where no hair grows.
+Groom layStrap(Groom& hair, const Groom& sites, const Vec3& middle, const Strap& strap);
 
 struct Rounding
 {

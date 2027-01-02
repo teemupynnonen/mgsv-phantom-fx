@@ -1249,6 +1249,10 @@ dividing by zero.
   - The hair of the top does not follow the cards, which are patches that each start somewhere else. Each of its strands grows from a
     place of its own on the scalp (`growAt`), runs from a parting back to the tie (`Parting` in `comb.hpp`), and then `scruff` breaks
     it up into pointed locks of uneven length. Starts show at the hairline and the parting only; the rest lies under longer hair.
+  - The eyepatch's straps lie on the scalp in the game's model, so strands bury them. `layStrap` finds their lines in the mesh, and where
+    the game's hair leaves one to be seen (`SnakeStrapShown`) lays a strap woven from threads as high as half the hair there stands,
+    with the hair pressed in under it, but for a few locks. The
+    threads are drawn as the beard is: they shine as a surface, and go with the head.
   - How much hair the light comes through is measured, not traced: each frame that draws the strands adds them up into a 4 mm grid of
     their density about the head (`shaders/strands_density.cs.hlsl`), and a light sums it on the way to itself
     (`shaders/strand_density.hlsli`). The shadow rays halved the light at each ribbon met, one ray a pixel, which left grain in a
@@ -1272,10 +1276,16 @@ dividing by zero.
     keeps their readers on for them alone (`engine_scene::setActive` with `hairModels`, `gi_inputs::setActive` with `onlySkinned`), and
     `poseStrands` poses the hair before the frame's first list with main camera draws runs; with one, the kick does. Nothing of it needs
     Direct3D 12. The lamps then light the strands as the game lights any surface: only the ray-traced lights' pass knows hair.
+  - The ponytail's guides share most of their swing (`Sway::together`), and hair keeps its length as it swings (`Guides::follow`): each
+    on its own, they splayed and crumpled the ponytail at a run.
+  - The game poses Snake less often than it draws: his head stands still for a step or two, then jumps. `FeltHead` evens its way out and
+    limits how fast the hair feels it rise or drop; before, a crouch threw the ponytail up and down by 50 degrees from step to step.
   - Colliders (`body.cpp`): the body that stands where the head does, whatever Snake wears, gives one convex shape per bone from its
-    points near the neck; they are made anew when the clothes change. The guides collide with them in Jolt, and every drawn hair is
+    points near the neck; they are made anew when the clothes change. The guides collide with them in Jolt, and every loose hair is
     pushed out of them after (`Simulation::pushOut`), as hair over the nape follows its guides only in part. The shapes stand about 5 mm
     off the clothes, so hair may sink that far (`hairRadius`). `strand_hair` reports how many points they pushed.
+    The game poses the head before the body, so a reading often has them a pose apart, in some sessions more than in others: in a
+    crouch the shoulders then struck the ponytail from 13 cm off. `HeadLink` hangs them under the hair's head by the body's own head bone.
   - Cost on an Intel Core Ultra X7 358H's graphics at 1440x810, with the head 0.4, 2.5 and 6 m away (2026-12-30): 6.2, 1.9 and
     1.4 ms, from 37.9, 15.6 and 7.1. perf files name the passes `StrandDensity`, `StrandHair` and `StrandVelocity`.
 

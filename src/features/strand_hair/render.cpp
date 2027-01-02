@@ -295,6 +295,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
         const float chance = static_cast<float>((mixed >> 8) & 0xFF) / 255;
         const float shade = strand.drawnHairs > 1 ? 0.8f + 0.6f * chance : 0.97f + 0.06f * chance;
         const std::uint32_t radius = byteOf(strand.radius / WidestRadius) << 18;
+        const auto places = placesAlong(std::span(groom.points).subspan(strand.firstPoint, strand.pointCount));
         for (std::uint32_t i = 0; i < strand.pointCount; ++i)
         {
             const std::uint32_t index = strand.firstPoint + i;
@@ -320,7 +321,7 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
             const Vec2& uv = looks[index].uv;
             const auto placeOf = [](float value) { return std::min(65534u, static_cast<std::uint32_t>((value - std::floor(value)) * 65535)); };
             const std::uint32_t place = uv[0] < 0 && uv[1] < 0 ? ~0u : placeOf(uv[0]) | placeOf(uv[1]) << 16;
-            points[index] = {color, i * 65535 / (strand.pointCount - 1) | (i == 0 ? 0x10000u : 0u) | (isLast ? 0x20000u : 0u) | radius | (strand.drawnHairs > 1 ? 1u << 26 : 0u) | mixed >> 3 << 27, facing, place};
+            points[index] = {color, static_cast<std::uint32_t>(std::lround(std::clamp(places[i], 0.0f, 1.0f) * 65535)) | (i == 0 ? 0x10000u : 0u) | (isLast ? 0x20000u : 0u) | radius | (strand.drawnHairs > 1 ? 1u << 26 : 0u) | mixed >> 3 << 27, facing, place};
         }
     }
     std::vector<std::uint32_t> corners;

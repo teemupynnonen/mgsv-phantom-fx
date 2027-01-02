@@ -841,6 +841,24 @@ std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every, float wi
     return meshes;
 }
 
+std::vector<float> placesAlong(std::span<const Vec3> points, float longest)
+{
+    constexpr float AtRoot = 0.3f, AtTip = 0.4f; // Of the places, those that keep to `longest`
+    std::vector<float> places(points.size());
+    for (std::size_t i = 1; i < points.size(); ++i) places[i] = places[i - 1] + length(sub(points[i], points[i - 1]));
+    const float whole = points.empty() ? 0 : places.back();
+    if (whole <= 0) return places;
+
+    for (float& place : places)
+    {
+        if (whole <= longest) place /= whole;
+        else if (place < AtRoot * longest) place /= longest;
+        else if (whole - place < AtTip * longest) place = 1 - (whole - place) / longest;
+        else place = AtRoot + (1 - AtRoot - AtTip) * (place - AtRoot * longest) / (whole - (AtRoot + AtTip) * longest);
+    }
+    return places;
+}
+
 void append(Groom& into, Groom&& from)
 {
     into.looks = looksOf(into);

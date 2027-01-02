@@ -6,6 +6,7 @@
 #include <iterator>
 #include <numbers>
 #include <span>
+#include <unordered_map>
 #include <utility>
 #include <vector>
 
@@ -658,7 +659,7 @@ void scruff(Groom& hair, const Groom& sites, const CombSettings& comb, const Scr
     {
         std::vector<Vec3> path;
         Vec3 root{};
-        float length{}, share{1}, wander{}, phase{}, wave{}, lift{};
+        float length{}, share{1}, wander{}, phase{}, wave{}, lift{}, tip{};
     };
     const auto measured = [](std::span<const Vec3> path) {
         float far = 0;
@@ -686,6 +687,7 @@ void scruff(Groom& hair, const Groom& sites, const CombSettings& comb, const Scr
         lock.wave = 60 + 50 * unitRandom(random);
         const float chance = unitRandom(random);
         lock.lift = settings.lift * chance * chance;
+        lock.tip = lock.share < 1 ? settings.tips * unitRandom(random) : 0;
         locks.push_back(std::move(lock));
     }
 
@@ -711,6 +713,7 @@ void scruff(Groom& hair, const Groom& sites, const CombSettings& comb, const Scr
         const float gathered = isAlone ? 0 : settings.gathered * (0.6f + 0.4f * unitRandom(random));
         const float wander = isAlone ? settings.wander * (2 * unitRandom(random) - 1) : lock.wander * (0.8f + 0.4f * unitRandom(random));
         const float lift = isAlone ? settings.lift * unitRandom(random) : lock.lift;
+        const float tip = lock.tip * (0.5f + 0.5f * unitRandom(random));
         const float phase = isAlone ? 6.28f * unitRandom(random) : lock.phase;
         path.assign(points.begin(), points.end());
         for (std::size_t i = 1; i < points.size(); ++i)
@@ -733,7 +736,10 @@ void scruff(Groom& hair, const Groom& sites, const CombSettings& comb, const Scr
             point = plus(point, scaled(cross(normal, way), wander * freed * (0.45f * std::sin(along * lock.wave + phase) + t * t)));
             point = plus(point, scaled(normal, lift * front * freed * t));
             const float height = scalp.heightOf(point), least = std::min(scalp.heightOf(at), comb.thinnest);
-            points[i] = height < least ? plus(point, scaled(normal, least - height)) : point;
+            const float most = (settings.mostInFront + (settings.most - settings.mostInFront) * (front - 0.35f) / 0.65f) * (isAlone ? 1.5f : 1.0f);
+            const float wanted = height < least ? least : height > 0 ? most * (1 - std::exp(-height / most)) : height;
+            const float risen = tip * front * held * smooth((t - 0.5f) / 0.5f);
+            points[i] = plus(point, scaled(normal, wanted + risen - height));
         }
     }
 }
@@ -838,6 +844,268 @@ void tieUp(Groom& hair, const Vec3& tie, const Band& band)
     }
     hair.points = std::move(points);
     hair.looks = std::move(tiedLooks);
+}
+
+std::vector<std::vector<Vec3>> strapLinesOf(std::span<const Vec3> positions, std::span<const std::uint16_t> indices)
+{
+    constexpr float Shortest = 0.05f, Same = 1e-5f;
+    // Corners in one place are one, whatever their normals and texture.
+    std::vector<std::uint32_t> welded(positions.size());
+    for (std::uint32_t i = 0; i < positions.size(); ++i)
+    {
+        welded[i] = i;
+        for (std::uint32_t j = 0; j < i; ++j)
+            if (length(minus(positions[i], positions[j])) < Same)
+            {
+                welded[i] = welded[j];
+                break;
+            }
+    }
+    struct Neighbour
+    {
+        std::size_t triangle{};
+        Vec3 through{}; // The middle of the edge they share
+    };
+    const std::size_t count = indices.size() / 3;
+    std::vector<std::vector<Neighbour>> beside(count);
+    std::unordered_map<std::uint64_t, std::size_t> edges;
+    for (std::size_t t = 0; t < count; ++t)
+        for (std::size_t i = 0; i < 3; ++i)
+        {
+            const std::uint16_t from = indices[3 * t + i], to = indices[3 * t + (i + 1) % 3];
+            if (std::max(from, to) >= positions.size()) return {};
+            const auto [low, high] = std::minmax(welded[from], welded[to]);
+            const auto [other, isNew] = edges.try_emplace(std::uint64_t{high} << 32 | low, t);
+            if (isNew) continue;
+            const Vec3 through = between(positions[from], positions[to], 0.5f);
+            beside[t].push_back({other->second, through});
+            beside[other->second].push_back({t, through});
+        }
+
+    // The longest way from one triangle to another, through the middles of the edges between.
+    std::vector<std::vector<Vec3>> lines;
+    std::vector<bool> isDone(count);
+    const auto walk = [&](std::size_t from, std::vector<std::size_t>& reached, std::vector<Neighbour>& back) {
+        std::vector<bool> isSeen(count);
+        reached.assign(1, from);
+        back.assign(count, {});
+        isSeen[from] = true;
+        for (std::size_t i = 0; i < reached.size(); ++i)
+            for (const Neighbour& next : beside[reached[i]])
+                if (!isSeen[next.triangle])
+                {
+                    isSeen[next.triangle] = true;
+                    back[next.triangle] = {reached[i], next.through};
+                    reached.push_back(next.triangle);
+                }
+    };
+    std::vector<std::size_t> piece, again;
+    std::vector<Neighbour> back;
+    for (std::size_t t = 0; t < count; ++t)
+    {
+        if (isDone[t]) continue;
+        walk(t, piece, back);
+        std::size_t inner = 0;
+        for (const std::size_t i : piece)
+        {
+            isDone[i] = true;
+            inner += beside[i].size() > 2;
+        }
+        if (inner * 4 > piece.size()) continue; // Wider than a strap
+
+        const std::size_t end = piece.back();
+        walk(end, again, back);
+        std::vector<Vec3> line;
+        float far = 0;
+        for (std::size_t i = again.back(); i != end; i = back[i].triangle)
+        {
+            if (!line.empty()) far += length(minus(back[i].through, line.back()));
+            line.push_back(back[i].through);
+        }
+        if (far > Shortest) lines.push_back(std::move(line));
+    }
+    return lines;
+}
+
+Groom layStrap(Groom& hair, const Groom& sites, const Vec3& middle, const Strap& strap)
+{
+    Groom threads;
+    threads.usedTexture = hair.usedTexture;
+    if (strap.lines.empty() || sites.strands.empty()) return threads;
+
+    constexpr float Step = 0.0025f, HairNear = 0.01f, MostHair = 0.03f, ThreadHigher = 0.0004f, CoverReach = 0.011f;
+    constexpr float FewestSites = 4, EnoughSites = 30; // Within HairNear: no hair to lie on, and hair all about
+    const Scalp scalp(sites, middle);
+    const float reach = strap.beside + 0.012f; // Hair stands off it too
+    struct Place
+    {
+        Vec3 at{};
+        float height{}, raised{}; // `raised`: how much of the way from the game's own place onto the hair
+    };
+    const auto cellOf = [&](float value) { return static_cast<std::int64_t>(std::floor(value / reach)); };
+    const auto keyOf = [](std::int64_t x, std::int64_t y, std::int64_t z) { return (x & 0x1FFFFF) << 42 | (y & 0x1FFFFF) << 21 | (z & 0x1FFFFF); };
+    std::unordered_map<std::int64_t, std::vector<Place>> cells;
+    std::uint64_t random = strap.seed;
+    for (const auto& line : strap.lines)
+    {
+        float whole = 0;
+        for (std::size_t i = 1; i < line.size(); ++i) whole += length(minus(line[i], line[i - 1]));
+        std::vector<Vec3> path(static_cast<std::size_t>(whole / Step) + 2);
+        spread(line, path);
+        const std::size_t count = path.size();
+        // The game's corners are centimetres apart.
+        for (int pass = 0; pass < 12; ++pass)
+            for (std::size_t i = 1; i + 1 < count; ++i) path[i] = plus(scaled(path[i], 0.5f), scaled(plus(path[i - 1], path[i + 1]), 0.25f));
+
+        std::vector<float> raised(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            const auto grown = std::ranges::count_if(sites.strands, [&](const Strand& site) { return length(minus(sites.points[site.firstPoint], path[i])) < HairNear; });
+            raised[i] = smooth((static_cast<float>(grown) - FewestSites) / (EnoughSites - FewestSites)) * smooth((path[i][1] - strap.low) / 0.02f)
+                * smooth((strap.shownWithin - length(minus(path[i], strap.shown))) / 0.01f);
+        }
+        for (int pass = 0; pass < 20; ++pass)
+            for (std::size_t i = 1; i + 1 < count; ++i) raised[i] = 0.5f * raised[i] + 0.25f * (raised[i - 1] + raised[i + 1]);
+
+        // On a level of its own it would lie in a ditch where the hair is thick.
+        std::vector<float> levels(count, strap.high);
+        std::vector<std::vector<float>> about(count);
+        for (const Strand& strand : hair.strands)
+            for (const Vec3& p : std::span(std::as_const(hair.points)).subspan(strand.firstPoint, strand.pointCount))
+            {
+                const float height = scalp.heightOf(p);
+                if (height <= 0 || height > MostHair) continue;
+                const Vec3 below = minus(p, scaled(scalp.normalAt(p), height));
+                for (std::size_t i = 0; i < count; ++i)
+                    if (length(minus(below, path[i])) < HairNear) about[i].push_back(height);
+            }
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            if (about[i].empty()) continue;
+            const auto half = about[i].begin() + static_cast<std::ptrdiff_t>(about[i].size() / 2);
+            std::ranges::nth_element(about[i], half);
+            levels[i] = std::clamp(*half, strap.high, strap.highest);
+        }
+        for (int pass = 0; pass < 40; ++pass)
+            for (std::size_t i = 1; i + 1 < count; ++i) levels[i] = 0.5f * levels[i] + 0.25f * (levels[i - 1] + levels[i + 1]);
+
+        std::vector<Vec3> across(count), normals(count);
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            normals[i] = scalp.normalAt(path[i]);
+            const float own = scalp.heightOf(path[i]);
+            path[i] = plus(path[i], scaled(normals[i], (levels[i] - own) * raised[i] + ThreadHigher));
+        }
+        for (std::size_t i = 0; i < count; ++i)
+        {
+            across[i] = normalized(cross(normals[i], minus(path[std::min(i + 1, count - 1)], path[i ? i - 1 : 0])), {1, 0, 0});
+            if (raised[i] < 0.02f) continue;
+            for (const float aside : {-0.5f, 0.0f, 0.5f})
+            {
+                const Vec3 at = plus(path[i], scaled(across[i], aside * strap.wide));
+                cells[keyOf(cellOf(at[0]), cellOf(at[1]), cellOf(at[2]))].push_back({at, scalp.heightOf(at), raised[i]});
+            }
+        }
+
+        // Two threads at each place of each row, so that one covers where the other ends.
+        const auto piece = static_cast<std::size_t>(strap.threadLength / Step);
+        for (std::uint32_t row = 0; row < strap.rows; ++row)
+        {
+            const float aside = ((static_cast<float>(row) + 0.5f) / static_cast<float>(strap.rows) - 0.5f) * strap.wide, shade = row % 2 ? 0.85f : 1.15f;
+            const auto start = static_cast<std::ptrdiff_t>(unitRandom(random) * static_cast<float>(piece));
+            for (std::ptrdiff_t from = -start; from < static_cast<std::ptrdiff_t>(count); from += static_cast<std::ptrdiff_t>(piece / 2))
+            {
+                auto first = static_cast<std::size_t>(std::max<std::ptrdiff_t>(from, 0)), last = std::min(static_cast<std::size_t>(from + static_cast<std::ptrdiff_t>(piece)), count - 1);
+                while (first < last && raised[first] < 0.02f) ++first;
+                while (last > first && raised[last] < 0.02f) --last;
+                if (last < first + 2) continue;
+
+                Strand thread{.firstPoint = static_cast<std::uint32_t>(threads.points.size()), .pointCount = static_cast<std::uint32_t>(last - first + 1), .radius = 0.6f * strap.wide / static_cast<float>(strap.rows) * 1.2f};
+                thread.color = thread.tipColor = scaled(strap.color, shade);
+                for (std::size_t i = first; i <= last; ++i)
+                {
+                    threads.points.push_back(plus(path[i], scaled(across[i], aside)));
+                    threads.looks.push_back({.color = thread.color, .normal = normals[i]});
+                }
+                threads.strands.push_back(thread);
+            }
+        }
+    }
+
+    const auto nearest = [&](const Vec3& p) {
+        const Place* found = nullptr;
+        float best = reach;
+        for (int dz = -1; dz <= 1; ++dz)
+            for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx)
+                    if (const auto cell = cells.find(keyOf(cellOf(p[0]) + dx, cellOf(p[1]) + dy, cellOf(p[2]) + dz)); cell != cells.end())
+                        for (const Place& place : cell->second)
+                            if (const float far = length(minus(place.at, p)); far < best)
+                            {
+                                best = far;
+                                found = &place;
+                            }
+        return found;
+    };
+
+    const auto looks = looksOf(hair);
+    std::vector<Vec3> points;
+    std::vector<Look> newLooks;
+    points.reserve(hair.points.size());
+    newLooks.reserve(hair.points.size());
+    std::vector<bool> isNear;
+    for (Strand& strand : hair.strands)
+    {
+        const std::span own = std::span(std::as_const(hair.points)).subspan(strand.firstPoint, strand.pointCount);
+        const std::span ownLooks = std::span(looks).subspan(strand.firstPoint, strand.pointCount);
+        const float chance = 0.25f * (unitRandom(random) - 0.5f);
+        const auto first = static_cast<std::uint32_t>(points.size());
+        isNear.clear();
+        for (const Vec3& p : own) isNear.push_back(nearest(p) != nullptr);
+
+        const auto add = [&](Vec3 p, const Look& look) {
+            if (const Place* place = nearest(p))
+            {
+                const Vec3 normal = scalp.normalAt(p);
+                const float height = scalp.heightOf(p);
+                const float far = std::max(0.0f, length(minus(plus(p, scaled(normal, place->height - height)), place->at)) - 0.5f * Step);
+                if (height > 0 && far < strap.beside)
+                {
+                    // Even waves along the strap say where locks lie across; each hair's own chance frays their edges.
+                    const float wave = 0.5f + 0.25f * (std::sin(place->at[0] * 150 + place->at[1] * 45 + 3.06f) + std::sin(place->at[2] * 180 - place->at[1] * 80 - 1.28f));
+                    const float covers = smooth((wave + chance - (1 - strap.over) + 0.06f) / 0.12f) * smooth((height - 0.5f * place->height) / 0.001f);
+                    const float near = 1 - smooth(2 * far / strap.beside - 1), room = std::max(place->height - strap.clear, 0.0005f) + strap.slope * far;
+                    const float pressed = height + (room * (1 - std::exp(-height / room)) - height) * near;
+                    // Just over it, however high it stood: beside the pressed hair it would stand up like a wall.
+                    const float across = pressed + std::max(place->height + strap.clear - pressed, 0.0f) * (1 - smooth(far / CoverReach));
+                    p = plus(p, scaled(normal, (pressed + (across - pressed) * covers - height) * place->raised));
+                }
+            }
+            points.push_back(p);
+            newLooks.push_back(look);
+        };
+        for (std::size_t i = 0; i < own.size(); ++i)
+        {
+            add(own[i], ownLooks[i]);
+            if (i + 1 == own.size() || (!isNear[i] && !isNear[i + 1])) continue;
+
+            // On the curve the renderer draws through its points.
+            const Vec3 &a = own[i ? i - 1 : 0], &b = own[i], &c = own[i + 1], &d = own[std::min(i + 2, own.size() - 1)];
+            const int parts = std::max(1, static_cast<int>(std::ceil(length(minus(c, b)) / strap.apart)));
+            for (int k = 1; k < parts; ++k)
+            {
+                const float t = static_cast<float>(k) / static_cast<float>(parts), t2 = t * t, t3 = t2 * t;
+                const Vec3 p = scaled(plus(plus(scaled(a, -t3 + 2 * t2 - t), scaled(b, 3 * t3 - 5 * t2 + 2)), plus(scaled(c, -3 * t3 + 4 * t2 + t), scaled(d, t3 - t2))), 0.5f);
+                const Look &from = ownLooks[i], &to = ownLooks[i + 1];
+                add(p, {between(from.color, to.color, t), {from.uv[0] + (to.uv[0] - from.uv[0]) * t, from.uv[1] + (to.uv[1] - from.uv[1]) * t}, between(from.normal, to.normal, t)});
+            }
+        }
+        strand.firstPoint = first;
+        strand.pointCount = static_cast<std::uint32_t>(points.size()) - first;
+    }
+    hair.points = std::move(points);
+    hair.looks = std::move(newLooks);
+    return threads;
 }
 
 void roundOff(Groom& hair, const Rounding& settings)
