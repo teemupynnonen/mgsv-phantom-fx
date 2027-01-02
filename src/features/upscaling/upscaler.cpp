@@ -1344,12 +1344,12 @@ bool upscale(const FxaaPass& pass, const Frame& current)
     bool reconstructed{};
     inOwnState([&]
     {
+        // Ray Reconstruction takes the light apart by the G-buffer's strands, which softened ones no longer match.
+        const auto strands = guides ? strand_hair::render::Softened{} : strand_hair::render::soften(immediate.Get(), sceneView.Get(), depthView.Get(), width, height);
         performance::Timed timed(immediate.Get(), performance::Pass::UpscalerInputs);
         auto surface = forward_surfaces::upscalerGuides(immediate.Get(), width, height, guides ? guides->normalAccess.Get() : nullptr,
             guides ? ray_tracing::reflectionDistanceAccess(width, height) : nullptr);
 
-        // Ray Reconstruction takes the light apart by the G-buffer's strands, which softened ones no longer match.
-        const auto strands = guides ? strand_hair::render::Softened{} : strand_hair::render::soften(immediate.Get(), sceneView.Get(), depthView.Get(), width, height);
         runInputs(current, strands.image ? strands.image.Get() : sceneView.Get(), reprojection, objectVelocity, linear, sceneBeforeDof.Get(), surface.depth.Get());
         timed.next(performance::Pass::Upscaler);
         if (guides)

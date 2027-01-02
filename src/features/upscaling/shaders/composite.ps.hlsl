@@ -30,9 +30,9 @@ float SharpnessAt(float2 position, float2 size)
     if (!width) return Sharpness;
 
     const float2 at = position * float2(width, height) / size - 0.5, part = frac(at);
-    const int3 first = int3(floor(at), 0);
-    const float hair = lerp(lerp(Unsharpened.Load(first), Unsharpened.Load(first + int3(1, 0, 0)), part.x),
-        lerp(Unsharpened.Load(first + int3(0, 1, 0)), Unsharpened.Load(first + int3(1, 1, 0)), part.x), part.y);
+    const int2 last = int2(width, height) - 1, upper = clamp(int2(floor(at)), 0, last), lower = clamp(int2(floor(at)) + 1, 0, last);
+    const float hair = lerp(lerp(Unsharpened.Load(int3(upper, 0)), Unsharpened.Load(int3(lower.x, upper.y, 0)), part.x),
+        lerp(Unsharpened.Load(int3(upper.x, lower.y, 0)), Unsharpened.Load(int3(lower, 0)), part.x), part.y);
     return Sharpness * (1 - hair);
 }
 

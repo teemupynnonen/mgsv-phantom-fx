@@ -640,11 +640,19 @@ bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_
             // Only for an upscaler that takes them in (soften).
             if (recording && isSeeThrough.load(std::memory_order_relaxed) && isRecent(softenedAt))
             {
-                timed.next(performance::Pass::StrandFine);
-                bindFine(context, recording.isFirstOfFrame());
-                context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants[isSoft][1].GetAddressOf());
-                context->PSSetShader(hair->fine.Get(), nullptr, 0);
-                context->DrawIndexed(ribbons.count, ribbons.first, 0);
+                // Without them the strands are drawn all the same, and the game's state is put back below.
+                try
+                {
+                    timed.next(performance::Pass::StrandFine);
+                    bindFine(context, recording.isFirstOfFrame());
+                    context->VSSetConstantBuffers(ConstantsSlot, 1, hair->constants[isSoft][1].GetAddressOf());
+                    context->PSSetShader(hair->fine.Get(), nullptr, 0);
+                    context->DrawIndexed(ribbons.count, ribbons.first, 0);
+                }
+                catch (const std::exception& error)
+                {
+                    logOnce(std::string("Strand hair: drawn without the fine hairs: ") + error.what());
+                }
             }
             context->VSSetSamplers(0, 1, gameSampler.GetAddressOf());
         }
@@ -739,8 +747,10 @@ Softened soften(ID3D11DeviceContext* immediate, ID3D11ShaderResourceView* scene,
                 .constants = makeConstantBuffer(device.Get(), sizeof(SoftenConstants), "Creating the strands' softening constants")};
         if (softening.image.width != width || softening.image.height != height)
         {
-            softening.image = makeComputeTexture(device.Get(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the softened strands' image");
+            // Both or neither: the image's size stands for the share's.
+            auto image = makeComputeTexture(device.Get(), width, height, DXGI_FORMAT_R16G16B16A16_FLOAT, "Creating the softened strands' image");
             softening.share = makeComputeTexture(device.Get(), width, height, DXGI_FORMAT_R8_UNORM, "Creating the softened strands' share");
+            softening.image = std::move(image);
         }
         const float blend = blends ? SoftBlendAt[nearness.load(std::memory_order_relaxed)] * (fine.color ? FineBlendShare : 1) : 0;
         check(write(immediate, softening.constants.Get(), SoftenConstants{{width, height}, blend, fine.color != nullptr}), "Writing the strands' softening constants");
