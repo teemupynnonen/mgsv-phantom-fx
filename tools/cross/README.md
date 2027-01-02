@@ -21,15 +21,14 @@ tools/cross/run.sh build dev
 tools/cross/run.sh test dev             # build and run ctest under Wine
 ```
 
-`dev` and `tools` turn on the developer tools and diagnostic log without `PHANTOM_DEV_SHADERS` (the precompiled
-shaders need no source tree at run time). `build` writes `PhantomFX.addon64`, `DevKit.addon64`, the
-DLSS/Streamline/FidelityFX DLLs and `PhantomFX/D3D12/D3D12Core.dll` into `/build/dev`. Stage them on the host with:
+`dev` and `tools` turn on the developer tools, the shaders' hot reload and the diagnostic log. `build` writes `PhantomFX.addon64`, `DevKit.addon64`, the
+DLSS/Streamline/FidelityFX DLLs, `d3dcompiler_47.dll` (`dev` and `tools`) and `PhantomFX/D3D12/D3D12Core.dll` into `/build/dev`. Stage them on the host with:
 
 ```
 podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v "$PWD:/out" localhost/phantomfx-cross:latest \
     bash -lc 'cp -r /build/dev/PhantomFX.addon64 /build/dev/DevKit.addon64 /build/dev/nvngx_dlss.dll /build/dev/nvngx_dlssd.dll \
        /build/dev/nvngx_dlssg.dll /build/dev/sl.common.dll /build/dev/sl.dlss_g.dll /build/dev/sl.interposer.dll \
-       /build/dev/sl.pcl.dll /build/dev/sl.reflex.dll /build/dev/amd_fidelityfx_*.dll /build/dev/libxess.dll /build/dev/PhantomFX /out/'
+       /build/dev/sl.pcl.dll /build/dev/sl.reflex.dll /build/dev/amd_fidelityfx_*.dll /build/dev/libxess.dll /build/dev/d3dcompiler_47.dll /build/dev/PhantomFX /out/'
 ```
 
 `run.sh` takes the repo root from its own location.
@@ -39,7 +38,11 @@ podman run --rm --security-opt label=disable -v phantomfx-cross-build:/build -v 
 A `dev` build recompiles the Direct3D 12 kernels as their `.hlsl` files are saved, with the game running
 (`src/dev/hot_kernels.hpp`). The game starts a Windows `dxc.exe` of the same release as the build's and reads this
 checkout and the volumes through Wine's `Z:` drive, so keep both where they were at `configure`. `PhantomFX.log` says
-what was compiled, or why it was not. The Direct3D 11 shaders still need a build.
+what was compiled, or why it was not.
+
+The Direct3D 11 shaders are compiled in the game, from this checkout, at its start and as they are saved; another branch checked out
+here is what the next start draws. Proton's own `d3dcompiler_47.dll` is not Microsoft's and cannot be relied on for them, so the build
+puts Microsoft's beside the add-on: install it beside `mgsvtpp.exe` with the other DLLs. Releases neither need nor carry it.
 
 ### Requirements and notes
 

@@ -20,7 +20,7 @@ run() {
     local tty=()
     if [ -t 0 ] && [ -t 1 ]; then tty=(-it); fi
     podman run --rm "${tty[@]}" --security-opt label=disable \
-        -v "$root:/src:ro" \
+        -v "$root:/src:ro" -v "$root:$root:ro" \
         -v phantomfx-cross-sdk:/sdk \
         -v phantomfx-cross-build:/build \
         -v phantomfx-cross-cache:/cache \
@@ -79,13 +79,12 @@ configure)
     extra=()
     case "$preset" in
         dev|tools)
-            # Dev tools (DevKit, F9, Developer page) without runtime shader compiles: the precompiled bytecode needs no
-            # source tree present at run time.
-            extra+=(-DPHANTOM_FX_DIAGNOSTIC_LOG=ON -DPHANTOM_FX_DEV_TOOLS=ON -DPHANTOM_DEV_SHADERS=OFF)
+            # Dev tools (DevKit, F9, Developer page), which bring the shaders' hot reload and the compiler it needs.
+            extra+=(-DPHANTOM_FX_DIAGNOSTIC_LOG=ON -DPHANTOM_FX_DEV_TOOLS=ON -DPHANTOM_D3DCOMPILER=/sdk/win/D3DCOMPILER_47.dll)
             [ "$preset" = tools ] && extra+=(-DPHANTOM_FX_TOOLS_ONLY=ON)
             ;;
     esac
-    # The kernels' hot reload runs in the game, which finds the host's files on Wine's Z: drive.
+    # The shaders' hot reload runs in the game, which finds the host's files on Wine's Z: drive.
     volume() { podman volume inspect "$1" --format '{{.Mountpoint}}'; }
     extra+=("-DPHANTOM_HOT_SOURCE_DIR=Z:$root" "-DPHANTOM_HOT_BINARY_DIR=Z:$(volume phantomfx-cross-build)/$preset"
         "-DPHANTOM_HOT_DXC=Z:$(volume phantomfx-cross-sdk)/dxc-windows/dxc.exe")
