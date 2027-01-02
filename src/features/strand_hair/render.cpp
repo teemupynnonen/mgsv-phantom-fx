@@ -96,6 +96,7 @@ std::atomic<std::uint64_t> presents{}, recordedAt{~0ull};
 constexpr float WidestRadius = 0.0005f; // Metres, of a strand's eight bits
 // Far, midway, near and close up: how many hairs are drawn to a strand, and how far off its curve a ribbon may run, in metres.
 constexpr std::array<std::uint32_t, 4> HairsAt{1, 3, 4, 6};
+constexpr std::uint32_t FirstCloseHair = 6; // As in strands_vs.hlsl: these numbers keep close to their strand
 constexpr std::array ToleranceAt{0.0008f, 0.0003f, 0.00015f, 0.00008f};
 constexpr std::array WidestPixelAt{0.0032f, 0.0012f, 0.0005f}; // Each is drawn down to that, in metres at the head
 constexpr std::uint32_t CutStrip = ~0u;
@@ -330,7 +331,8 @@ void setHair(ID3D11Device* device, const Groom& groom, const Shading& shading, s
         {
             if (strand.pointCount < 2 || std::size_t{strand.firstPoint} + strand.pointCount > points.size()) continue;
             const auto stations = stationsOf(std::span(groom.points).subspan(strand.firstPoint, strand.pointCount), ToleranceAt[level]);
-            for (std::uint32_t hairNumber = 0; hairNumber < std::min(strand.drawnHairs, HairsAt[level]); ++hairNumber)
+            const std::uint32_t firstHair = strand.isClose ? FirstCloseHair : 0;
+            for (std::uint32_t hairNumber = firstHair; hairNumber < firstHair + std::min(strand.drawnHairs, HairsAt[level]); ++hairNumber)
             {
                 // Near by it goes by how wide a pixel is, so the shader leaves them out.
                 if (level < 2 && !isKeptFar(points[strand.firstPoint], hairNumber)) continue;

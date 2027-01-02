@@ -157,6 +157,31 @@ void spreadsStrandsOffTheCard()
     expect(most > 0.005f && most <= settings.spread + 1e-5f, "Strands leave the card by no more than the spread.");
 }
 
+// A lock that narrows to a point, as those over the forehead.
+void followsALockToItsTip()
+{
+    const CardData card;
+    ImageData image{64, 64, std::vector<std::uint8_t>(64u * 64u * 4, 0)};
+    for (int y = 0; y < 60; ++y)
+        for (int x = 0; x < 64; ++x)
+        {
+            const float inside = 1 + 10 * (1 - static_cast<float>(y) / 60) - std::abs(static_cast<float>(x) - 32);
+            image.rgba[(static_cast<std::size_t>(y) * 64 + x) * 4 + 3] = static_cast<std::uint8_t>(255 * std::clamp(inside, 0.0f, 1.0f));
+        }
+    const std::array cards{card.mesh()};
+    auto settings = flatSettings();
+    settings.beyond = {-1, 0.05f, -1};
+    const auto reaching = [&](float pull) {
+        settings.pull = pull;
+        const auto groom = extract(cards, image.image(), Below, settings);
+        return std::ranges::count_if(groom.strands, [&](const Strand& strand) { return groom.points[strand.firstPoint + strand.pointCount - 1][1] > 0.17f; });
+    };
+    expect(reaching(0.7f) > reaching(0) && reaching(0.7f) > 150, "Drawn to where the paint is solid, strands run on into the lock's tip.");
+
+    settings.beyond = {-1, 1, -1};
+    expect(extract(cards, image.image(), Below, settings).strands.empty(), "Only hair beyond the given corner is taken.");
+}
+
 void growsABeardDownItsCards()
 {
     const CardData card;
@@ -338,6 +363,12 @@ void combsTheBack()
         tied += isInPonytail(hair, strand, Tie);
     }
     expect(back > 20 && tied * 2 > back, "Most of it runs through the tie into the ponytail.");
+
+    hair.points = before;
+    combBack(hair, sites, {.tie = Tie, .free = -0.05f, .loose = 0, .sideHeight = 0.006f, .flatFrom = 0.2f, .flatWithin = 0.05f});
+    for (const Strand& strand : hair.strands)
+        if (before[strand.firstPoint][1] > 0.03f && before[strand.firstPoint][2] > 0.02f && before[strand.firstPoint + 11][2] > 0.06f)
+            expect(far(hair.points[strand.firstPoint + 5], {}) - Head < 0.01f, "Asked to, the front lies close to the head too.");
 }
 
 void combsTheSides()
@@ -449,6 +480,184 @@ void hangsBesideTheNeckAndOverTheNape()
     expect(furthestOut > 0.002f, "Some stand out.");
 }
 
+void leavesOutHairAcrossTheRest()
+{
+    // Down, aside, up under the tie, aside from higher up, up beside the neck, and through the tie.
+    Groom hair;
+    hair.points = {{0, 0, 0}, {0.01f, -0.03f, 0}, {0, 0, 0}, {0.03f, -0.01f, 0}, {0, 0, 0}, {0.02f, 0.01f, 0}, {0, 0.1f, 0}, {0.03f, 0.09f, 0}, {0.03f, 0, 0}, {0.05f, 0.01f, 0}, {0, 0, 0}, {0, -0.01f, -0.2f}};
+    for (std::uint32_t s = 0; s < 6; ++s) hair.strands.push_back({.firstPoint = 2 * s, .pointCount = 2});
+    leaveOutCrossing(hair, {0, 0.05f, -0.1f}, 0.05f);
+    expect(hair.strands.size() == 4 && hair.strands[1].firstPoint == 4 && hair.strands[2].firstPoint == 6 && hair.strands[3].firstPoint == 10, "Only what lies across the rest is left out.");
+}
+
+void leavesOutHairAstrayAtTheSides()
+{
+    // From the temple back and forward, forward from above it, into the ear, and behind it.
+    Groom hair;
+    hair.points = {{0.07f, 0.5f, 0.06f}, {0.08f, 0.5f, 0.04f}, {-0.07f, 0.5f, 0.06f}, {-0.07f, 0.51f, 0.07f}, {0.06f, 0.56f, 0.06f}, {0.06f, 0.55f, 0.08f}, {0.08f, 0.5f, 0.02f}, {0.084f, 0.476f, 0}, {0.08f, 0.5f, -0.02f}, {0.084f, 0.45f, -0.02f}};
+    for (std::uint32_t s = 0; s < 5; ++s) hair.strands.push_back({.firstPoint = 2 * s, .pointCount = 2});
+    // And from the temple up, then back, and a stub.
+    hair.strands.push_back({.firstPoint = 10, .pointCount = 3});
+    hair.strands.push_back({.firstPoint = 13, .pointCount = 2});
+    hair.points.insert(hair.points.end(), {{0.07f, 0.5f, 0.06f}, {0.075f, 0.52f, 0.05f}, {0.08f, 0.53f, 0.01f}, {0.07f, 0.5f, 0.06f}, {0.07f, 0.5f, 0.055f}});
+    // And a stub on top.
+    hair.strands.push_back({.firstPoint = 15, .pointCount = 2});
+    hair.points.insert(hair.points.end(), {{0.02f, 0.57f, 0.06f}, {0.02f, 0.57f, 0.05f}});
+    leaveOutAstray(hair, {.ears = {.top = 0.484f, .front = 0.026f, .back = -0.014f}});
+    expect(hair.strands.size() == 3 && hair.strands[0].firstPoint == 0 && hair.strands[1].firstPoint == 4 && hair.strands[2].firstPoint == 8, "Only what grows over the face, across the temple or through an ear is left out.");
+}
+
+void takesTheLocksDownATemple()
+{
+    // Down, down but told from its lower end, back, and down from further back.
+    Groom hair;
+    hair.points = {{0.07f, 0.53f, 0.07f}, {0.07f, 0.5f, 0.06f}, {0.07f, 0.5f, 0.06f}, {0.07f, 0.53f, 0.07f}, {0.07f, 0.53f, 0.07f}, {0.07f, 0.52f, 0.01f}, {0.07f, 0.53f, 0}, {0.07f, 0.5f, 0}};
+    for (std::uint32_t s = 0; s < 4; ++s) hair.strands.push_back({.firstPoint = 2 * s, .pointCount = 2});
+    const Groom temple = takeTemple(hair, {0.05f, 0.52f, 0.05f}, {0.09f, 0.54f, 0.09f});
+    expect(temple.strands.size() == 2 && temple.points.size() == 4 && temple.strands[1].firstPoint == 2, "The temple's locks are taken, whichever end they start from.");
+    expect(hair.strands.size() == 2 && hair.strands[0].firstPoint == 4 && hair.strands[1].firstPoint == 6, "The rest stays.");
+}
+
+void followsHairThatGoesOn()
+{
+    // A stub beside the place, and long hair a little further off.
+    Groom painted, hair;
+    painted.points = {{0, 0.1f, 0}, {0, 0.1f, 0.001f}};
+    painted.strands.push_back({.firstPoint = 0, .pointCount = 2});
+    for (const float length : {0.01f, 0.05f})
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 6});
+        for (int i = 0; i < 6; ++i) hair.points.push_back({length == 0.01f ? 0.001f : 0.01f, 0.1f, -0.2f * length * static_cast<float>(i)});
+    }
+    const std::array<Vec3, 2> head{{{0, 0.09f, 0}, {0, -0.09f, 0}}};
+    const Groom filled = combInto(painted, hair, head, 0.05f, 0.025f);
+    expect(filled.strands.size() == 1 && std::abs(filled.points.back()[2] - filled.points.front()[2]) > 0.03f, "A gap is filled from hair that goes on, not from a stub.");
+}
+
+void growsHairOutOfTheScalp()
+{
+    // Over a round head, 3 mm off it: one on top, and one below where hair hangs free.
+    constexpr float Head = 0.09f;
+    Groom sites, hair;
+    for (int a = 0; a < 90; ++a)
+        for (int b = 1; b < 45; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.0698f, down = static_cast<float>(b) * 0.0698f;
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back({std::sin(down) * std::sin(turn) * Head, std::cos(down) * Head, std::sin(down) * std::cos(turn) * Head});
+        }
+    for (const float from : {0.3f, 2.0f})
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 11});
+        for (int i = 0; i < 11; ++i) hair.points.push_back({0, std::cos(from + 0.05f * static_cast<float>(i)) * (Head + 0.003f), std::sin(from + 0.05f * static_cast<float>(i)) * (Head + 0.003f)});
+    }
+    const auto before = hair.points;
+    rootDown(hair, sites, {}, 0);
+    const auto height = [&](std::size_t i) { return std::hypot(hair.points[i][1], hair.points[i][2]) - Head; };
+    expect(std::abs(height(0)) < 0.0005f && height(1) > height(0) && height(2) > height(1), "It starts on the scalp, and rises from it.");
+    expect(hair.points[10] == before[10] && hair.points[11] == before[11], "Further on it stays, and so does what starts lower.");
+}
+
+void sweepsTheTopFromAParting()
+{
+    // A round head with hair above its middle, parted on the left, tied behind.
+    constexpr float Head = 0.09f;
+    const Vec3 Tie{0, 0, -0.095f};
+    Groom sites, card;
+    for (int a = 0; a < 60; ++a)
+        for (int b = 1; b < 40; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.1047f, down = static_cast<float>(b) * 0.0698f;
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 2});
+            sites.points.push_back({std::sin(down) * std::sin(turn) * Head, std::cos(down) * Head, std::sin(down) * std::cos(turn) * Head});
+            sites.points.push_back(sites.points.back());
+        }
+    card.strands.push_back({.firstPoint = 0, .pointCount = 2, .radius = 0.00007f});
+    card.points = {{0, Head, 0}, {0, Head, -0.01f}};
+
+    Groom hair = growAt(sites, card, 24, 1);
+    expect(hair.strands.size() == sites.strands.size() && hair.points.size() == 24 * hair.strands.size() && hair.strands[5].radius == card.strands[0].radius, "One strand grows at each place, and looks as the cards' do.");
+    for (std::size_t s = 0; s < hair.strands.size(); ++s)
+        expect(std::hypot(hair.points[24 * s][0] - sites.points[2 * s][0], hair.points[24 * s][1] - sites.points[2 * s][1], hair.points[24 * s][2] - sites.points[2 * s][2]) < 0.003f, "Where that is.");
+
+    const CombSettings comb{.tie = Tie, .free = -0.05f, .loose = 0, .parting = {.front = {0.02f, 0, 0.08f}, .back = {0.02f, 0, 0}, .low = 0.03f}};
+    combBack(hair, sites, comb);
+    int right = 0, rightOut = 0, left = 0, leftOut = 0, swept = 0, long_ = 0;
+    for (const Strand& strand : hair.strands)
+    {
+        const Vec3 &root = hair.points[strand.firstPoint], &next = hair.points[strand.firstPoint + 3], &tip = hair.points[strand.firstPoint + 23];
+        if (root[1] < 0.04f || root[2] < 0.02f) continue;
+        ++swept;
+        long_ += std::hypot(tip[0] - root[0], tip[1] - root[1], tip[2] - root[2]) > 0.05f;
+        expect(tip[2] < root[2], "Hair of the top runs back.");
+        if (root[0] < 0 && root[0] > -0.03f) ++right, rightOut += next[0] < root[0];
+        if (root[0] > 0.035f && root[0] < 0.05f) ++left, leftOut += next[0] > root[0];
+    }
+    expect(right > 5 && rightOut > 0.9f * right && left > 2 && leftOut > 0.7f * left, "It leaves the parting to both sides.");
+    expect(long_ > 0.8f * swept, "And is long.");
+
+    const auto before = hair.points;
+    scruff(hair, sites, comb, {.low = 0.03f});
+    int moved = 0, shorter = 0;
+    for (const Strand& strand : hair.strands)
+    {
+        const std::size_t first = strand.firstPoint;
+        expect(hair.points[first] == before[first], "Scruffy hair keeps its roots.");
+        if (before[first][1] <= 0.03f)
+        {
+            expect(std::equal(hair.points.begin() + static_cast<std::ptrdiff_t>(first), hair.points.begin() + static_cast<std::ptrdiff_t>(first) + 24, before.begin() + static_cast<std::ptrdiff_t>(first)), "Lower hair is left alone.");
+            continue;
+        }
+        moved += hair.points[first + 12] != before[first + 12];
+        shorter += hair.points[first + 23][2] > before[first + 23][2] + 0.01f;
+        for (std::size_t i = first; i < first + 24; ++i)
+            expect(hair.points[i][2] < Tie[2] || std::hypot(hair.points[i][0], hair.points[i][1], hair.points[i][2]) > Head - 0.004f, "None goes into the head.");
+    }
+    expect(moved > swept / 2 && shorter > swept / 5, "Its locks go their own ways, and many end on the head.");
+}
+
+void laysHairAcrossTheHorn()
+{
+    // Over a round head, 1 cm off it: across the top, beside it, and one that ends on it.
+    constexpr float Head = 0.09f;
+    Groom sites, hair;
+    for (int a = 0; a < 90; ++a)
+        for (int b = 1; b < 45; ++b)
+        {
+            const float turn = static_cast<float>(a) * 0.0698f, down = static_cast<float>(b) * 0.0698f;
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 1});
+            sites.points.push_back({std::sin(down) * std::sin(turn) * Head, std::cos(down) * Head, std::sin(down) * std::cos(turn) * Head});
+        }
+    for (int s = 0; s < 3; ++s)
+    {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 11});
+        for (int i = 0; i < 11; ++i)
+        {
+            const float angle = 0.1f * static_cast<float>(s == 2 ? i - 10 : i - 5), x = s == 1 ? 0.04f : 0, far = 0.1f / std::hypot(x, 0.1f);
+            hair.points.push_back({x * far, std::cos(angle) * 0.1f * far, std::sin(angle) * 0.1f * far});
+        }
+    }
+    const Groom across = takeAcross(hair, sites, {}, {.over = {0, 0.1f, 0}, .share = 1});
+    expect(across.strands.size() == 1, "Only what crosses it is taken.");
+    const auto height = [&](std::size_t i) { return std::hypot(across.points[i][0], across.points[i][1], across.points[i][2]) - Head; };
+    expect(height(5) > 0.007f && height(0) < 0.007f && height(10) < 0.007f, "It clears what it crosses, and lies down on both sides.");
+}
+
+void keepsTheWayTipsCurlBesideTheNeck()
+{
+    Groom hair;
+    const auto add = [&](float x, float z) {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 12});
+        for (int i = 0; i < 12; ++i) hair.points.push_back({x, 0.05f - 0.01f * static_cast<float>(i), z + 0.0004f * static_cast<float>(i * i)});
+    };
+    add(0.05f, 0);
+    add(0, 0);           // Under the tie
+    add(0.05f, -0.1f);   // The ponytail's
+    const Groom hanging = hangingBeside(hair, {0, 0, -0.1f}, 0);
+    expect(hanging.strands.size() == 1 && hanging.strands[0].isClose, "Only what hangs beside the neck is taken.");
+    expect(hanging.points.front()[1] < 0.02f && hanging.points.back() == hair.points[11], "It loses its upper end, and keeps its tip.");
+}
+
 void putsStationsWhereAHairBends()
 {
     // Straight, then round a quarter of a circle.
@@ -492,6 +701,14 @@ void roundsSharpTurns()
     for (std::size_t i = 1; i < 11; ++i) expect(turnAt(i) < 0.5f, "No sharp turn is left.");
     expect(hair.points[0] == before[0] && hair.points[11] == before[11], "The ends stay.");
     for (const Vec3& p : hair.points) expect(std::hypot(p[0], p[1], p[2]) > 0.0899f, "It does not sink into the head.");
+
+    // A curl that would pass for a hook.
+    Groom curl;
+    curl.strands.push_back({.pointCount = 16, .isClose = true});
+    for (int i = 0; i < 16; ++i) curl.points.push_back({0.2f + 0.01f * std::cos(0.25f * static_cast<float>(i)), 0.01f * std::sin(0.25f * static_cast<float>(i)), 0});
+    const auto curled = curl.points;
+    roundOff(curl, {});
+    for (std::size_t i = 0; i < curled.size(); ++i) expect(std::hypot(curl.points[i][0] - curled[i][0], curl.points[i][1] - curled[i][1]) < 0.001f, "What keeps its own path keeps its curl.");
 }
 
 void tiesTheHairThroughTheBand()
@@ -554,7 +771,8 @@ void softensTheHairline()
             sites.points.push_back({0.001f * static_cast<float>(x), 0.001f * static_cast<float>(y), 0.01f});
         }
     Groom hair = sites;
-    softenHairline(hair, sites, {0.03f, 0.03f, -1});
+    softenHairline(hair, sites, {0.03f, 0.03f, -1}, {0, 0.055f, 0}, 0.004f);
+    expect(std::ranges::count_if(hair.strands, [&](const Strand& s) { return hair.points[s.firstPoint][0] < 0.0005f && std::abs(hair.points[s.firstPoint][1] - 0.055f) < 0.0035f; }) == 7, "Beside a wound none is left out.");
     int edge = 0, inside = 0;
     for (const Strand& strand : hair.strands)
     {
@@ -643,6 +861,12 @@ void looseHairFollowsItsGuides()
     expect(points[7][2] < 0.0501f, "Nothing sways past the most.");
     swung(-0.02f);
     expect(points[7][2] > -0.0015f, "Hair does not sway into the head.");
+
+    const Guides sideways(hair, loose, {{.share = 1, .most = 0.05f, .inward = 0.05f, .along = {1, 0, 0}}}, 20, {0.1f, -0.03f, -1});
+    auto simulated = still;
+    for (Vec3& p : simulated) p = {p[0] + 0.01f, p[1] + 0.01f, p[2] + 0.01f};
+    sideways.follow(simulated, points);
+    expect(points[7][0] > hair.points[7][0] + 0.005f && close(points[7][1], hair.points[7][1]) && close(points[7][2], hair.points[7][2]), "Hair kept to one way sways no other.");
 }
 
 void gathersLooseHairIntoLocks()
@@ -655,6 +879,10 @@ void gathersLooseHairIntoLocks()
     expect(close(hair.points[5 * 8][0], before.points[5 * 8][0]), "Roots stay apart.");
     expect(std::abs(hair.points[8 * 8 + 7][0] - hair.points[7][0]) < 0.003f, "Tips come together.");
     expect(hair.points[39 * 8 + 7] == before.points[39 * 8 + 7], "Held hair is not gathered.");
+    hair = before;
+    hair.strands[8].isClose = true;
+    gather(hair, loose, 0.02f, 0.75f);
+    expect(hair.points[8 * 8 + 7] == before.points[8 * 8 + 7], "Nor is what keeps close to its own path.");
 }
 
 void hangsTheMoustacheOverTheLip()
@@ -883,6 +1111,7 @@ int main()
         rootsStrandsAtTheScalp();
         findsHairThatTouchesNoEdge();
         spreadsStrandsOffTheCard();
+        followsALockToItsTip();
         growsABeardDownItsCards();
         combsPaintedHairAsTheHairBeside();
         regrowsStrandsOffTheirCards();
@@ -894,6 +1123,14 @@ int main()
         roundsSharpTurns();
         putsStationsWhereAHairBends();
         hangsBesideTheNeckAndOverTheNape();
+        leavesOutHairAcrossTheRest();
+        leavesOutHairAstrayAtTheSides();
+        takesTheLocksDownATemple();
+        followsHairThatGoesOn();
+        growsHairOutOfTheScalp();
+        sweepsTheTopFromAParting();
+        laysHairAcrossTheHorn();
+        keepsTheWayTipsCurlBesideTheNeck();
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();

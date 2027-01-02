@@ -67,7 +67,7 @@ void gather(Groom& hair, std::span<const Loose> loose, float apart, float share)
     {
         const Strand& strand = before.strands[s];
         alongs.push_back(alongOf(before, strand, loose[s]));
-        if (alongs.back().back() < LeastLoose) continue;
+        if (alongs.back().back() < LeastLoose || strand.isClose) continue;
         const Vec3& tip = before.points[strand.firstPoint + strand.pointCount - 1];
         if (std::ranges::none_of(locks, [&](const Lock& lock) { return loose[lock.strand].group == loose[s].group && distance(lock.tip, tip) < apart; }))
             locks.push_back({s, alongs.back(), tip});
@@ -76,7 +76,7 @@ void gather(Groom& hair, std::span<const Loose> loose, float apart, float share)
     {
         const Strand& strand = before.strands[s];
         const auto& along = alongs[s];
-        if (along.back() < LeastLoose) continue;
+        if (along.back() < LeastLoose || strand.isClose) continue;
         const Vec3& tip = before.points[strand.firstPoint + strand.pointCount - 1];
         const Lock* own = nullptr;
         float nearest = std::numeric_limits<float>::max();
@@ -199,7 +199,7 @@ void Guides::follow(std::span<const Vec3> simulated, std::span<Vec3> points) con
                 const float at = std::min(alongs[i] / steps[guide], static_cast<float>(GuidePoints - 1));
                 const std::uint32_t below = first + std::min(static_cast<std::uint32_t>(at), GuidePoints - 2);
                 const Vec3 by = between(swayed[below], swayed[below + 1], at - static_cast<float>(below - first));
-                for (int axis = 0; axis < 3; ++axis) moved[axis] += by[axis] * follower.shares[g] * sway.share;
+                for (int axis = 0; axis < 3; ++axis) moved[axis] += by[axis] * follower.shares[g] * sway.share * sway.along[axis];
             }
 
             const auto eased = [](float value, float most) { return most * (1 - std::exp(-value / most)); };

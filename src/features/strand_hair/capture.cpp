@@ -37,7 +37,6 @@
 #include <span>
 #include <string>
 #include <unordered_map>
-#include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
@@ -60,11 +59,20 @@ constexpr Vec3 SnakeOverEar{0.0f, 0.463f, 0.018f}; // And above and behind this
 // Below this his hair hangs free of the head. And his ears on the head's texture, which hair lies over.
 constexpr float SnakeFreeHeight = 0.44f;
 constexpr UvBox SnakeEars{{0.75f, 0.0f}, {1.0f, 0.25f}};
+constexpr Vec3 SnakeScar{0.05f, 0.522f, 0.083f}; // On his brow: dark as hair, further left, lower and further forward than this
 // The horn's black socket on it and the wound below, which are no hair.
-constexpr UvBox SnakeHorn[]{{{0.37f, 0.145f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}, {0.48f, 0.34f}}};
+constexpr UvBox SnakeHorn[]{{{0.39f, 0.15f}, {0.405f, 0.165f}}, {{0.382f, 0.162f}, {0.425f, 0.18f}}, {{0.374f, 0.175f}, {0.43f, 0.245f}}, {{0.36f, 0.205f}, {0.48f, 0.34f}}};
+constexpr Vec3 SnakeOverHorn{-0.046f, 0.562f, 0.088f}; // Where a little hair lies across it
+constexpr Vec3 SnakeBehindHorn{-0.055f, 0.553f, 0.068f}; // And where hair grows right up to it, this far about
+constexpr float SnakeHornReach = 0.02f;
 // Above and in front of this is his forehead.
 constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
+// His left temple, which a few thin locks hang over from the hairline: their upper ends lie between these.
+constexpr Vec3 SnakeTempleLow{0.045f, 0.515f, 0.052f}, SnakeTempleHigh{0.09f, 0.545f, 0.09f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
+// He parts his hair on his left; on his right it passes behind the horn.
+constexpr Parting SnakeParting{.front = {0.033f, 0.55f, 0.105f}, .back = {0.022f, 0.59f, -0.005f}, .low = 0.50f, .round = {-0.046f, 0.548f, 0.092f}, .roundReach = 0.034f};
+constexpr std::uint32_t SweptPoints = 24; // Of a strand over the top: it is long
 // His hairband, which the game models as a ring.
 constexpr Band SnakeBand{.middle = {0.0f, 0.452f, -0.0987f}, .axis = {0.0f, -0.284f, -0.959f}, .wide = 0.0086f, .high = 0.0070f};
 constexpr Vec3 SnakeSkull{0.0f, 0.49f, -0.01f}; // Its middle
@@ -77,7 +85,7 @@ enum LooseGroup : std::uint32_t
     Fringe,
     LooseGroups
 };
-constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 0.015f}, {.share = 0.35f, .most = 0.015f, .inward = 0.003f}, {.share = 0.8f, .most = 0.03f, .inward = 0.004f}};
+constexpr Sway SnakeSways[LooseGroups]{{.share = 1.0f, .most = 0.10f, .inward = 0.015f}, {.share = 0.35f, .most = 0.015f, .inward = 0.003f}, {.share = 0.5f, .most = 0.010f, .inward = 0.002f, .along = {1.0f, 0.1f, 0.1f}}};
 constexpr std::uint32_t GuidesPerGroup = 120;
 // The beard painted on his face, without the nostrils above it.
 constexpr UvBox SnakePaintedBeard{{0.25f, 0.585f}, {0.75f, 0.93f}}, SnakePaintedWhiskers[]{{{0.25f, 0.46f}, {0.40f, 0.585f}}, {{0.60f, 0.46f}, {0.75f, 0.585f}}};
@@ -448,7 +456,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     std::vector<Vec3> headPoints;
     for (const ModelPart* part : paintedParts) headPoints.insert(headPoints.end(), part->vertices.begin(), part->vertices.end());
 
-    Groom groom, beard;
+    Groom groom, beard, locks, sides, temples; // `locks`: what hangs over his forehead, traced apart; `sides`: beside his neck; `temples`: down his left temple and over the horn
     std::size_t fringeFirst = std::numeric_limits<std::size_t>::max();
     Vec3 middle{};
     // `grown` is where on the head hair grows.
@@ -476,6 +484,10 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             const Decoded& texture = textures.at(path);
             const AlphaImage image{.width = texture.width, .height = texture.height, .rgba = texture.rgba};
             append(groom, extract(cards, image, grown, {.leftOut = SnakeBeard, .hangsBelow = SnakeFreeHeight + 0.03f}));
+            // Few of those lie over the forehead, and its locks are what the eye goes to: many more there, out to the faint tips.
+            append(locks, extract(cards, image, grown, {.strands = 3500, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .spread = 0.0002f, .pull = 0.7f, .beyond = SnakeForehead, .seed = 0x3F84D5B5B5470917ull}));
+            append(sides, extract(cards, image, grown, {.strands = 11000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeFreeHeight + 0.03f, .spread = 0.0002f, .pull = 0.7f, .seed = 0x6A09E667F3BCC909ull}));
+            append(temples, extract(cards, image, grown, {.strands = 9000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeTempleHigh[1], .spread = 0.0002f, .pull = 0.7f, .beyond = {-1e9f, 0.485f, 0.035f}, .seed = 0xA54FF53A5F1D36F1ull}));
             append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1800, .pointsPerStrand = 7, .radius = 0.00014f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
             // Those few leave the upper lip bare: more there alone, bent, some of them over the lip.
             auto moustache = extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1900, .pointsPerStrand = 9, .radius = 0.00015f, .shortest = 0.007f, .longest = 0.022f, .tilt = 0.45f, .curl = 0.9f, .lift = 0.003f, .seed = 0xC0AC29B7C97C50DDull});
@@ -529,46 +541,94 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             // Ragged: a straight edge would show as the edge of a wig.
             const float ragged = 0.012f * static_cast<float>((strand.firstPoint * 2654435761u) >> 16 & 0xFF) / 255;
             const bool isOverEar = root[1] > SnakeOverEar[1] + ragged && root[2] < SnakeOverEar[2] - ragged; // Bare there between what goes over the ear and what hangs behind it
-            return isHorn || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth && !isOverEar);
+            const bool isScar = root[0] > SnakeScar[0] && root[1] < SnakeScar[1] && root[2] > SnakeScar[2];
+            return isHorn || isScar || (root[1] < SnakeScalpHeight - ragged && root[2] > SnakeScalpDepth && !isOverEar);
         });
         std::vector<Vec3> grown;
         for (const Strand& strand : painted.strands) grown.push_back(painted.points[strand.firstPoint]);
         readCards(grown);
-        // The wisps over his forehead stay the few they are, along the cards' own paths: nothing fills or copies them.
-        auto fringe = takeFringe(groom, painted, headPoints, SnakeForehead);
-        for (Strand& strand : fringe.strands) strand.drawnHairs = 3;
+        // The locks over his forehead keep the cards' own paths: nothing fills, combs or copies them.
+        takeFringe(groom, painted, headPoints, SnakeForehead);
+        auto fringe = takeFringe(locks, painted, headPoints, SnakeForehead);
+        for (Strand& strand : fringe.strands)
+        {
+            strand.drawnHairs = 2;
+            strand.isClose = true;
+        }
         const auto fringeCount = fringe.strands.size();
+        takeTemple(groom, SnakeTempleLow, SnakeTempleHigh);
+        auto temple = takeTemple(temples, SnakeTempleLow, SnakeTempleHigh);
+        auto overHorn = takeAcross(temples, painted, SnakeSkull, {.over = SnakeOverHorn});
+        const auto overHornCount = overHorn.strands.size();
+        append(temple, std::move(overHorn));
+        for (Strand& strand : temple.strands)
+        {
+            strand.drawnHairs = 2;
+            strand.isClose = true;
+        }
         append(groom, combInto(painted, groom, headPoints));
         for (const Vec3& p : headPoints)
             for (int axis = 0; axis < 3; ++axis) middle[axis] += p[axis] / static_cast<float>(headPoints.size());
         groom = regrow(groom, middle);
         plant(groom, painted, SnakeTie[2]);
         plant(fringe, painted, SnakeTie[2]);
+        plant(temple, painted, SnakeTie[2]);
         liftOff(groom, paintedMeshes, SnakeEars, SnakeFreeHeight);
         const Ears ears = earsOf(paintedMeshes);
         log(std::format("Strand hair: his ears reach up to {:.4f}, from {:.4f} back to {:.4f}.", ears.top, ears.front, ears.back));
-        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .hangLowest = SnakeCollar, .sideReach = 0.08f, .ears = ears};
+        const CombSettings comb{.middle = SnakeSkull, .tie = SnakeTie, .free = SnakeFreeHeight, .hangLowest = SnakeCollar, .sideHeight = 0.0045f, .flatFrom = 0.108f, .flatWithin = 0.03f, .sideReach = 0.08f, .ears = ears, .parting = SnakeParting};
         trim(groom, {.tie = SnakeTie, .length = 0.93f, .taper = 0.95f, .ragged = 0.5f});
+        // The cards of the top are patches that each start somewhere else. Instead each of its hairs grows from a place of its own.
+        const Groom like = groom;
+        const auto isOnTop = [&](const Vec3& root) { return root[1] > SnakeParting.low; };
+        std::uint64_t seed = 0x1F83D9ABFB41BD6Bull;
+        const auto grow = [&](Groom places) {
+            std::erase_if(places.strands, [&](const Strand& strand) { return !isOnTop(places.points[strand.firstPoint]); });
+            return growAt(places, like, SweptPoints, ++seed);
+        };
+        std::erase_if(groom.strands, [&](const Strand& strand) { return isOnTop(groom.points[strand.firstPoint]); });
+        for (int hair = 0; hair < 2; ++hair) append(groom, grow(painted));
         combBack(groom, painted, comb);
-        // Where the scalp still shows, more, until it does not.
-        for (int pass = 0; pass < 4; ++pass)
-        {
-            const auto bare = bareOf(painted, groom);
-            log(std::format("Strand hair: the scalp shows at {} of {} places.", bare.strands.size(), painted.strands.size()));
-            if (bare.strands.empty()) break;
-            auto filled = combInto(bare, groom, headPoints, 0.08f);
+        leaveOutAstray(groom, comb);
+        const auto fill = [&](Groom bare) {
+            auto filled = grow(bare);
+            std::erase_if(bare.strands, [&](const Strand& strand) { return isOnTop(bare.points[strand.firstPoint]); });
+            append(filled, combInto(bare, groom, headPoints, 0.08f, 0.025f));
             liftOff(filled, paintedMeshes, SnakeEars, SnakeFreeHeight);
             combBack(filled, painted, comb);
+            leaveOutAstray(filled, comb);
             append(groom, std::move(filled));
+        };
+        // Where the scalp still shows, more, until it does not; then the small gaps left between locks.
+        constexpr int WidePasses = 4, ClosePasses = 4;
+        for (int pass = 0; pass < WidePasses + ClosePasses; ++pass)
+        {
+            const auto bare = pass < WidePasses ? bareOf(painted, groom) : bareOf(painted, groom, 9, 0.004f);
+            log(std::format("Strand hair: the scalp shows at {} of {} places.", bare.strands.size(), painted.strands.size()));
+            if (bare.strands.empty()) break;
+            fill(bare);
         }
+        // Right up to the horn: the hair further back would pass for its cover.
+        Groom besideHorn = painted;
+        std::erase_if(besideHorn.strands, [&](const Strand& strand) { return distanceOf(painted.points[strand.firstPoint], SnakeBehindHorn) > SnakeHornReach; });
+        for (int pass = 0; pass < 3; ++pass) fill(besideHorn);
 
+        scruff(groom, painted, comb, {.low = SnakeParting.low});
+        leaveOutCrossing(groom, SnakeTie, SnakeFreeHeight - 0.01f);
         addSideLocks(groom, painted, comb);
         tieUp(groom, SnakeTie, SnakeBand);
-        softenHairline(groom, painted, SnakeSkull);
+        softenHairline(groom, painted, SnakeSkull, SnakeBehindHorn, SnakeHornReach);
         addNapeLocks(groom, painted, comb);
+        rootDown(groom, painted, SnakeSkull, SnakeFreeHeight);
 
         const auto strays = takeFringe(groom, painted, headPoints, SnakeForehead);
         log(std::format("Strand hair: {} strands over the forehead, {} strays left out.", fringeCount, strays.strands.size()));
+        auto hanging = hangingBeside(sides, SnakeTie, SnakeFreeHeight);
+        log(std::format("Strand hair: {} strands beside his neck keep their own way.", hanging.strands.size()));
+        append(groom, std::move(hanging));
+        log(std::format("Strand hair: {} strands hang over his temple, {} lie over the horn.", temple.strands.size() - overHornCount, overHornCount));
+        append(groom, std::move(temple));
+        leaveOutAstray(groom, comb); // The side locks too
         fringeFirst = groom.strands.size();
         append(groom, std::move(fringe));
 

@@ -28,9 +28,11 @@ struct Sway
     float share{1};      // Of its guides'
     float most{0.1f};    // Metres off its rest, which it nears but never passes
     float inward{0.01f}; // The same towards the head, which is in the way
+    Vec3 along{1, 1, 1}; // How much of it to the side, up and ahead, in the head's space
 };
 
-// Loose strands drawn together towards their tips into locks that end in a point, `apart` metres from each other.
+// Loose strands drawn together towards their tips into locks that end in a point, `apart` metres from each other;
+// but for those that keep close to their own paths.
 void gather(Groom& hair, std::span<const Loose> loose, float apart, float share);
 
 class Guides

@@ -232,9 +232,11 @@ void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, con
             if (start[0] * side <= 0 || start[2] < 0.005f || start[2] > 0.065f || sidenessOf(start, comb) < 0.8f) continue;
             if (std::ranges::any_of(starts, [&](const Vec3& other) { return length(minus(other, start)) < 0.009f; })) continue;
 
-            starts.push_back(start);
             const Vec3 normal = scalp.normalAt(start);
             const Vec3 along = flat(minus(hair.points[like.firstPoint + from + 1], start), normal);
+            if (along[2] > -0.6f) continue; // The temples' short hairs stand up: a lock along them would cross the rest
+
+            starts.push_back(start);
             // Mostly up and off the way of the rest, seldom down.
             Vec3 across = flat(cross(normal, along), normal);
             if ((across[1] < 0) != (unitRandom(random) < 0.25f)) across = scaled(across, -1);
@@ -264,13 +266,156 @@ void addSideLocks(Groom& hair, const Groom& sites, const CombSettings& comb, con
     append(hair, std::move(locks));
 }
 
+void leaveOutCrossing(Groom& hair, const Vec3& tie, float free)
+{
+    constexpr float BesideNeck = 0.03f; // Nearer the middle, what goes up lies flat under the tie
+    std::erase_if(hair.strands, [&](const Strand& strand) {
+        const Vec3 &root = hair.points[strand.firstPoint], &tip = hair.points[strand.firstPoint + strand.pointCount - 1];
+        const float falls = root[1] - tip[1];
+        if (root[1] >= free || tip[2] < tie[2]) return false;
+
+        return falls > 0 ? std::hypot(tip[0] - root[0], tip[2] - root[2]) > 0.9f * falls : std::abs(tip[0]) > BesideNeck;
+    });
+}
+
+void leaveOutAstray(Groom& hair, const CombSettings& settings)
+{
+    constexpr float Temple = 0.055f, BelowTop = 0.015f, MostForward = 0.002f, MostRise = 0.008f, Shortest = 0.01f;
+    constexpr float TopFront = 0.095f, ShortestOnTop = 0.018f; // Further forward is the hairline, where short hair belongs
+    constexpr float EarOut = 0.078f, EarHigh = 0.055f, BehindEar = 0.006f; // Nearer the head or further back hair hangs behind the ear
+    const Ears& ears = settings.ears;
+    if (ears.top <= 0) return;
+
+    std::erase_if(hair.strands, [&](const Strand& strand) {
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const Vec3 &root = points.front(), &tip = points.back();
+        const bool isAtTemple = std::abs(root[0]) > Temple && root[1] > ears.top - BelowTop && root[1] < settings.sideTop - BelowTop && root[2] > ears.front;
+        if (isAtTemple && (tip[2] > root[2] + MostForward || length(minus(tip, root)) < Shortest)) return true;
+        if (root[1] > settings.sideTop - 2 * BelowTop && root[2] > 0 && root[2] < TopFront && length(minus(tip, root)) < ShortestOnTop) return true;
+        if (isAtTemple && std::ranges::any_of(points, [&](const Vec3& p) { return p[1] - root[1] > std::max(MostRise, root[2] - p[2]); })) return true;
+
+        return std::ranges::any_of(points, [&](const Vec3& p) {
+            return std::abs(p[0]) > EarOut && p[1] < ears.top - 0.001f && p[1] > ears.top - EarHigh && p[2] > ears.back + BehindEar && p[2] < ears.front;
+        });
+    });
+}
+
+void rootDown(Groom& hair, const Groom& sites, const Vec3& middle, float low, float over, float most)
+{
+    if (sites.strands.empty()) return;
+
+    const Scalp scalp(sites, middle);
+    for (const Strand& strand : hair.strands)
+    {
+        const auto points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const Vec3 root = points.front();
+        const float height = scalp.heightOf(root);
+        if (root[1] < low || height <= 0 || height > most) continue;
+
+        const Vec3 normal = scalp.normalAt(root);
+        float along = 0;
+        Vec3 before = root;
+        for (Vec3& point : points)
+        {
+            along += length(minus(point, before));
+            if (along >= over) break;
+
+            before = point;
+            point = minus(point, scaled(normal, height * (1 - smooth(along / over))));
+        }
+    }
+}
+
+Groom takeTemple(Groom& hair, const Vec3& low, const Vec3& high)
+{
+    constexpr float LeastFall = 0.01f, Steep = 0.5f; // Metres, and of its way back
+    const auto looks = looksOf(hair);
+    Groom temple;
+    temple.usedTexture = hair.usedTexture;
+    std::erase_if(hair.strands, [&](const Strand& strand) {
+        const Vec3 &a = hair.points[strand.firstPoint], &b = hair.points[strand.firstPoint + strand.pointCount - 1];
+        const Vec3 &upper = a[1] > b[1] ? a : b, &lower = a[1] > b[1] ? b : a;
+        for (int axis = 0; axis < 3; ++axis)
+            if (upper[axis] < low[axis] || upper[axis] > high[axis]) return false;
+        if (upper[1] - lower[1] < std::max(LeastFall, Steep * std::abs(upper[2] - lower[2]))) return false;
+
+        Strand moved = strand;
+        moved.firstPoint = static_cast<std::uint32_t>(temple.points.size());
+        const auto first = static_cast<std::ptrdiff_t>(strand.firstPoint), last = first + strand.pointCount;
+        temple.points.insert(temple.points.end(), hair.points.begin() + first, hair.points.begin() + last);
+        temple.looks.insert(temple.looks.end(), looks.begin() + first, looks.begin() + last);
+        temple.strands.push_back(moved);
+        return true;
+    });
+    return temple;
+}
+
+Groom takeAcross(const Groom& hair, const Groom& sites, const Vec3& middle, const Crossing& settings)
+{
+    Groom across;
+    across.usedTexture = hair.usedTexture;
+    if (sites.strands.empty()) return across;
+
+    const Scalp scalp(sites, middle);
+    const auto looks = looksOf(hair);
+    std::uint64_t random = 0x510E527FADE682D1ull;
+    for (const Strand& strand : hair.strands)
+    {
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const Vec3 before = minus(points.front(), settings.over), after = minus(points.back(), settings.over);
+        if (std::min(length(before), length(after)) < 1.5f * settings.about || dot(before, after) > 0) continue;
+        if (std::ranges::none_of(points, [&](const Vec3& p) { return length(minus(p, settings.over)) < settings.about; }) || unitRandom(random) > settings.share) continue;
+
+        Strand moved = strand;
+        moved.firstPoint = static_cast<std::uint32_t>(across.points.size());
+        for (const Vec3& p : points)
+        {
+            const float away = smooth((length(minus(p, settings.over)) - settings.about) / (1.5f * settings.about));
+            const float kept = settings.above + (settings.beside - settings.above) * away;
+            across.points.push_back(minus(p, scaled(scalp.normalAt(p), std::max(scalp.heightOf(p), 0.0f) * (1 - kept))));
+        }
+        const auto first = static_cast<std::ptrdiff_t>(strand.firstPoint);
+        across.looks.insert(across.looks.end(), looks.begin() + first, looks.begin() + first + strand.pointCount);
+        across.strands.push_back(moved);
+    }
+    return across;
+}
+
+Groom hangingBeside(const Groom& hair, const Vec3& tie, float free)
+{
+    constexpr float BesideNeck = 0.03f, LeastBelow = 0.02f, MostAbove = 0.02f, BeforeTie = 0.02f;
+    const auto looks = looksOf(hair);
+    std::uint64_t random = 0x2F6E2B1A5C0D9E37ull;
+    Groom hanging;
+    hanging.usedTexture = hair.usedTexture;
+    for (const Strand& strand : hair.strands)
+    {
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const Vec3 &root = points.front(), &tip = points.back();
+        const float from = free + MostAbove * unitRandom(random);
+        if (tip[1] > free - LeastBelow || root[1] < tip[1] || std::abs(tip[0]) < BesideNeck || std::min(root[2], tip[2]) < tie[2] + BeforeTie) continue;
+
+        const std::size_t first = static_cast<std::size_t>(std::ranges::find_if(points, [&](const Vec3& p) { return p[1] < from; }) - points.begin());
+        if (points.size() - first < 4) continue;
+        Strand cut = strand;
+        cut.firstPoint = static_cast<std::uint32_t>(hanging.points.size());
+        cut.pointCount = static_cast<std::uint32_t>(points.size() - first);
+        cut.drawnHairs = 2;
+        cut.isClose = true;
+        hanging.points.insert(hanging.points.end(), points.begin() + static_cast<std::ptrdiff_t>(first), points.end());
+        hanging.looks.insert(hanging.looks.end(), looks.begin() + static_cast<std::ptrdiff_t>(strand.firstPoint + first), looks.begin() + strand.firstPoint + strand.pointCount);
+        hanging.strands.push_back(cut);
+    }
+    return hanging;
+}
+
 void addNapeLocks(Groom& hair, const Groom& sites, const CombSettings& comb, const NapeLocks& settings)
 {
     std::vector<Vec3> roots;
     for (const Strand& site : sites.strands)
     {
         const Vec3& p = sites.points[site.firstPoint];
-        if (std::abs(p[0]) < 0.05f && p[2] < comb.middle[2] - 0.04f && p[1] < comb.free - 0.002f && p[1] > comb.free - 0.026f) roots.push_back(p);
+        if (std::abs(p[0]) < settings.halfWide && p[2] < comb.middle[2] - 0.04f && p[1] < comb.free - 0.002f && p[1] > comb.free - 0.026f) roots.push_back(p);
     }
     if (roots.empty() || hair.strands.empty()) return;
 
@@ -295,7 +440,8 @@ void addNapeLocks(Groom& hair, const Groom& sites, const CombSettings& comb, con
             const float aside = unitRandom(random) * 2 - 1, above = unitRandom(random), own = whole * (0.6f + 0.4f * unitRandom(random)), stray = 0.15f * (unitRandom(random) - 0.5f);
             Strand strand = like;
             strand.firstPoint = static_cast<std::uint32_t>(locks.points.size());
-            Vec3 at = plus(start, scaled(across, aside * settings.thickness));
+            // Each from a height of its own: roots in a row look cut.
+            Vec3 at = plus(plus(start, scaled(across, aside * settings.thickness)), scaled(along, -0.007f * unitRandom(random)));
             for (std::uint32_t i = 0; i < like.pointCount; ++i)
             {
                 const float t = static_cast<float>(i) / static_cast<float>(like.pointCount - 1);
@@ -312,6 +458,40 @@ void addNapeLocks(Groom& hair, const Groom& sites, const CombSettings& comb, con
     append(hair, std::move(locks));
 }
 
+Groom growAt(const Groom& sites, const Groom& like, std::uint32_t points, std::uint64_t seed, float apart)
+{
+    constexpr std::size_t Nearest = 12; // One of these, so that neighbours differ as they do on the cards
+    Groom grown;
+    grown.usedTexture = like.usedTexture;
+    const std::size_t taken = std::min(Nearest, like.strands.size());
+    if (!taken || points < 2) return grown;
+
+    const auto looks = looksOf(like);
+    std::uint64_t random = seed;
+    std::vector<std::pair<float, std::size_t>> near(like.strands.size());
+    for (const Strand& site : sites.strands)
+    {
+        Vec3 root = sites.points[site.firstPoint];
+        for (std::size_t s = 0; s < near.size(); ++s) near[s] = {length(minus(like.points[like.strands[s].firstPoint], root)), s};
+        std::ranges::partial_sort(near, near.begin() + static_cast<std::ptrdiff_t>(taken));
+        const Strand& beside = like.strands[near[std::min(taken - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(taken)))].second];
+        for (float& value : root) value += apart * (2 * unitRandom(random) - 1);
+
+        Strand strand = beside;
+        strand.firstPoint = static_cast<std::uint32_t>(grown.points.size());
+        strand.pointCount = points;
+        strand.mesh = site.mesh;
+        strand.sourceTriangle = site.sourceTriangle;
+        for (std::uint32_t i = 0; i < points; ++i)
+        {
+            grown.points.push_back(plus(root, {0, 0, -0.001f * static_cast<float>(i)}));
+            grown.looks.push_back(looks[beside.firstPoint + i * (beside.pointCount - 1) / (points - 1)]);
+        }
+        grown.strands.push_back(strand);
+    }
+    return grown;
+}
+
 void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
 {
     if (sites.strands.empty()) return;
@@ -320,6 +500,25 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
     const auto sideness = [&](const Vec3& p) { return settings.sideReach > 0 ? sidenessOf(p, settings) : 0; };
     const auto backness = [&](const Vec3& p) { return smooth((0.01f + settings.sideReach * sideness(p) - p[2]) / 0.055f); };
     const auto flat = [](const Vec3& way, const Vec3& normal) { return normalized(minus(way, scaled(normal, dot(way, normal))), way); };
+    // The way hair of the top goes, `side` of the parting, whose line lies `off` its place for this hair.
+    const Parting& parting = settings.parting;
+    const auto besideParting = [&](const Vec3& p, float off) {
+        const float t = std::clamp((parting.front[2] - p[2]) / std::max(parting.front[2] - parting.back[2], 1e-6f), 0.0f, 1.0f);
+        return p[0] - (parting.front[0] + (parting.back[0] - parting.front[0]) * t) - off;
+    };
+    const auto sweptWay = [&](const Vec3& at, const Vec3& normal, float side, float off) {
+        // Over the top first: straight towards the tie leads into the forehead.
+        const Vec3 over{0, 0.9f * smooth((0.07f - std::abs(at[0])) / 0.04f), -1};
+        const Vec3 back = flat(between(normalized(minus(settings.tie, at), {0, 0, -1}), normalized(over, {0, 0, -1}), smooth((at[2] - 0.02f) / 0.05f)), normal);
+        const float away = std::max(0.0f, side * besideParting(at, off)) / (side < 0 ? parting.rightReach : parting.leftReach);
+        const float ahead = smooth((at[2] - parting.back[2]) / std::max(parting.front[2] - parting.back[2], 1e-6f));
+        Vec3 way = plus(back, scaled(flat({side, 0, 0}, normal), ahead * std::exp(-std::pow(away, 1.5f)) * (side < 0 ? parting.right : parting.left)));
+        const float near = smooth((parting.roundReach - length(minus(at, parting.round))) / 0.016f);
+        way = normalized(plus(way, scaled(flat({0, 0.2f, -1}, normal), 1.6f * near)), back);
+        // Waves that neighbours share: each its own would cross them.
+        const float wave = 0.08f * std::sin(at[0] * 95 + at[2] * 40) + 0.06f * std::sin(at[2] * 140 - at[0] * 60 + 2);
+        return normalized(plus(way, scaled(cross(normal, way), wave)), way);
+    };
     std::uint64_t random = settings.seed;
     const auto leads = leadsOf(hair, settings.tie);
     std::vector<std::pair<float, std::size_t>> near;
@@ -351,8 +550,11 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
 
         // Most of it runs through the tie; the rest ends on the way there, under what lies over it.
         const float tied = length(minus(settings.tie, root));
-        const bool isShort = unitRandom(random) > 0.7f && tied > 0.04f;
-        const float wanted = std::min(0.24f, tied * (isShort ? 0.4f + 0.4f * unitRandom(random) : 1.4f));
+        const bool isSwept = parting.low > 0 && !hangs && root[1] > parting.low;
+        const bool isShort = unitRandom(random) > (isSwept ? 0.35f : 0.7f) && tied > 0.04f;
+        const float wanted = isSwept ? tied * (isShort ? 0.5f + 0.8f * unitRandom(random) : 1.7f) : std::min(0.24f, tied * (isShort ? 0.4f + 0.4f * unitRandom(random) : 1.4f));
+        const float off = parting.ragged * (std::sin(root[2] * 260) + 2 * (unitRandom(random) + unitRandom(random) - 1)), stray = 0.2f * (unitRandom(random) + unitRandom(random) - 1);
+        const float side = besideParting(root, off) < 0 ? -1.0f : 1.0f;
         // The lowest hair before an ear mostly ends there, each hair somewhere else, drooping; the rest goes over the ear.
         const bool hasEar = settings.ears.top > 0 && !hangs && (root[2] > settings.ears.front || root[1] > settings.ears.top); // Not what grows behind it
         const float overEar = settings.ears.top + 0.001f + 0.012f * unitRandom(random), droop = 0.3f + 0.9f * unitRandom(random);
@@ -363,7 +565,7 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
         for (const float value : root) lock = mixed(lock ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(value / 0.011f))));
         const float lockHeight = unitRandom(lock) - 0.3f, lockLean = unitRandom(lock) - 0.5f, lockWave = unitRandom(lock) * 6;
         const float longer = settings.hangLonger + (settings.hangLongest - settings.hangLonger) * (0.7f * unitRandom(lock) + 0.3f * unitRandom(random));
-        const float whole = isBeforeEar ? beforeEar : hangs ? std::min(ownLength + std::min(longer, 0.5f * ownLength), std::max(1.05f * (root[1] - settings.hangLowest), 0.01f) * (0.85f + 0.15f * unitRandom(random))) : ownLength + (wanted - ownLength) * std::max(backness(root), sideness(root));
+        const float whole = isBeforeEar ? beforeEar : hangs ? std::min(ownLength + std::min(longer, 0.5f * ownLength), std::max(1.05f * (root[1] - settings.hangLowest), 0.01f) * (0.85f + 0.15f * unitRandom(random))) : ownLength + (wanted - ownLength) * (isSwept ? 1 : std::max(backness(root), sideness(root)));
         const float hangOut = settings.hangOut * (0.3f + 0.9f * unitRandom(lock) + 0.3f * unitRandom(random));
         const float layer = settings.thinnest + settings.thickness * (unitRandom(random) + 0.5f * lockHeight);
         const bool isLoose = unitRandom(random) < settings.loose;
@@ -372,7 +574,7 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
 
         path.assign(1, root);
         bool isTied = false;
-        Vec3 direction = normalized(minus(own[1], own[0]), {0, -1, 0});
+        Vec3 direction = isSwept ? sweptWay(root, scalp.normalAt(root), side, off) : normalized(minus(own[1], own[0]), {0, -1, 0});
         for (int count = 1; count <= Steps; ++count)
         {
             const Vec3 at = path.back();
@@ -384,7 +586,7 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
             if (hangs) there = plus(there, scaled(ownWay, (wants - place) * ownLength / last)); // On past its own tip
 
             const Vec3 normal = scalp.normalAt(at);
-            const float back = backness(at);
+            const float back = isSwept ? 1 : backness(at);
             const Vec3 toTie = minus(settings.tie, at);
             const float left = length(toTie);
             // Level with the tie counts too: what passes beside it would circle it, and stand up over it.
@@ -398,22 +600,29 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
             else
             {
                 const float lean = 0.7f * lockLean + 0.25f * std::sin(at[1] * 90 + lockWave);
+                bool goesOverEar = false;
                 if (isBeforeEar) aim = flat({0, -droop * share, -1}, normal);
                 else if (hasEar && at[2] > settings.ears.back && sideness(at) > 0)
                 {
                     // Over the ear where the straight way to the tie goes through it.
                     const float passing = at[1] + (settings.tie[1] - at[1]) * (at[2] - settings.ears.back) / std::max(at[2] - settings.tie[2], 1e-4f);
-                    if (passing < overEar) aim = flat({0, overEar - at[1], std::min(settings.ears.back - at[2], -0.012f)}, normal);
+                    goesOverEar = passing < overEar;
+                    if (goesOverEar) aim = flat({0, overEar - at[1], std::min(settings.ears.back - at[2], -0.012f)}, normal);
                 }
                 aim = normalized(plus(aim, scaled(cross(normal, aim), lean * std::min(1.0f, left / 0.05f))), aim);
+                if (isSwept && !isBeforeEar && !goesOverEar)
+                {
+                    const Vec3 way = sweptWay(at, normal, side, off);
+                    aim = normalized(plus(way, scaled(cross(normal, way), stray * std::exp(-share * whole / 0.05f))), way);
+                }
             }
             direction = normalized(plus(scaled(direction, 0.45f), scaled(between(ownWay, aim, back), 0.55f)), direction);
             Vec3 next = plus(at, scaled(direction, whole / Steps));
 
-            // In front the cards' own height, but no more of it over the ears than the back can take up.
+            // In front the cards' own height, but no more of it behind the hairline than the back can take up.
             const float ownHeight = scalp.heightOf(there), most = settings.sideHeight;
             const float eased = ownHeight > 0 ? most * (1 - std::exp(-ownHeight / most)) : ownHeight;
-            const float over = smooth((there[1] - settings.free - 0.02f) / 0.03f) * smooth((0.06f - there[2]) / 0.08f);
+            const float over = smooth((there[1] - settings.free - 0.02f) / 0.03f) * smooth((settings.flatFrom - there[2]) / settings.flatWithin);
             there = minus(there, scaled(scalp.normalAt(there), (ownHeight - eased) * over));
 
             // Drawn in at the tie, where all of it meets.
@@ -438,6 +647,94 @@ void combBack(Groom& hair, const Groom& sites, const CombSettings& settings)
                     path[i] = plus(scaled(path[i], 0.5f), scaled(plus(path[i - 1], path[i + 1]), 0.25f));
         }
         spread(path, std::span(hair.points).subspan(strand.firstPoint, strand.pointCount));
+    }
+}
+
+void scruff(Groom& hair, const Groom& sites, const CombSettings& comb, const Scruff& settings)
+{
+    if (sites.strands.empty()) return;
+
+    struct Lock
+    {
+        std::vector<Vec3> path;
+        Vec3 root{};
+        float length{}, share{1}, wander{}, phase{}, wave{}, lift{};
+    };
+    const auto measured = [](std::span<const Vec3> path) {
+        float far = 0;
+        for (std::size_t i = 1; i < path.size(); ++i) far += length(minus(path[i], path[i - 1]));
+        return far;
+    };
+    const Scalp scalp(sites, comb.middle);
+    std::uint64_t random = settings.seed;
+    std::vector<std::uint32_t> order;
+    for (std::uint32_t s = 0; s < hair.strands.size(); ++s)
+        if (hair.strands[s].pointCount > 2 && !hair.strands[s].isClose && hair.points[hair.strands[s].firstPoint][1] > settings.low) order.push_back(s);
+    for (std::size_t i = order.size(); i > 1; --i) std::swap(order[i - 1], order[std::min(i - 1, static_cast<std::size_t>(unitRandom(random) * static_cast<float>(i)))]);
+
+    std::vector<Lock> locks;
+    for (const std::uint32_t s : order)
+    {
+        const Strand& strand = hair.strands[s];
+        const auto points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        if (std::ranges::any_of(locks, [&](const Lock& lock) { return length(minus(lock.root, points.front())) < settings.apart; })) continue;
+
+        Lock lock{.path = {points.begin(), points.end()}, .root = points.front(), .length = measured(points)};
+        if (unitRandom(random) < settings.ending) lock.share = settings.shortest + (settings.longest - settings.shortest) * unitRandom(random);
+        lock.wander = settings.wander * (2 * unitRandom(random) - 1);
+        lock.phase = 6.28f * unitRandom(random);
+        lock.wave = 60 + 50 * unitRandom(random);
+        const float chance = unitRandom(random);
+        lock.lift = settings.lift * chance * chance;
+        locks.push_back(std::move(lock));
+    }
+
+    std::vector<Vec3> path;
+    for (const std::uint32_t s : order)
+    {
+        const Strand& strand = hair.strands[s];
+        const auto points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        const Lock& lock = *std::ranges::min_element(locks, {}, [&](const Lock& other) { return length(minus(other.root, points.front())); });
+
+        // Cut first: what ends on the head comes to its point there.
+        const float whole = measured(points), last = static_cast<float>(points.size() - 1);
+        const float share = lock.share < 1 ? lock.share * (0.82f + 0.3f * unitRandom(random)) : 1;
+        if (share < 1)
+        {
+            const float end = share * last;
+            const auto before = static_cast<std::size_t>(end);
+            path.assign(points.begin(), points.begin() + static_cast<std::ptrdiff_t>(before) + 1);
+            path.push_back(between(points[before], points[before + 1], end - static_cast<float>(before)));
+            spread(path, points);
+        }
+        const bool isAlone = unitRandom(random) < settings.alone;
+        const float gathered = isAlone ? 0 : settings.gathered * (0.6f + 0.4f * unitRandom(random));
+        const float wander = isAlone ? settings.wander * (2 * unitRandom(random) - 1) : lock.wander * (0.8f + 0.4f * unitRandom(random));
+        const float lift = isAlone ? settings.lift * unitRandom(random) : lock.lift;
+        const float phase = isAlone ? 6.28f * unitRandom(random) : lock.phase;
+        path.assign(points.begin(), points.end());
+        for (std::size_t i = 1; i < points.size(); ++i)
+        {
+            const Vec3 at = path[i];
+            if (at[2] < comb.tie[2]) break;
+
+            const float t = static_cast<float>(i) / last, along = t * share * whole;
+            const float held = smooth(length(minus(at, comb.tie)) / 0.06f), freed = smooth(along / 0.05f) * held;
+            const float place = std::min(along / std::max(lock.length, 1e-6f), 1.0f) * static_cast<float>(lock.path.size() - 1);
+            const auto segment = std::min(static_cast<std::size_t>(place), lock.path.size() - 2);
+            const Vec3 middle = between(lock.path[segment], lock.path[segment + 1], place - static_cast<float>(segment));
+            // Ways part where the hair does: a lock does not reach across.
+            const Vec3 apart = minus(middle, at);
+            const float draws = gathered * t * (2 - t) * held * smooth((3 * settings.apart - length(apart)) / settings.apart);
+
+            const Vec3 normal = scalp.normalAt(at), way = normalized(minus(path[std::min(i + 1, path.size() - 1)], path[i - 1]), {0, 0, -1});
+            const float front = 0.35f + 0.65f * smooth((settings.flatFrom + settings.flatWithin - at[2]) / settings.flatWithin);
+            Vec3 point = plus(at, scaled(apart, draws));
+            point = plus(point, scaled(cross(normal, way), wander * freed * (0.45f * std::sin(along * lock.wave + phase) + t * t)));
+            point = plus(point, scaled(normal, lift * front * freed * t));
+            const float height = scalp.heightOf(point), least = std::min(scalp.heightOf(at), comb.thinnest);
+            points[i] = height < least ? plus(point, scaled(normal, least - height)) : point;
+        }
     }
 }
 
@@ -551,6 +848,17 @@ void roundOff(Groom& hair, const Rounding& settings)
     for (const Strand& strand : hair.strands)
     {
         const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        if (strand.isClose)
+        {
+            // Its tip curls as the cards' does: that is no hook. Only the steps of its tracing go.
+            for (int pass = 0; pass < 3; ++pass)
+            {
+                next.assign(points.begin(), points.end());
+                for (std::size_t i = 1; i + 1 < points.size(); ++i) next[i] = between(points[i], between(points[i - 1], points[i + 1], 0.5f), 0.5f);
+                std::ranges::copy(next, points.begin());
+            }
+            continue;
+        }
         const bool isTied = std::ranges::any_of(points, [&](const Vec3& p) { return length(minus(p, settings.band.middle)) < 0.03f; });
         for (int pass = 0; pass < (isTied ? Passes : 5 * Passes); ++pass)
         {

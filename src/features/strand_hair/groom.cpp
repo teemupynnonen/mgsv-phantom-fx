@@ -109,7 +109,7 @@ bool pointOnPiece(const CardMesh& card, const Component& piece, const Vec2& uv, 
 class PaintedFlow
 {
 public:
-    explicit PaintedFlow(const AlphaImage& image) : columns((image.width + Cell - 1) / Cell), rows((image.height + Cell - 1) / Cell)
+    explicit PaintedFlow(const AlphaImage& image, std::uint32_t size = 4) : cell(size), columns((image.width + cell - 1) / cell), rows((image.height + cell - 1) / cell)
     {
         const auto brightness = [&](std::uint32_t x, std::uint32_t y) {
             const auto* texel = &image.rgba[(static_cast<std::size_t>(y % image.height) * image.width + x % image.width) * 4];
@@ -122,17 +122,17 @@ public:
             {
                 const float gx = brightness(x + 1, y) - brightness(x + image.width - 1, y);
                 const float gy = brightness(x, y + 1) - brightness(x, y + image.height - 1);
-                auto& cell = cells[static_cast<std::size_t>(y / Cell) * columns + x / Cell];
-                cell[0] += gx * gx;
-                cell[1] += gx * gy;
-                cell[2] += gy * gy;
+                auto& sum = cells[static_cast<std::size_t>(y / cell) * columns + x / cell];
+                sum[0] += gx * gx;
+                sum[1] += gx * gy;
+                sum[2] += gy * gy;
             }
     }
 
     // A unit direction in texels, either way along the hair; `otherwise` where nothing is painted.
     Vec2 at(float x, float y, const Vec2& otherwise) const noexcept
     {
-        const int cx = static_cast<int>(std::floor(x / Cell)), cy = static_cast<int>(std::floor(y / Cell));
+        const int cx = static_cast<int>(std::floor(x / static_cast<float>(cell))), cy = static_cast<int>(std::floor(y / static_cast<float>(cell)));
         Vec3 sum{};
         for (int dy = -1; dy <= 1; ++dy)
             for (int dx = -1; dx <= 1; ++dx)
@@ -147,8 +147,7 @@ public:
     }
 
 private:
-    static constexpr std::uint32_t Cell = 4;
-    std::uint32_t columns, rows;
+    std::uint32_t cell, columns, rows; // A cell in texels; a direction is found over three
     std::vector<Vec3> cells; // xx, xy, yy
 };
 
@@ -362,7 +361,7 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
     groom.cards = seats.pieceCount;
     if (seats.all.empty()) return groom;
 
-    const PaintedFlow flow(image);
+    const PaintedFlow flow(image, settings.flowCell);
     const float width = static_cast<float>(image.width), height = static_cast<float>(image.height);
     std::uint64_t random = settings.seed;
     for (std::uint32_t attempt = 0; attempt < settings.strands * 40 && groom.strands.size() < settings.strands; ++attempt)
@@ -373,6 +372,10 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
         const float kept = unitRandom(random);
         const float opacity = image.sample(start[0], start[1])[3];
         if (opacity < settings.alphaThreshold || opacity < kept) continue;
+
+        std::size_t foundIn = seat.triangle;
+        PathPoint place;
+        if (!pointOnPiece(card, *seat.piece, start, foundIn, place) || place.position[1] < settings.beyond[1] || place.position[2] < settings.beyond[2]) continue;
 
         // Both ways from there: back first, then turned round.
         std::vector<PathPoint> path;
@@ -395,6 +398,12 @@ Groom extract(std::span<const CardMesh> cards, const AlphaImage& image, std::spa
                 if (next[0] * along[0] + next[1] * along[1] < 0) next = {-next[0], -next[1]};
                 along = next;
                 uv = {uv[0] + along[0] * settings.stepTexels / width, uv[1] + along[1] * settings.stepTexels / height};
+                if (settings.pull > 0)
+                {
+                    const Vec2 aside{-along[1] / width, along[0] / height};
+                    const float towards = image.sample(uv[0] + aside[0], uv[1] + aside[1])[3] - image.sample(uv[0] - aside[0], uv[1] - aside[1])[3];
+                    uv = {uv[0] + aside[0] * towards * settings.pull, uv[1] + aside[1] * towards * settings.pull};
+                }
                 if (!pointOnPiece(card, *seat.piece, uv, hint, point)) break;
                 if (image.sample(uv[0], uv[1])[3] < settings.alphaThreshold)
                 {
@@ -807,9 +816,9 @@ std::vector<Ribbons> ribbonsOf(const Groom& groom, std::uint32_t every, float wi
         const Strand& strand = groom.strands[s];
         if (strand.pointCount < 2) continue;
 
-        // Every other point, and the last.
+        // Every other point, fewer of a long strand's, and the last.
         std::vector<Vec3> line;
-        for (std::uint32_t i = 0; i + 1 < strand.pointCount; i += 2) line.push_back(groom.points[strand.firstPoint + i]);
+        for (std::uint32_t i = 0, step = std::max(2u, (strand.pointCount + 7) / 8); i + 1 < strand.pointCount; i += step) line.push_back(groom.points[strand.firstPoint + i]);
         line.push_back(groom.points[strand.firstPoint + strand.pointCount - 1]);
         if (meshes.empty() || meshes.back().positions.size() + line.size() * 2 > MostVertices) meshes.emplace_back();
         Ribbons& mesh = meshes.back();

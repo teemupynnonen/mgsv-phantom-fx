@@ -48,10 +48,13 @@ struct Settings
     float alphaThreshold{0.35f};
     float stepTexels{3.0f};
     std::uint32_t maxGapSteps{2};
+    std::uint32_t flowCell{4}; // Texels; finer tells thin locks apart, coarser runs smoother
     float shortest{0.012f}, longest{0.2f}; // Metres
     float hangsBelow{-1e9f}; // Strands wholly below this height hang: their root is the upper end
     // Off the card's surface and to its side at the tip, a third of it at the root, so a flat card has some depth.
     float spread{0.0018f};
+    float pull{}; // Texels a step towards where the paint is more solid: thin locks keep apart and run out in a tip
+    Vec3 beyond{-1e9f, -1e9f, -1e9f}; // Only hair found above and in front of this
     std::uint64_t seed{0x9E3779B97F4A7C15ull};
 };
 
@@ -83,6 +86,7 @@ struct Strand
     Vec2 solidUv{}; // Where along it the texture is the most opaque
     float radius{0.0003f}; // At the root, metres
     std::uint32_t drawnHairs{1}; // How many the renderer grows along it
+    bool isClose{};              // Those two at most, and close to its line
     Vec3 color{}, tipColor{}; // The texture's, as the game keeps it: sRGB, 0..1
 };
 

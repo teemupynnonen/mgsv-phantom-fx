@@ -216,7 +216,7 @@ Groom extractPainted(std::span<const PaintedMesh> meshes, const AlphaImage& text
     return groom;
 }
 
-Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> head, float reach)
+Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> head, float reach, float least)
 {
     Groom groom;
     groom.usedTexture = painted.usedTexture;
@@ -242,6 +242,7 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
             {
                 const float away = length(minus(hair.points[strand.firstPoint + i], root));
                 if (away > reach || away * luck >= best) continue;
+                if (least > 0 && length(minus(hair.points[strand.firstPoint + strand.pointCount - 1], hair.points[strand.firstPoint + i])) < least) break;
                 best = away * luck;
                 beside = &strand;
                 from = i;
@@ -268,8 +269,8 @@ Groom combInto(const Groom& painted, const Groom& hair, std::span<const Vec3> he
             // Over the curve of the head, not through it.
             const auto skin = std::ranges::min_element(head, {}, [&](const Vec3& p) { return length(minus(p, point)); });
             const Vec3 out = minus(point, middle);
-            const float least = length(minus(*skin, middle)) + 0.0005f + 0.0025f * std::min(1.0f, 3 * t);
-            if (length(out) < least) point = plus(middle, scaled(normalized(out), least));
+            const float lowest = length(minus(*skin, middle)) + 0.0005f + 0.0025f * std::min(1.0f, 3 * t);
+            if (length(out) < lowest) point = plus(middle, scaled(normalized(out), lowest));
             groom.points.push_back(point);
             const Look &here = looks[beside->firstPoint + below], &next = looks[beside->firstPoint + below + 1];
             const float past = at - static_cast<float>(below);
@@ -314,12 +315,14 @@ void plant(Groom& hair, const Groom& sites, float furthestBack, float reach)
     }
 }
 
-void softenHairline(Groom& hair, const Groom& sites, const Vec3& middle, float reach)
+void softenHairline(Groom& hair, const Groom& sites, const Vec3& middle, const Vec3& wound, float about, float reach)
 {
     constexpr int Sectors = 8;
     std::uint64_t rng = 0x3BD39E10CB0EF593ull;
     std::erase_if(hair.strands, [&](Strand& strand) {
         const Vec3& root = hair.points[strand.firstPoint];
+        if (length(minus(root, wound)) < about) return false;
+
         const Vec3 out = normalized(minus(root, middle));
         const Vec3 across = normalized(minus({1, 0, 0}, scaled(out, out[0]))), up{out[1] * across[2] - out[2] * across[1], out[2] * across[0] - out[0] * across[2], out[0] * across[1] - out[1] * across[0]};
         // The ways from it that hair still grows towards; how densely differs all over the head, and tells nothing.

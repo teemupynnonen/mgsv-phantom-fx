@@ -28,6 +28,9 @@ float3 Aside(float3 inHead, float4 random, float4 other, float t)
 // The beard's hairs all lie open, but short and crossing they shine less than a head of hair. By eye against the cards.
 static const float BeardOpenness = 0.75;
 
+// As in render.cpp: hairs of these numbers keep close to their strand.
+static const uint FirstCloseHair = 6;
+
 // On the curve through a strand's points (Catmull and Rom, 1974), between the second and the third; `way` is how it runs there, a
 // segment's length long.
 float3 Curve(float3 a, float3 b, float3 c, float3 d, float t, out float3 way)
@@ -63,15 +66,16 @@ Interpolants main(uint corner : SV_VertexID)
     float3 way, lastWay;
     const float3 now = Curve(g_Positions[about.x], g_Positions[about.y], g_Positions[about.z], g_Positions[about.w], t, way);
     const float3 last = Curve(g_LastPositions[about.x], g_LastPositions[about.y], g_LastPositions[about.z], g_LastPositions[about.w], t, lastWay);
-    const float3 offset = isHeadHair ? Aside(now, random, other, fraction) : 0;
+    const float stray = hairNumber < FirstCloseHair ? 1 : 0.12;
+    const float3 offset = isHeadHair ? Aside(now, random, other, fraction) * stray : 0;
     const float3 inHead = now + offset;
     float3 view = ViewOf(inHead);
     const float Near = 0.25; // Of the segment
     float3 ahead = now + way * Near, behind = now - way * Near;
     if (isHeadHair)
     {
-        ahead += Aside(ahead, random, other, fraction + stride * Near);
-        behind += Aside(behind, random, other, fraction - stride * Near);
+        ahead += Aside(ahead, random, other, fraction + stride * Near) * stray;
+        behind += Aside(behind, random, other, fraction - stride * Near) * stray;
     }
     const float3 along = normalize(ViewOf(ahead) - ViewOf(behind) + 1e-9);
     const float3 across = normalize(cross(along, view) + 1e-9);

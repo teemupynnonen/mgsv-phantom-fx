@@ -1246,6 +1246,9 @@ dividing by zero.
   sun shaders light the pixels whose depth still is the strand's as hair (`shaders/strand_light.hlsli`): the shine off its
   surface, the light through it and the light off its far side go to the specular target, which the albedo does not multiply, and
   the light handed from hair to hair to the diffuse one.
+  - The hair of the top does not follow the cards, which are patches that each start somewhere else. Each of its strands grows from a
+    place of its own on the scalp (`growAt`), runs from a parting back to the tie (`Parting` in `comb.hpp`), and then `scruff` breaks
+    it up into pointed locks of uneven length. Starts show at the hairline and the parting only; the rest lies under longer hair.
   - How much hair the light comes through is measured, not traced: each frame that draws the strands adds them up into a 4 mm grid of
     their density about the head (`shaders/strands_density.cs.hlsl`), and a light sums it on the way to itself
     (`shaders/strand_density.hlsli`). The shadow rays halved the light at each ribbon met, one ray a pixel, which left grain in a
