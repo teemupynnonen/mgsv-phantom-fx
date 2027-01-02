@@ -70,6 +70,9 @@ void rootDown(Groom& hair, const Groom& sites, const Vec3& middle, float low, fl
 // go back. Filling the scalp from them leaves stubs across the rest.
 Groom takeTemple(Groom& hair, const Vec3& low, const Vec3& high);
 
+// Up to `most` a side of `hair`'s strands whose lower end lies between `low` and `high`, or as far on his other side.
+Groom takeEnding(const Groom& hair, const Vec3& low, const Vec3& high, std::size_t most);
+
 struct Crossing
 {
     Vec3 over{};                     // What is crossed

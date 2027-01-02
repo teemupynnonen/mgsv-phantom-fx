@@ -72,6 +72,8 @@ constexpr float SnakeHornReach = 0.02f;
 // Above and in front of this is his forehead.
 constexpr Vec3 SnakeForehead{0.0f, 0.48f, 0.05f};
 // His left temple, which a few thin locks hang over from the hairline: their upper ends lie between these.
+// Where thin locks end that hang before his ears, and that lie over the ears' front edge.
+constexpr Vec3 SnakeBeforeEarLow{0.05f, 0.44f, 0.014f}, SnakeBeforeEarHigh{0.1f, 0.478f, 0.042f}, SnakeOnEarLow{0.05f, 0.44f, -0.002f}, SnakeOnEarHigh{0.1f, 0.476f, 0.014f};
 constexpr Vec3 SnakeTempleLow{0.045f, 0.515f, 0.052f}, SnakeTempleHigh{0.09f, 0.545f, 0.09f};
 constexpr Vec3 SnakeTie{0.0f, 0.449f, -0.103f};
 // He parts his hair on his left; on his right it passes behind the horn.
@@ -465,7 +467,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     std::vector<Vec3> headPoints;
     for (const ModelPart* part : paintedParts) headPoints.insert(headPoints.end(), part->vertices.begin(), part->vertices.end());
 
-    Groom groom, beard, locks, sides, temples; // `locks`: what hangs over his forehead, traced apart; `sides`: beside his neck; `temples`: down his left temple and over the horn
+    Groom groom, beard, locks, sides, temples, earLocks; // `locks`: what hangs over his forehead, traced apart; `sides`: beside his neck; `temples`: down his left temple and over the horn
     std::size_t fringeFirst = std::numeric_limits<std::size_t>::max();
     Vec3 middle{};
     // `grown` is where on the head hair grows.
@@ -497,6 +499,9 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             append(locks, extract(cards, image, grown, {.strands = 3500, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .spread = 0.0002f, .pull = 0.7f, .beyond = SnakeForehead, .seed = 0x3F84D5B5B5470917ull}));
             append(sides, extract(cards, image, grown, {.strands = 11000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeFreeHeight + 0.03f, .spread = 0.0002f, .pull = 0.7f, .seed = 0x6A09E667F3BCC909ull}));
             append(temples, extract(cards, image, grown, {.strands = 9000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeTempleHigh[1], .spread = 0.0002f, .pull = 0.7f, .beyond = {-1e9f, 0.485f, 0.035f}, .seed = 0xA54FF53A5F1D36F1ull}));
+            const Groom aboutEars = extract(cards, image, grown, {.strands = 9000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = 0.56f, .spread = 0.0002f, .pull = 0.7f, .beyond = {-1e9f, 0.44f, -0.005f}, .seed = 0x1F83D9ABFB41BD6Bull});
+            append(earLocks, takeEnding(aboutEars, SnakeBeforeEarLow, SnakeBeforeEarHigh, 90));
+            append(earLocks, takeEnding(aboutEars, SnakeOnEarLow, SnakeOnEarHigh, 70));
             append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1800, .pointsPerStrand = 7, .radius = 0.00014f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
             // Those few leave the upper lip bare: more there alone, bent, some of them over the lip.
             auto moustache = extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1900, .pointsPerStrand = 9, .radius = 0.00015f, .shortest = 0.007f, .longest = 0.022f, .tilt = 0.45f, .curl = 0.9f, .lift = 0.003f, .seed = 0xC0AC29B7C97C50DDull});
@@ -640,6 +645,13 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         log(std::format("Strand hair: {} strands hang over his temple, {} lie over the horn.", temple.strands.size() - overHornCount, overHornCount));
         append(groom, std::move(temple));
         leaveOutAstray(groom, comb); // The side locks too
+        for (Strand& strand : earLocks.strands)
+        {
+            strand.drawnHairs = 2;
+            strand.isClose = true;
+        }
+        log(std::format("Strand hair: {} strands hang before and over his ears.", earLocks.strands.size()));
+        append(groom, std::move(earLocks));
         fringeFirst = groom.strands.size();
         append(groom, std::move(fringe));
 

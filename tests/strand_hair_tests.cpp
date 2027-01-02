@@ -910,6 +910,24 @@ Groom curtain(std::uint32_t count)
     return hair;
 }
 
+void takesTheLocksThatEndThere()
+{
+    // Ten strands a side that end at the ear, whichever end their root is, and ten that end further back.
+    Groom hair;
+    for (int s = 0; s < 30; ++s)
+    {
+        const float side = s % 2 ? 0.08f : -0.08f, end = s < 20 ? 0.02f : -0.05f;
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 2});
+        hair.points.push_back({side, 0.50f, 0.05f});
+        hair.points.push_back({side, 0.46f, end});
+        if (s < 4) std::swap(hair.points[hair.points.size() - 2], hair.points.back());
+    }
+    const auto taken = [&](std::size_t most) { return takeEnding(hair, {0.05f, 0.44f, 0.01f}, {0.1f, 0.48f, 0.04f}, most); };
+    expect(taken(100).strands.size() == 20, "Only the locks that end there are taken, on both sides.");
+    const Groom few = taken(3);
+    expect(few.strands.size() == 6 && few.points.size() == 12 && few.looks.size() == 12, "And no more than asked for a side.");
+}
+
 void keepsTheBodyUnderTheHead()
 {
     // His head comes down and nods, his shoulders 0.2 m below it; the body's pose is read one behind every other time.
@@ -1254,6 +1272,7 @@ int main()
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();
+        takesTheLocksThatEndThere();
         keepsTheBodyUnderTheHead();
         looseHairFollowsItsGuides();
         gathersLooseHairIntoLocks();

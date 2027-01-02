@@ -351,6 +351,33 @@ Groom takeTemple(Groom& hair, const Vec3& low, const Vec3& high)
     return temple;
 }
 
+Groom takeEnding(const Groom& hair, const Vec3& low, const Vec3& high, std::size_t most)
+{
+    Groom ending;
+    ending.usedTexture = hair.usedTexture;
+    const auto looks = looksOf(hair);
+    std::array<std::size_t, 2> taken{};
+    for (const Strand& strand : hair.strands)
+    {
+        const std::span points = std::span(hair.points).subspan(strand.firstPoint, strand.pointCount);
+        Vec3 end = points.front()[1] < points.back()[1] ? points.front() : points.back();
+        std::size_t& count = taken[end[0] < 0];
+        end[0] = std::abs(end[0]);
+        bool isWithin = count < most;
+        for (int axis = 0; axis < 3; ++axis) isWithin &= end[axis] >= low[axis] && end[axis] <= high[axis];
+        if (!isWithin) continue;
+
+        ++count;
+        Strand moved = strand;
+        moved.firstPoint = static_cast<std::uint32_t>(ending.points.size());
+        ending.points.insert(ending.points.end(), points.begin(), points.end());
+        const auto first = looks.begin() + static_cast<std::ptrdiff_t>(strand.firstPoint);
+        ending.looks.insert(ending.looks.end(), first, first + strand.pointCount);
+        ending.strands.push_back(moved);
+    }
+    return ending;
+}
+
 Groom takeAcross(const Groom& hair, const Groom& sites, const Vec3& middle, const Crossing& settings)
 {
     Groom across;
