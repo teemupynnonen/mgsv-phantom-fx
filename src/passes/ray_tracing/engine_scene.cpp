@@ -189,6 +189,7 @@ void swayVegetation(std::vector<scene_description::ModelInstance>& instances, co
 
 // Taking a snapshot: one job thread a frame.
 std::mutex snapshotMutex;
+std::vector<std::uint64_t> onlyAround; // setActive's `around`, with snapshotMutex
 std::atomic<std::uint64_t> lastSnapshotFrame{};
 // The visibility managers the tests ran with (noteManager), a slot each.
 std::array<std::atomic<std::uintptr_t>, MaxManagers> seenManagers{};
@@ -482,16 +483,48 @@ std::optional<std::vector<std::uintptr_t>> listedModels()
     return models;
 }
 
+// Of `models`, the skinned ones setActive's `around` names, and those that stand exactly where one of them does.
+std::vector<std::uintptr_t> modelsAround(const std::vector<std::uintptr_t>& models)
+{
+    struct Skinned
+    {
+        std::uintptr_t model{};
+        std::array<float, 16> matrix{};
+    };
+    std::vector<Skinned> skinned;
+    std::vector<std::array<float, 16>> places;
+    for (const auto model : models)
+    {
+        Skinned one{model};
+        if (!read<std::uint16_t>(model + ModelBoneCount).value_or(0) || !readRaw(one.matrix.data(), model + ModelMatrix, sizeof(one.matrix))) continue;
+
+        const auto resource = read<std::uintptr_t>(model + ModelResource);
+        const auto hash = resource && isA(*resource, ResourceVtable) ? read<std::uint64_t>(*resource + ResourceHash) : std::nullopt;
+        if (hash && std::ranges::find(onlyAround, *hash) != onlyAround.end()) places.push_back(one.matrix);
+        skinned.push_back(one);
+    }
+
+    constexpr float SamePlace = 1e-3f;
+    std::vector<std::uintptr_t> result;
+    for (const auto& one : skinned)
+        if (std::ranges::any_of(places, [&](const auto& place) {
+                return std::ranges::equal(place, one.matrix, [](float a, float b) { return std::abs(a - b) <= SamePlace; });
+            }))
+            result.push_back(one.model);
+    return result;
+}
+
 // The game's characters: every skinned model on the object registries' model lists the game shows,
 // in its pose this frame (docs/DEVELOPMENT.md, "Every model", "Characters"), each rigid model on the lists
 // handed to `listedRigid`; false without a list. A revealed scene also takes the hidden ones.
 bool collectCharacters(std::vector<scene_description::CharacterInstance>& characters, std::uint32_t& listed, const Reveal& reveal,
     const std::function<void(std::uintptr_t model, bool isHidden)>& listedRigid)
 {
-    const auto models = listedModels();
+    auto models = listedModels();
     if (!models) return false;
 
     listed = static_cast<std::uint32_t>(models->size());
+    if (!onlyAround.empty()) models = modelsAround(*models);
     for (const auto model : *models)
     {
         const bool isHidden = read<std::uint32_t>(model + ModelHiddenPasses) == HiddenFromEveryPass;
@@ -564,6 +597,18 @@ std::vector<bool> undrawnInstances(std::uintptr_t holder, std::uintptr_t matrice
 // Every record in use of the managers seen, their owners' instances, published; with snapshotMutex.
 void snapshot()
 {
+    if (!onlyAround.empty())
+    {
+        std::vector<scene_description::CharacterInstance> characters;
+        std::uint32_t listed{};
+        modelListFound = collectCharacters(characters, listed, {}, [](std::uintptr_t, bool) {});
+        ++snapshots;
+        std::lock_guard lock(publishMutex);
+        latestCharacters = std::move(characters);
+        latestFresh = true;
+        return;
+    }
+
     const auto reveal = currentReveal();
     std::vector<std::uintptr_t> owners;
 #if PHANTOM_FX_DEV_TOOLS
@@ -943,12 +988,20 @@ void noteVegetationWind(const game_constants::VegetationMaterialConstants& mater
     }
 }
 
-void setActive(bool on) noexcept
+void setActive(bool on, std::span<const std::uint64_t> around) noexcept
 {
-    active = on;
-    if (on) return;
+    if (!on) active = false;
+    else
+    {
+        std::lock_guard lock(snapshotMutex);
+        if (std::ranges::equal(onlyAround, around))
+        {
+            active = true;
+            return;
+        }
+    }
 
-    // Off, the renderer lets its scene go: the model files are read again when next on.
+    // Off, or on for other models: the model files are read again.
     modelListFound = false;
 
     try
@@ -962,6 +1015,8 @@ void setActive(bool on) noexcept
         latestSways.clear();
         latestFresh = false;
         lastSnapshotFrame = 0;
+        if (on) onlyAround.assign(around.begin(), around.end());
+        active = on;
     }
     catch (...)
     {

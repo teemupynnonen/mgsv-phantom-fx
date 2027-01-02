@@ -176,11 +176,14 @@ struct Notes
 using SharedTexture = ComputeTexture;
 
 FrameLatch<Options> latch;
+// `posing`: without it, the strand hair alone is posed each frame (poseStrands).
 // The scene runs (for the light, the shadows or the point and spot lights), the light runs, the sun's
 // shadows run, the point and spot lights' shadows run.
-std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, reflectingFrame{}, failed{};
+std::atomic<bool> enabled{}, posing{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, reflectingFrame{}, failed{};
 
 CommandListNotes<Notes> notes;
+std::atomic<bool> wantsStrands{};
+bool arePosed{}; // This frame's strands, with executionMutex
 
 // ---- The immediate context's side, guarded by executionMutex ----
 std::mutex executionMutex;
@@ -974,7 +977,7 @@ void attach(ID3D11Device* gameDevice, ID3D11DeviceContext* gameImmediate) noexce
 
 void detach() noexcept
 {
-    enabled = false;
+    enabled = posing = false;
     reflectingFrame = false;
     gi_inputs::setActive(false);
     engine_scene::setActive(false);
@@ -1033,6 +1036,7 @@ void configure(const Configuration& configuration) noexcept
 {
     const auto& settings = configuration.settings;
     const auto& diagnostics = configuration.diagnostics;
+    if constexpr (DevTools) wantsStrands = settings.strandHair.on && configuration.areEnhancementsOn && configuration.supportedBuild;
     const Options options{
         .asked = kick_traces::askedBy(configuration),
         .withShadowMap = settings.rayTracedShadows.withGameShadows,
@@ -1091,12 +1095,13 @@ void vertexShaderBound(ID3D11DeviceContext* context, game_shaders::VertexShader 
 
 void note(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
-    if (!enabled.load(std::memory_order_relaxed)) return;
+    const bool isOn = enabled.load(std::memory_order_relaxed);
     if (call.indexed)
     {
-        gi_inputs::drawIndexed(context, call);
+        if (isOn || posing.load(std::memory_order_relaxed)) gi_inputs::drawIndexed(context, call);
         return;
     }
+    if (!isOn) return;
 
     if (call.count != 3 || call.instances != 1) return;
 
@@ -1456,8 +1461,42 @@ void forget(std::uint64_t contextOrList) noexcept
     notes.forget(contextOrList);
 }
 
+#if PHANTOM_FX_DEV_TOOLS
+namespace
+{
+// The strand hair without the ray-traced scene, before the frame's first list with the main camera's draws runs.
+void poseStrands(std::uint64_t list) noexcept
+{
+    std::lock_guard lock(executionMutex);
+    gi_inputs::executing(list);
+    if (arePosed) return;
+
+    try
+    {
+        const auto camera = gi_inputs::takeCamera();
+        if (!camera) return;
+
+        arePosed = true;
+        engine_scene::Snapshot snake;
+        engine_scene::take(snake, gi_inputs::takeDrawnBones(*camera));
+        ComPtr<ID3D11Device> creator;
+        nativeImmediate->GetDevice(creator.GetAddressOf());
+        strand_hair::capture::observe(snake.newModels, creator.Get(), nativeImmediate);
+        strand_hair::capture::tick(nativeImmediate, *camera, snake.characters);
+    }
+    catch (const std::exception& error)
+    {
+        logOnce(std::string("Strand hair: posing it without ray tracing failed: ") + error.what());
+    }
+}
+}
+#endif
+
 void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
 {
+#if PHANTOM_FX_DEV_TOOLS
+    if (posing.load(std::memory_order_relaxed) && context == nativeImmediate) poseStrands(list);
+#endif
     if (!enabled.load(std::memory_order_relaxed)) return;
 
     auto noted = notes.take(list).value_or(Notes{});
@@ -1540,8 +1579,19 @@ void present() noexcept
         lightSignalled = lightWaited = 0;
     }
 
-    gi_inputs::setActive(on);
+    // Without the scene the strand hair still needs Snake: his models, his bones as drawn and the camera.
+    const bool isPosing = !on && wantsStrands.load(std::memory_order_relaxed);
+    posing = isPosing;
+    {
+        std::lock_guard lock(executionMutex);
+        arePosed = false;
+    }
+    gi_inputs::setActive(on || isPosing, isPosing);
+#if PHANTOM_FX_DEV_TOOLS
+    engine_scene::setActive(on || isPosing, isPosing ? strand_hair::capture::hairModels() : std::span<const std::uint64_t>{});
+#else
     engine_scene::setActive(on);
+#endif
     if constexpr (DiagnosticLog)
     {
         if (on) logStatus();

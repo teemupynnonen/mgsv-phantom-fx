@@ -1265,6 +1265,10 @@ dividing by zero.
     a station; the hairs never kept far away are not in the index buffer.
   - The simulation steps by the game's own time (`game_loop::seconds`), so the hair stands still through a pause and slows down in slow
     motion; it takes whole steps of 1/360 s and keeps the rest for the next frame (`takeTime`).
+  - Without a ray-traced effect the hair still needs Snake's models, his bones as drawn and the main camera. `ray_tracing::present` then
+    keeps their readers on for them alone (`engine_scene::setActive` with `hairModels`, `gi_inputs::setActive` with `onlySkinned`), and
+    `poseStrands` poses the hair before the frame's first list with main camera draws runs; with one, the kick does. Nothing of it needs
+    Direct3D 12. The lamps then light the strands as the game lights any surface: only the ray-traced lights' pass knows hair.
   - Colliders (`body.cpp`): the body that stands where the head does, whatever Snake wears, gives one convex shape per bone from its
     points near the neck; they are made anew when the clothes change. The guides collide with them in Jolt, and every drawn hair is
     pushed out of them after (`Simulation::pushOut`), as hair over the nape follows its guides only in part. The shapes stand about 5 mm

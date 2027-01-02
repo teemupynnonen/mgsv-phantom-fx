@@ -25,6 +25,8 @@ struct SceneConstants;
 // groom each frame and feeds its posed positions to the renderer.
 namespace phantom_fx::strand_hair::capture
 {
+// The models whose hair is drawn as strands, by their path hashes.
+std::span<const std::uint64_t> hairModels() noexcept;
 // Puts a model of its own among `newModels` for the ray-traced scene: Snake's, with strands for its hair cards.
 void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newModels, ID3D11Device* device, ID3D11DeviceContext* context) noexcept;
 // The characters of the model observe() replaced get the bone it has more than the game's.

@@ -893,6 +893,11 @@ void finishStep(ID3D11DeviceContext* immediate)
 }
 }
 
+std::span<const std::uint64_t> hairModels() noexcept
+{
+    return SnakeHairModels;
+}
+
 void observe(std::vector<std::shared_ptr<const scene_description::Model>>& newModels, ID3D11Device* device, ID3D11DeviceContext* context) noexcept
 {
     logHairModels(newModels);
