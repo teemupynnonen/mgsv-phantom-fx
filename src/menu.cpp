@@ -945,6 +945,8 @@ void drawDiagnostics(const upscaler::Status& state)
             "With ground relief on, what the ground shows: its colour; the heights where the eye meets them, white the tops; or how far "
             "the relief moved the texture, red and green its direction, grey none; or a repeat's size, red under 1.5 m, yellow 3, green 5, "
             "blue more.");
+        changed |= fxui::checkbox("Tessellated sand", options.groundTessellation,
+            "Tracks in the sand move the ground's mesh, in place of the parallax that paints them on it. Switch to compare the two.");
     }
     if (changed) core::applyDiagnostics(options);
 

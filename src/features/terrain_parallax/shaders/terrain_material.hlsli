@@ -5,9 +5,12 @@
 //
 // The game's atlas holds 16 tiles of 1024 texels, each a 960-texel repeat inside a 32-texel wrapped gutter; past
 // material LOD 5 it reads a mini-atlas in tile 15. The height atlas (terrain_parallax.hpp) has the same layout.
+#include "sand_fade.hlsli"
+#include "sand_mask.hlsli"
+
 cbuffer cPSScene : register(b2)
 {
-    float4 m_sceneRows[21]; // c8-c10: world to view (game_constants.hpp SceneConstants)
+    float4 m_sceneRows[21]; // c8-c10: world to view, c20: the eye (game_constants.hpp SceneConstants)
     float4 m_projectionParam; // 1 / P00, 1 / P11, B, A
     float4 m_viewportSize;
 };
@@ -37,6 +40,9 @@ cbuffer Parallax : register(b8)
                        // with its own projection, the mesh's
     float3 SunWorld;   // Towards the sun, in the world, from the game's sun pass; zero before one has run
     float LodBias;     // Added to the material LOD the relief's fades go by: -log2 of the menu's distance
+    float4 WorldXz;    // c6: xy the terrain's world scale (x, z), zw its world offset (x, z)
+    float4 Trail;      // c7: xy the trail buffer's centre in the world (x, z), z its side in metres, w 1 / side
+    float IsTessellated; // c8: 1 where SandDepth holds the trail's shape, so the march leaves it out
 };
 
 Texture2D<float4> inAlbedoTexture : register(t0);
@@ -50,6 +56,9 @@ Texture2D<float4> inMaterialIndicesTexture : register(t8);
 Texture2D<float4> inWorldTexture : register(t9);
 #endif
 Texture2D<float> HeightAtlas : register(t3); // 1 the top of a material's relief, 0 its bottom
+Texture2D<float> TrailTexture : register(t5); // Deformed sand, in metres below the ground's top: positive down, negative a rim
+Texture2D<float> SandDepth : register(t13); // The tessellated sand's depth (sand.ds.hlsl), 0 where none was drawn
+Texture2D<float> SandMask : register(t14); // Where the ground is the sand that deforms (sand_mask.cs.hlsl)
 
 SamplerState g_samplerPoint_Wrap : register(s8);
 SamplerState g_samplerLinear_Wrap : register(s10);
@@ -98,9 +107,22 @@ float MaterialDepth(float index)
     return Depth[(uint)index >> 2][(uint)index & 3];
 }
 
+float SmoothSandAt(float2 world)
+{
+    return SandMask.SampleLevel(g_samplerLinear_Wrap, world / SandMaskMetres, 0);
+}
+
+// The trail buffer at a world position: metres below the ground's top, positive down into the sand.
+float TrailAt(float2 world, float4 trail)
+{
+    return TrailTexture.SampleLevel(g_samplerLinear_Wrap, (world - trail.xy) * trail.w + 0.5f, 0);
+}
+
 // How far below the top of the two materials' relief the ground lies at `repeat`, in metres: `relief` is each one's
-// depth times its weight.
-float GroundDepth(float2 repeat, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale)
+// depth times its weight. `toWorld` turns a material repeat into world xz (xy scale, zw offset); the trail adds the
+// deformed sand on top.
+float GroundDepth(float2 repeat, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale,
+    float4 toWorld, float4 trail, float trailFade)
 {
     // Read HeightBlur mips coarser than the colour: a hit that jumps between neighbouring texels flickers with the upscaler's
     // jitter, and DLSS or FSR average that flicker into a blur. Smooth heights hit the same point every frame.
@@ -108,14 +130,15 @@ float GroundDepth(float2 repeat, float2 tile0, float2 tile1, float2 relief, floa
     const float blur = exp2(HeightBlur);
     const float height0 = HeightAtlas.SampleGrad(g_samplerLinear_Clamp, tile0 + within, dx * blur, dy * blur);
     const float height1 = HeightAtlas.SampleGrad(g_samplerLinear_Clamp, tile1 + within, dx * blur, dy * blur);
-    return relief.x * (1.0f - height0) + relief.y * (1.0f - height1);
+    const float reliefDepth = relief.x * (1.0f - height0) + relief.y * (1.0f - height1);
+    return reliefDepth + TrailAt(repeat * toWorld.xy + toWorld.zw, trail) * trailFade;
 }
 
 // How much of the sun the relief leaves at `hit`, where the eye met it. The heights are depths below their top, so the sun's ray
 // leaves the point `own` deep and rises `sunAbove` metres a metre; the ray is blocked where the ground ahead is less deep than it
 // has risen. `deepest` is the relief's own depth, in metres.
 float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale, float2 sunPerRepeat,
-    float own, float sunAbove, float deepest)
+    float own, float sunAbove, float deepest, float4 toWorld, float4 trail, float trailFade)
 {
     // Past `own / sunAbove` along, the ray is over the deepest the relief goes, so nothing ahead can block it.
     const float reach = own / max(sunAbove, 0.05f);
@@ -125,7 +148,7 @@ float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2
     [loop] for (int i = 1; i <= ShadowSteps; ++i)
     {
         const float along = reach * i / ShadowSteps;
-        const float ground = GroundDepth(hit + sunPerRepeat * along, tile0, tile1, relief, dx, dy, scale);
+        const float ground = GroundDepth(hit + sunPerRepeat * along, tile0, tile1, relief, dx, dy, scale, toWorld, trail, trailFade);
         blocked = max(blocked, own - along * sunAbove - ground);
     }
 
@@ -137,7 +160,7 @@ float ReliefShadow(float2 hit, float2 tile0, float2 tile1, float2 relief, float2
 // the sine of its rise, so a crevice between stones darkens where the traced light, blind to the relief, would light it whole.
 // `own` is the point's depth below the tops and `deepest` the relief's, in metres; `repeatsPerMetre` turns metres into repeats.
 float ReliefOcclusion(float2 at, float2 tile0, float2 tile1, float2 relief, float2 dx, float2 dy, float scale, float own, float deepest,
-    float2 repeatsPerMetre)
+    float2 repeatsPerMetre, float4 toWorld, float4 trail, float trailFade)
 {
     if (deepest <= 1e-5f) return 1.0f;
 
@@ -150,7 +173,8 @@ float ReliefOcclusion(float2 at, float2 tile0, float2 tile1, float2 relief, floa
         {
             // Out to twice the relief's depth: the stones that shade a crevice stand about as far off as they are tall.
             const float metres = deepest * j;
-            const float above = own - GroundDepth(at + Directions[i] * metres * repeatsPerMetre, tile0, tile1, relief, dx, dy, scale);
+            const float above = own - GroundDepth(at + Directions[i] * metres * repeatsPerMetre, tile0, tile1, relief, dx, dy, scale,
+                toWorld, trail, trailFade);
             rise = max(rise, above * rsqrt(above * above + metres * metres));
         }
         hidden += rise;
@@ -208,9 +232,12 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
     const Atlas atlas = AtlasAt(materialLod);
     const float2 tile0 = TileOf(materialIndex.x, atlas), tile1 = TileOf(materialIndex.y, atlas);
     const float2 dx = repeatDx * atlas.scale, dy = repeatDy * atlas.scale;
+    // A material repeat to world xz (world scale over the materials' repeat, then the world offset).
+    const float4 toWorld = float4(WorldXz.xy / max(m_materials[2].xy, 1e-6f), WorldXz.zw);
 
     // ---- The parallax: where the eye's ray meets the materials' relief ----
     float2 marched = repeat;
+    float2 trailSlope = float2(0.0f, 0.0f); // The sand's slope at the hit, world x and z, for the normal
     float repeatMetres = 0.0f, reliefDepth = 0.0f; // For the views
     float shadow = 1.0f; // What the sun's light reaches of the relief here
     float hitDepth = position.z;
@@ -242,7 +269,28 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         const float fade = saturate((4.0f - (materialLod + LodBias)) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
         const float depth0 = MaterialDepth(materialIndex.x), depth1 = MaterialDepth(materialIndex.y);
-        const float deepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
+        const float baseDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * fade;
+        // Where the eye meets the tessellated sand, seen through the flat mesh, as the distance from there and in repeats.
+        const bool isTessellated = IsTessellated > 0.5f;
+        float3 sunk = float3(0.0f, 0.0f, 0.0f);
+        const float sandDepth = isTessellated ? SandDepth.Load(int3(position.xy, 0)) : 0.0f;
+        if (sandDepth > 0.0f) sunk = surface * (m_projectionParam.z / (sandDepth - m_projectionParam.w) / viewZ - 1.0f);
+        if (dot(sunk, sunk) > 4.0f) sunk = 0.0f; // A rim before far ground: another place altogether
+        const float2 seen = repeat + float2(dot(gradientU, sunk), dot(gradientV, sunk));
+        marched = seen;
+
+        // The sand the trail pushes down near this pixel, so the ray reaches its bottom; zero on untouched ground.
+        const float2 repeatWorld = seen * toWorld.xy + toWorld.zw;
+        float trailNear = TrailAt(repeatWorld, Trail);
+        trailNear = max(trailNear, TrailAt(repeatWorld + float2(0.3f, 0.0f), Trail));
+        trailNear = max(trailNear, TrailAt(repeatWorld - float2(0.3f, 0.0f), Trail));
+        trailNear = max(trailNear, TrailAt(repeatWorld + float2(0.0f, 0.3f), Trail));
+        trailNear = max(trailNear, TrailAt(repeatWorld - float2(0.0f, 0.3f), Trail));
+        const float sand = SmoothSandAt(repeatWorld);
+        const float trailFade = isTessellated ? SandFade(repeatWorld, m_sceneRows[20].xz) * sand : fade * sand;
+        const float marchFade = isTessellated ? 0.0f : fade * sand;
+        const float deepest = baseDeepest + max(trailNear, 0.0f) * trailFade;
+        const float marchDeepest = baseDeepest + max(trailNear, 0.0f) * marchFade;
         if (deepest > 1e-5f)
         {
             // Along the surface per metre of depth, in repeats: the ray's slope, steep where it grazes. Held to about 2.7
@@ -251,18 +299,18 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
             const int steps = (int)lerp(Steps, Steps / 3.0f, facing);
             // Where the ray enters the relief: `Proud` of its depth back towards the eye, so that much stands out of the mesh and
             // the rest is sunk into it.
-            const float2 start = repeat - slope * (deepest * Proud);
+            const float2 start = seen - slope * (marchDeepest * Proud);
 
             // How far below the top of the two materials' relief the ground lies at a point, in metres.
             const float2 relief = materialWeight * float2(depth0, depth1) * fade;
             float2 previous = start;
             float previousRay = 0.0f;
-            float previousGround = GroundDepth(start, tile0, tile1, relief, dx, dy, atlas.scale);
+            float previousGround = GroundDepth(start, tile0, tile1, relief, dx, dy, atlas.scale, toWorld, Trail, marchFade);
             [loop] for (int i = 1; i <= steps; ++i)
             {
-                const float ray = deepest * i / steps;
+                const float ray = marchDeepest * i / steps;
                 const float2 at = start + slope * ray;
-                const float ground = GroundDepth(at, tile0, tile1, relief, dx, dy, atlas.scale);
+                const float ground = GroundDepth(at, tile0, tile1, relief, dx, dy, atlas.scale, toWorld, Trail, marchFade);
                 if (ground <= ray)
                 {
                     // The crossing lies between this step and the last: halved a few times, then the straight line
@@ -271,7 +319,8 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                     [unroll] for (int j = 0; j < 5; ++j)
                     {
                         const float middleRay = 0.5f * (lowRay + highRay);
-                        const float middleGround = GroundDepth(start + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale);
+                        const float middleGround = GroundDepth(start + slope * middleRay, tile0, tile1, relief, dx, dy, atlas.scale,
+                            toWorld, Trail, marchFade);
                         if (middleGround <= middleRay)
                         {
                             highRay = middleRay;
@@ -294,12 +343,21 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
                 marched = at;
                 reliefDepth = ray;
             }
-            // The hit stands `deepest * Proud - reliefDepth` above the mesh, back along the eye's ray, which rises `facing` a metre:
+            // The hit stands `marchDeepest * Proud - reliefDepth` above the mesh, back along the eye's ray, which rises `facing` a metre:
             // held as the slope is, so the depth matches the ground drawn. Below the mesh, its own depth stands in.
-            const float3 hit = surface + toEye * ((deepest * Proud - reliefDepth) / max(facing, 0.35f));
+            const float3 hit = surface + sunk + toEye * ((marchDeepest * Proud - reliefDepth) / max(facing, 0.35f));
             if (WritesDepth > 0.5f) hitDepth = max(position.z, m_projectionParam.z / hit.z + m_projectionParam.w);
-            occlusion = ReliefOcclusion(marched, tile0, tile1, relief, dx, dy, atlas.scale, reliefDepth, deepest, repeatsPerMetre);
-            reliefDepth /= deepest;
+            const float own = isTessellated ? reliefDepth + TrailAt(marched * toWorld.xy + toWorld.zw, Trail) * trailFade : reliefDepth;
+            occlusion = ReliefOcclusion(marched, tile0, tile1, relief, dx, dy, atlas.scale, own, deepest, repeatsPerMetre,
+                toWorld, Trail, trailFade);
+            reliefDepth /= max(marchDeepest, 1e-5f);
+
+            // The sand's slope at the hit, for the normal: the trail is a heightfield, so its gradient tilts the surface.
+            const float2 worldHit = marched * toWorld.xy + toWorld.zw;
+            const float trailEps = 0.04f;
+            trailSlope = float2(TrailAt(worldHit + float2(trailEps, 0.0f), Trail) - TrailAt(worldHit - float2(trailEps, 0.0f), Trail),
+                TrailAt(worldHit + float2(0.0f, trailEps), Trail) - TrailAt(worldHit - float2(0.0f, trailEps), Trail))
+                / (2.0f * trailEps) * trailFade;
         }
 
         // ---- The sun: how far ahead of the point the relief rises into its way ----
@@ -307,17 +365,19 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
         // cast shadows the length of a ripple. Gone by material LOD 4.5, about 22 texels a pixel.
         const float shadowFade = saturate((4.5f - (materialLod + LodBias)) / 1.5f) * (1.0f - saturate(lodParam))
             * (facing > 0.02f ? 1.0f : 0.0f);
-        const float shadowDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * shadowFade * ShadowGain;
+        const float shadowScale = shadowFade * ShadowGain;
+        const float shadowDeepest = (materialWeight.x * depth0 + materialWeight.y * depth1) * shadowScale + max(trailNear, 0.0f) * shadowScale * sand;
         // Turned into this view by its own matrix: the shadow cascades and the main camera each draw the terrain.
         const float3 sunView = float3(dot(m_sceneRows[8].xyz, SunWorld), dot(m_sceneRows[9].xyz, SunWorld), dot(m_sceneRows[10].xyz, SunWorld));
         const float3 toSun = sunView * rsqrt(max(dot(sunView, sunView), 1e-8f));
         const float sunAbove = dot(toSun, normal);
         if (shadowDeepest > 1e-5f && dot(SunWorld, SunWorld) > 0.25f && sunAbove > 0.0f)
         {
-            const float2 shadowRelief = materialWeight * float2(depth0, depth1) * shadowFade * ShadowGain;
+            const float2 shadowRelief = materialWeight * float2(depth0, depth1) * shadowScale;
             const float2 sunPerRepeat = float2(dot(gradientU, toSun), dot(gradientV, toSun));
-            const float own = GroundDepth(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale);
-            shadow = ReliefShadow(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale, sunPerRepeat, own, sunAbove, shadowDeepest);
+            const float own = GroundDepth(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale, toWorld, Trail, shadowScale * sand);
+            shadow = ReliefShadow(marched, tile0, tile1, shadowRelief, dx, dy, atlas.scale, sunPerRepeat, own, sunAbove, shadowDeepest,
+                toWorld, Trail, shadowScale * sand);
         }
     }
 
@@ -364,7 +424,10 @@ Output main(float4 virtualUv : TEXCOORD0, float lodParam : TEXCOORD1, float3 phy
 
     // ---- makeGBufferColor ----
     float3 viewNormal = normalize(tangentToView0) * normal.x + normalize(tangentToView1) * normal.y + normalize(tangentToView2) * normal.z;
-    viewNormal = normalize(viewNormal);
+    // The sand's tilt, world xz, into this view (down into the sand is the normal's +x/+z: normal = (dD/dx, 1, dD/dz)).
+    const float3 slopeWorld = float3(trailSlope.x, 0.0f, trailSlope.y);
+    const float3 slopeView = float3(dot(m_sceneRows[8].xyz, slopeWorld), dot(m_sceneRows[9].xyz, slopeWorld), dot(m_sceneRows[10].xyz, slopeWorld));
+    viewNormal = normalize(viewNormal + slopeView);
 
     Output output;
     output.color0 = float4(albedo, 1.0f);

@@ -371,7 +371,7 @@ add_library(phantom_fx SHARED src/addon.cpp src/core.cpp src/modules.cpp src/fea
     src/game_dither.cpp src/game_light_volumes.cpp src/features/frame_generation/presenter.cpp src/features/frame_generation/frame_generation.cpp src/game_loop.cpp src/passes/contact_shadow_trace.cpp src/passes/sun_light_pass.cpp src/features/sun_contact_shadows/sun_contact_shadows.cpp
     src/passes/local_light_pass.cpp src/features/lamp_contact_shadows/lamp_contact_shadows.cpp src/features/lamp_soft_shadows/lamp_soft_shadows.cpp
     src/features/depth_of_field/depth_of_field.cpp src/passes/indirect_light_pass.cpp src/passes/visibility_bitmask.cpp src/features/ambient_occlusion/gtvbao.cpp
-    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
+    src/features/indirect_light/ssgi.cpp src/features/global_illumination/light_combine.cpp src/features/global_illumination/river_light.cpp src/features/photo_mode/photo_mode.cpp src/features/photo_mode/focus.cpp src/features/hdr/hdr.cpp src/weather.cpp src/character.cpp src/mission.cpp src/features/volumetric_fog/atmosphere.cpp src/features/clouds/clouds.cpp src/features/sea/sea.cpp src/features/water_caustics/water_caustics.cpp src/features/water_caustics/caustics_map.cpp src/features/terrain_parallax/terrain_parallax.cpp src/features/terrain_parallax/height_atlas.cpp src/features/terrain_parallax/trail_stamp.cpp src/features/terrain_parallax/player_feed.cpp src/features/model_parallax/model_parallax.cpp src/features/model_parallax/height_map.cpp src/passes/relief_target.cpp src/passes/forward_water_pass.cpp src/sun_movement.cpp
     src/fidelityfx.cpp src/features/upscaling/d3d12_host.cpp src/features/upscaling/fsr_upscaler.cpp src/features/upscaling/xess_upscaler.cpp src/features/upscaling/ray_reconstruction.cpp src/features/ray_traced_reflections/reflections.cpp src/features/ray_traced_reflections/reflection_rays.cpp src/features/ray_traced_reflections/forward_surfaces.cpp src/features/ray_traced_reflections/glass.cpp src/features/ray_traced_reflections/water.cpp src/features/ray_traced_reflections/view_reflection.cpp src/features/ray_traced_reflections/sky_capture.cpp src/features/direct_lighting/direct_lighting.cpp src/features/direct_lighting/lamp_rays.cpp src/features/frame_generation/fsr_frame_generation.cpp src/performance.cpp src/performance_menu.cpp
     src/passes/ray_tracing/ray_tracing.cpp src/passes/ray_tracing/kick_traces.cpp src/passes/ray_tracing/trace.cpp src/passes/ray_tracing/shared_textures.cpp src/passes/ray_tracing/engine_scene.cpp src/passes/ray_tracing/scene_description.cpp src/passes/ray_tracing/engine_brush.cpp src/passes/ray_tracing/gi_inputs.cpp src/features/ray_traced_lights/local_lights.cpp src/features/ray_traced_lights/light_choice.cpp src/features/ray_traced_lights/lamp_shadow_rays.cpp src/passes/ray_tracing/gi_renderer.cpp src/passes/ray_tracing/radiance_denoiser.cpp src/passes/ray_tracing/light_bins.cpp src/passes/ray_tracing/gi_scene.cpp src/passes/ray_tracing/scene_contents.cpp src/passes/ray_tracing/gi_textures.cpp src/features/global_illumination/gi_light.cpp src/features/global_illumination/gi_denoiser.cpp src/features/global_illumination/gi_lighting.cpp src/features/ray_traced_shadows/gi_shadow.cpp src/features/ray_traced_shadows/shadow_denoiser.cpp
     ${PHANTOM_FX_DEV_SOURCES} "${CMAKE_BINARY_DIR}/version.rc")
@@ -442,6 +442,9 @@ set(PHANTOM_FX_SHADERS
     water_caustics|src/features/water_caustics/shaders/caustics.ps.hlsl|ps_5_0
     terrain_parallax|src/features/terrain_parallax/shaders/terrain.ps.hlsl|ps_5_0
     terrain_parallax_near|src/features/terrain_parallax/shaders/terrain_near.ps.hlsl|ps_5_0
+    terrain_sand_hs|src/features/terrain_parallax/shaders/sand.hs.hlsl|hs_5_0
+    terrain_sand_ds|src/features/terrain_parallax/shaders/sand.ds.hlsl|ds_5_0
+    terrain_sand_mask|src/features/terrain_parallax/shaders/sand_mask.cs.hlsl|cs_5_0
     model_parallax_blin|src/features/model_parallax/shaders/blin.ps.hlsl|ps_5_0
     model_parallax_decal|src/features/model_parallax/shaders/decal.ps.hlsl|ps_5_0
     model_parallax_decal_orthogonal|src/features/model_parallax/shaders/decal_orthogonal.ps.hlsl|ps_5_0
@@ -671,7 +674,8 @@ if(BUILD_TESTING)
     target_compile_options(water_tests PRIVATE /W4 /WX /permissive- /utf-8)
     add_test(NAME water COMMAND water_tests)
 
-    add_executable(terrain_parallax_tests tests/terrain_parallax_tests.cpp src/features/terrain_parallax/height_atlas.cpp)
+    add_executable(terrain_parallax_tests tests/terrain_parallax_tests.cpp src/features/terrain_parallax/height_atlas.cpp
+        src/features/terrain_parallax/trail_stamp.cpp)
     target_include_directories(terrain_parallax_tests PRIVATE src "${CMAKE_BINARY_DIR}")
     target_link_libraries(terrain_parallax_tests PRIVATE d3dcompiler dxguid)
     target_compile_features(terrain_parallax_tests PRIVATE cxx_std_20)

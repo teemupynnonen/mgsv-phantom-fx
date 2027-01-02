@@ -102,6 +102,7 @@ void registerDrawOwners()
     drawOwners.add(30, "sun light pass", sun_light_pass::draw);
     drawOwners.add(40, "reflections", reflections::draw);
     drawOwners.add(50, "sea", sea::draw);
+    drawOwners.add(56, "vanilla footprints", terrain_parallax::skipFootprint);
     drawOwners.add(60, "hdr", hdr::draw);
     drawOwners.add(70, "depth of field", depth_of_field::draw);
     drawOwners.add(80, "upscaler", upscaler::draw);
@@ -114,7 +115,9 @@ void registerDrawOwners()
     drawIndexedOwners.add(40, "forward water pass", forward_water_pass::draw);
     drawIndexedOwners.add(50, "glass", glass::draw);
     drawIndexedOwners.add(55, "clouds", clouds::draw);
+    drawIndexedOwners.add(56, "vanilla footprints", terrain_parallax::skipFootprint);
     drawIndexedOwners.add(57, "terrain parallax", terrain_parallax::draw);
+    drawIndexedOwners.add(57, "terrain depth", terrain_parallax::drawDepth);
     drawIndexedOwners.add(58, "model parallax", model_parallax::draw);
     drawIndexedOwners.add(59, "relief character mark", relief_target::markCharacter);
     drawIndexedOwners.add(60, "upscaler", upscaler::draw);
@@ -271,7 +274,10 @@ void onInitPipeline(device* device, pipeline_layout, uint32_t count, const pipel
             hdr::pixelShaderCreated(shader->code, reinterpret_cast<ID3D11PixelShader*>(pipeline.handle));
         }
         else if (subobjects[i].type == pipeline_subobject_type::vertex_shader)
+        {
             game_shaders::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
+            terrain_parallax::vertexShaderCreated(shader->code, shader->code_size, reinterpret_cast<IUnknown*>(pipeline.handle));
+        }
     }
 }
 
