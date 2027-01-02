@@ -910,6 +910,47 @@ Groom curtain(std::uint32_t count)
     return hair;
 }
 
+void laysLocksOverTheTop()
+{
+    // A flat scalp 10 cm wide, and over it a lock 8 mm high whose strands run either way, one that is buried, and one that is tied.
+    Groom sites, hair;
+    for (int x = -10; x <= 10; ++x)
+        for (int z = -10; z <= 10; ++z)
+        {
+            sites.strands.push_back({.firstPoint = static_cast<std::uint32_t>(sites.points.size()), .pointCount = 2});
+            sites.points.push_back({0.005f * static_cast<float>(x), 0.1f, 0.005f * static_cast<float>(z)});
+            sites.points.push_back({0.005f * static_cast<float>(x), 0.101f, 0.005f * static_cast<float>(z)});
+        }
+    const auto add = [&](float height, float from, float to) {
+        hair.strands.push_back({.firstPoint = static_cast<std::uint32_t>(hair.points.size()), .pointCount = 9});
+        for (int i = 0; i < 9; ++i) hair.points.push_back({0, 0.1f + height, std::lerp(from, to, static_cast<float>(i) / 8)});
+    };
+    add(0.008f, 0.03f, -0.01f);
+    add(0.008f, -0.01f, 0.03f);
+    add(0.0005f, 0.03f, -0.01f);
+    add(0.008f, 0.03f, -0.045f);
+    const Groom over = takeOverlay(hair, sites, {0, 0, 0}, {.tie = {0, 0.1f, -0.04f}, .low = 0.05f});
+    expect(over.strands.size() == 2 && over.looks.size() == over.points.size(), "What is buried or tied is no loose lock.");
+    for (const Strand& strand : over.strands)
+    {
+        const Vec3 &root = over.points[strand.firstPoint], &tip = over.points[strand.firstPoint + strand.pointCount - 1];
+        expect(root[2] > tip[2] && root[1] < 0.102f && tip[1] > 0.104f, "A loose lock is rooted at its front end, in the hair under it, and stands off at its tip.");
+    }
+
+    // One that runs back 3 cm, rising, and then comes round in a loop.
+    Groom looped;
+    looped.strands.push_back({.firstPoint = 0, .pointCount = 16});
+    for (int i = 0; i < 8; ++i) looped.points.push_back({0, 0.101f + 0.001f * static_cast<float>(i), 0.03f - 0.004f * static_cast<float>(i)});
+    for (int i = 1; i <= 8; ++i)
+    {
+        const float angle = 0.39f * static_cast<float>(i);
+        looped.points.push_back({0.008f * (1 - std::cos(angle)), 0.108f, 0.002f - 0.008f * std::sin(angle)});
+    }
+    const Groom open = takeOverlay(looped, sites, {0, 0, 0}, {.tie = {0, 0.1f, -0.04f}, .low = 0.05f, .astray = 0, .lockAside = 0});
+    expect(open.strands.size() == 1, "A lock that loops is kept as far as it runs on.");
+    for (std::size_t i = 1; i < open.points.size(); ++i) expect(open.points[i][2] < open.points[i - 1][2], "A loose lock ends before it turns back.");
+}
+
 void takesTheLocksThatEndThere()
 {
     // Ten strands a side that end at the ear, whichever end their root is, and ten that end further back.
@@ -1272,6 +1313,7 @@ int main()
         tiesTheHairThroughTheBand();
         softensTheHairline();
         plantsRootsAndTakesTheFringe();
+        laysLocksOverTheTop();
         takesTheLocksThatEndThere();
         keepsTheBodyUnderTheHead();
         looseHairFollowsItsGuides();

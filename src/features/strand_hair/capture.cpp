@@ -467,7 +467,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
     std::vector<Vec3> headPoints;
     for (const ModelPart* part : paintedParts) headPoints.insert(headPoints.end(), part->vertices.begin(), part->vertices.end());
 
-    Groom groom, beard, locks, sides, temples, earLocks; // `locks`: what hangs over his forehead, traced apart; `sides`: beside his neck; `temples`: down his left temple and over the horn
+    Groom groom, beard, locks, sides, temples, earLocks, topLocks; // `locks`: what hangs over his forehead, traced apart; `topLocks`: what lies loose over the top; `sides`: beside his neck; `temples`: down his left temple and over the horn
     std::size_t fringeFirst = std::numeric_limits<std::size_t>::max();
     Vec3 middle{};
     // `grown` is where on the head hair grows.
@@ -500,6 +500,7 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
             append(sides, extract(cards, image, grown, {.strands = 11000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeFreeHeight + 0.03f, .spread = 0.0002f, .pull = 0.7f, .seed = 0x6A09E667F3BCC909ull}));
             append(temples, extract(cards, image, grown, {.strands = 9000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = SnakeTempleHigh[1], .spread = 0.0002f, .pull = 0.7f, .beyond = {-1e9f, 0.485f, 0.035f}, .seed = 0xA54FF53A5F1D36F1ull}));
             const Groom aboutEars = extract(cards, image, grown, {.strands = 9000, .pointsPerStrand = 18, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .hangsBelow = 0.56f, .spread = 0.0002f, .pull = 0.7f, .beyond = {-1e9f, 0.44f, -0.005f}, .seed = 0x1F83D9ABFB41BD6Bull});
+            append(topLocks, extract(cards, image, grown, {.strands = 16000, .pointsPerStrand = 20, .leftOut = SnakeBeard, .alphaThreshold = 0.15f, .flowCell = 2, .spread = 0.0004f, .pull = 0.7f, .beyond = {-1e9f, 0.47f, -1e9f}, .seed = 0x510E527FADE682D1ull}));
             append(earLocks, takeEnding(aboutEars, SnakeBeforeEarLow, SnakeBeforeEarHigh, 90));
             append(earLocks, takeEnding(aboutEars, SnakeOnEarLow, SnakeOnEarHigh, 70));
             append(beard, extractBeard(cards, image, SnakeBeard, headPoints, {.strands = 1800, .pointsPerStrand = 7, .radius = 0.00014f, .shortest = 0.006f, .longest = 0.021f, .lift = 0.004f}));
@@ -629,6 +630,10 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         std::erase_if(besideHorn.strands, [&](const Strand& strand) { return distanceOf(painted.points[strand.firstPoint], SnakeBehindHorn) > SnakeHornReach; });
         for (int pass = 0; pass < 3; ++pass) fill(besideHorn);
 
+        // The combed hair alone is too tidy: over it lie the game's own locks, which end where they like and stand off in points.
+        takeFringe(topLocks, painted, headPoints, SnakeForehead);
+        takeTemple(topLocks, SnakeTempleLow, SnakeTempleHigh);
+        Groom overlay = takeOverlay(topLocks, painted, SnakeSkull, {.tie = SnakeTie, .low = SnakeParting.low});
         scruff(groom, painted, comb, {.low = SnakeParting.low});
         leaveOutCrossing(groom, SnakeTie, SnakeFreeHeight - 0.01f);
         addSideLocks(groom, painted, comb);
@@ -644,6 +649,13 @@ Result capture(const Model& model, ID3D11Device* device, ID3D11DeviceContext* co
         append(groom, std::move(hanging));
         log(std::format("Strand hair: {} strands hang over his temple, {} lie over the horn.", temple.strands.size() - overHornCount, overHornCount));
         append(groom, std::move(temple));
+        for (Strand& strand : overlay.strands)
+        {
+            strand.drawnHairs = 2;
+            strand.isClose = true;
+        }
+        log(std::format("Strand hair: {} strands lie loose over the top.", overlay.strands.size()));
+        append(groom, std::move(overlay));
         leaveOutAstray(groom, comb); // The side locks too
         for (Strand& strand : earLocks.strands)
         {

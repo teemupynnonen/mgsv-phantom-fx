@@ -73,6 +73,26 @@ Groom takeTemple(Groom& hair, const Vec3& low, const Vec3& high);
 // Up to `most` a side of `hair`'s strands whose lower end lies between `low` and `high`, or as far on his other side.
 Groom takeEnding(const Groom& hair, const Vec3& low, const Vec3& high, std::size_t most);
 
+struct Overlay
+{
+    Vec3 tie{};                  // Hair that reaches it or goes past is left out: the rest is tied there
+    float low{};                 // Of what starts higher
+    float shortest{0.018f};      // Metres
+    float least{0.003f}, most{0.040f}; // How far off the scalp it stands at the most: lower lies buried, higher is no head hair
+    float rise{0.0008f};         // That much higher than it lay, to come out of the hair under it
+    float over{0.014f};          // Its first metres come up out of that hair
+    // Some hairs leave their lock, or it lies there as one leaf: the least of its length such a hair keeps, how far its tip goes
+    // aside, in metres, and by how much of its height it lies lower or higher. The others do a part of that, and make the point.
+    float strays{0.3f}, others{0.3f};
+    float kept{0.6f}, astray{0.006f}, uneven{0.45f};
+    float turn{0.9f};            // Radians: where the card bends a hair further round than this, it ends
+    // Hairs rooted in one cell of this size go aside and stand up at their tips together, by up to so many metres.
+    float lock{0.014f}, lockAside{0.010f}, lockUp{0.011f};
+    std::uint64_t seed{0x9B05688C2B3E6C1Full};
+};
+// Of `hair`, traced on its own paths, the locks that lie loose over the top of the head, rooted in the hair under them.
+Groom takeOverlay(const Groom& hair, const Groom& sites, const Vec3& middle, const Overlay& settings);
+
 struct Crossing
 {
     Vec3 over{};                     // What is crossed
@@ -94,10 +114,10 @@ struct Scruff
     float gathered{0.9f};                 // How far a lock's hairs draw together to its tip
     float ending{0.72f};                  // The share of locks that end on the head, not at the tie
     float shortest{0.3f}, longest{0.85f}; // Where, of their way
-    float wander{0.016f}, lift{0.007f};   // How far locks go aside and stand off towards their tips, metres
+    float wander{0.022f}, lift{0.008f};   // How far locks go aside and stand off towards their tips, metres
     float most{0.0065f}, mostInFront{0.010f}; // And what the hair nears as it stands off the head, and never passes
-    float tips{0.008f};                   // The most the ends of locks on the head stand off beyond that: tufts, not bulk
-    float alone{0.08f};                   // The share of hairs that leave their lock
+    float tips{0.011f};                   // The most the ends of locks on the head stand off beyond that: tufts, not bulk
+    float alone{0.12f};                   // The share of hairs that leave their lock
     float flatFrom{0.03f}, flatWithin{0.04f}; // Further forward than this they lift less
     std::uint64_t seed{0x5BE0CD19137E2179ull};
 };

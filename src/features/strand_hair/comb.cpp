@@ -351,6 +351,89 @@ Groom takeTemple(Groom& hair, const Vec3& low, const Vec3& high)
     return temple;
 }
 
+Groom takeOverlay(const Groom& hair, const Groom& sites, const Vec3& middle, const Overlay& settings)
+{
+    constexpr float SameHeight = 0.004f; // Ends no further apart off the scalp do not tell which is the root
+    Groom over;
+    over.usedTexture = hair.usedTexture;
+    if (sites.strands.empty()) return over;
+
+    const Scalp scalp(sites, middle);
+    const auto looks = looksOf(hair);
+    std::uint64_t random = settings.seed;
+    std::vector<Vec3> path, cut;
+    std::vector<Look> pathLooks;
+    for (const Strand& strand : hair.strands)
+    {
+        const auto first = static_cast<std::ptrdiff_t>(strand.firstPoint), last = first + strand.pointCount;
+        path.assign(hair.points.begin() + first, hair.points.begin() + last);
+        pathLooks.assign(looks.begin() + first, looks.begin() + last);
+        const float front = scalp.heightOf(path.front()), back = scalp.heightOf(path.back());
+        const bool isTurned = std::abs(front - back) > SameHeight ? front > back
+                                                                  : length(minus(path.front(), settings.tie)) < length(minus(path.back(), settings.tie));
+        if (isTurned)
+        {
+            std::ranges::reverse(path);
+            std::ranges::reverse(pathLooks);
+        }
+        float turned = 0;
+        for (std::size_t i = 2; i < path.size(); ++i)
+        {
+            const Vec3 normal = scalp.normalAt(path[i - 1]), before = minus(path[i - 1], path[i - 2]), after = minus(path[i], path[i - 1]);
+            const Vec3 side = cross(normal, before);
+            turned += std::atan2(dot(after, side), dot(after, before));
+            if (std::abs(turned) < settings.turn) continue;
+            path.resize(i);
+            break;
+        }
+        float whole = 0, highest = 0;
+        bool isTied = false;
+        for (std::size_t i = 0; i < path.size(); ++i)
+        {
+            if (i) whole += length(minus(path[i], path[i - 1]));
+            highest = std::max(highest, scalp.heightOf(path[i]));
+            isTied |= path[i][2] < settings.tie[2] || length(minus(path[i], settings.tie)) < 0.012f;
+        }
+        if (isTied || path.front()[1] < settings.low || whole < settings.shortest || highest < settings.least || highest > settings.most) continue;
+        if (path.back()[2] > path.front()[2] + 0.005f) continue; // Combed back, never forward
+
+        std::uint64_t lockRandom = settings.seed;
+        for (const float place : path.front())
+            lockRandom = (lockRandom ^ static_cast<std::uint64_t>(static_cast<std::int64_t>(std::floor(place / settings.lock)))) * 0x100000001B3ull;
+        const float lockAside = settings.lockAside * (2 * unitRandom(lockRandom) - 1), chanceUp = unitRandom(lockRandom);
+        const float lockUp = settings.lockUp * chanceUp * chanceUp * (0.6f + 0.4f * unitRandom(random));
+
+        const float part = unitRandom(random) < settings.strays ? 1 : settings.others;
+        const float end = std::max(1 - part * (1 - settings.kept) * unitRandom(random), settings.shortest / whole);
+        const float endAt = std::min(end, 1.0f) * static_cast<float>(path.size() - 1);
+        const auto lastKept = std::min(static_cast<std::size_t>(endAt), path.size() - 2);
+        cut.assign(path.begin(), path.begin() + static_cast<std::ptrdiff_t>(lastKept) + 1);
+        cut.push_back(between(path[lastKept], path[lastKept + 1], endAt - static_cast<float>(lastKept)));
+        path.resize(strand.pointCount);
+        spread(cut, path);
+        const float aside = lockAside + part * settings.astray * (2 * unitRandom(random) - 1), raised = part * settings.uneven * (2 * unitRandom(random) - 1);
+        cut = path;
+        float along = 0;
+        for (std::size_t i = 0; i < path.size(); ++i)
+        {
+            const Vec3 at = cut[i], normal = scalp.normalAt(at);
+            if (i) along += length(minus(at, cut[i - 1]));
+            const float t = static_cast<float>(i) / static_cast<float>(path.size() - 1);
+            const Vec3 way = normalized(minus(cut[std::min(i + 1, cut.size() - 1)], cut[i ? i - 1 : 0]), {0, 0, -1});
+            path[i] = plus(at, scaled(cross(normal, way), aside * t * t));
+            const float wanted = (std::max(scalp.heightOf(at), 0.0f) * (1 + raised * t) + settings.rise + lockUp * t * t) * smooth(along / settings.over);
+            path[i] = plus(path[i], scaled(scalp.normalAt(path[i]), wanted - scalp.heightOf(path[i])));
+        }
+        Strand moved = strand;
+        moved.firstPoint = static_cast<std::uint32_t>(over.points.size());
+        if (isTurned) std::swap(moved.rootUv, moved.tipUv);
+        over.points.insert(over.points.end(), path.begin(), path.end());
+        over.looks.insert(over.looks.end(), pathLooks.begin(), pathLooks.end());
+        over.strands.push_back(moved);
+    }
+    return over;
+}
+
 Groom takeEnding(const Groom& hair, const Vec3& low, const Vec3& high, std::size_t most)
 {
     Groom ending;

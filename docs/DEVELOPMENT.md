@@ -1248,7 +1248,8 @@ dividing by zero.
   the light handed from hair to hair to the diffuse one.
   - The hair of the top does not follow the cards, which are patches that each start somewhere else. Each of its strands grows from a
     place of its own on the scalp (`growAt`), runs from a parting back to the tie (`Parting` in `comb.hpp`), and then `scruff` breaks
-    it up into pointed locks of uneven length. Starts show at the hairline and the parting only; the rest lies under longer hair.
+    it up into pointed locks of uneven length. Over it lie locks traced on the game's own cards (`takeOverlay`), which end short of the
+    tie and stand off at their tips. Starts show at the hairline and the parting only; the rest lies under longer hair.
   - The thin locks before his ears and over their front edge are the cards' own, picked by where they end (`takeEnding`). They are added
     after `leaveOutAstray`, which takes out all other hair that crosses an ear.
   - The eyepatch's straps lie on the scalp in the game's model, so strands bury them. `layStrap` finds their lines in the mesh, and where
