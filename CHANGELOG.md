@@ -1,5 +1,9 @@
 # Phantom FX changelog
 
+## Unreleased
+
+- **Turning on frame generation no longer crashes the game.** 2.1.1 could crash as soon as DLSS or FSR Frame Generation started, in SDR and HDR alike. Plain SDR also goes back to the game's 8-bit swap chain, as in 2.1.0; HDR output and **Switch without a restart** still use the 10-bit one.
+
 ## 2.1.1
 
 - **Clouds cost much less on Low and Medium.** Each frame now draws a quarter of the clouds' pixels and keeps the rest from the

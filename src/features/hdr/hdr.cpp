@@ -52,8 +52,9 @@ constexpr std::uint32_t AndOpcode = 0x01, MinOpcode = 0x33, OpcodeMask = 0x7FF;
 constexpr std::size_t ClampReach = 8;
 constexpr float HalfMax = 65504;
 
-// How the output shader writes the R10G10B10A2 back buffer (shaders/output.ps.hlsl).
-enum class Encoding : std::uint32_t { Srgb, Pq };
+// How the output shader writes the back buffer (shaders/output.ps.hlsl): through the game's 8-bit
+// sRGB view, into the 10-bit sRGB back buffer, or into it as HDR10.
+enum class Encoding : std::uint32_t { SrgbView, Srgb, Pq };
 
 struct OutputParameters
 {
@@ -369,7 +370,7 @@ void enable(bool sceneFloat, bool hot, bool hdrOn) noexcept
 
     if (hot) log("The scene targets are made float; HDR output follows the settings.");
     else if (hdrOn) log("HDR output is on: the swap chain and the scene targets are made for it.");
-    else log("The scene targets are made float, with SDR output.");
+    else log("The scene targets are made float, with the game's 8-bit SDR output.");
 }
 
 bool isSceneFloat() noexcept
@@ -463,16 +464,16 @@ void configure(const Configuration& configuration) noexcept
 
 bool upgradeSwapChain(DXGI_FORMAT& format, DXGI_SWAP_EFFECT& effect, UINT& bufferCount) noexcept
 {
-    // In SDR too, so HDR output can turn on later: the swap chain's format and swap effect are set
-    // when it is made, and the game holds views of its back buffer that a resize would need released.
-    if (!isSceneFloat()) return false;
+    // HDR output and switching it without a restart need the 10-bit swap chain; plain SDR keeps
+    // the game's 8-bit one, which DLSS Frame Generation expects for SDR.
+    if (!isSceneFloat() || !(outputWanted.load(std::memory_order_relaxed) || liveHdr.load(std::memory_order_relaxed))) return false;
 
     format = BackBufferFormat;
     // HDR needs flip model, which takes at least two buffers.
     if (effect == DXGI_SWAP_EFFECT_DISCARD || effect == DXGI_SWAP_EFFECT_SEQUENTIAL) effect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
     bufferCount = std::max(bufferCount, 2u);
     tenBitChain = true;
-    logOnce("Float scene: the swap chain is R10G10B10A2 with flip model, so HDR output can turn on and off.");
+    logOnce("Float scene: the swap chain is R10G10B10A2 with flip model for HDR output.");
 
     return true;
 }
@@ -982,9 +983,10 @@ OutputShader::OutputShader(ID3D11DeviceContext* target) noexcept
 {
     if (!isSceneFloat() || !outputShader) return;
 
-    // The back buffer is R10G10B10A2, encoded here: in PQ while HDR output is on and the display shows
-    // HDR, sRGB otherwise.
-    const auto encoding = active() && shown == Output::Hdr10 ? Encoding::Pq : Encoding::Srgb;
+    // The 10-bit back buffer is encoded here: in PQ while HDR output is on and the display shows HDR,
+    // sRGB otherwise. Without it the game's 8-bit sRGB view takes the linear colour.
+    auto encoding = Encoding::SrgbView;
+    if (tenBitBackBuffer()) encoding = active() && shown == Output::Hdr10 ? Encoding::Pq : Encoding::Srgb;
 
     const OutputParameters parameters{paperWhiteNits, peakNitsFor(peakNits), encoding, 0};
     if (FAILED(write(target, outputBuffer.Get(), parameters))) return;

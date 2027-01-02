@@ -18,9 +18,9 @@
 // HUD. On a supported build the scene keeps its light until the grading, in SDR too while 16-bit color
 // precision is on (default), where the 8 bits showed as bands in smooth fog:
 //
-// - With the scene in float, the swap chain becomes R10G10B10A2 with flip model, so HDR output can turn
-//   on and off without making it again: in the HDR10 colour space (PQ, BT.2020) with HDR output, sRGB
-//   otherwise.
+// - With HDR output or HDR switching on, the swap chain becomes R10G10B10A2 with flip model, so HDR
+//   output can turn on and off without making it again: in the HDR10 colour space (PQ, BT.2020) with
+//   HDR output, sRGB otherwise. Plain SDR keeps the game's 8-bit swap chain.
 // - The scene target and its copy, which the renderer makes at known places, become 16-bit float.
 //   They hold sRGB-encoded colour, which 8-bit formats encode and decode in their _SRGB views; the
 //   float targets keep the encoded values, so a draw through such a view (the resolve) is encoded
@@ -63,8 +63,8 @@ void detach() noexcept;
 void configure(const Configuration& configuration) noexcept;
 
 // ---- Creation ----
-// The game's swap chain, before it is made or resized: R10G10B10A2 with flip model while the scene is
-// float, whether HDR output is on or not. Returns true when the description changed.
+// The game's swap chain, before it is made or resized: R10G10B10A2 with flip model while HDR output
+// or HDR switching is on. Returns true when the description changed.
 bool upgradeSwapChain(DXGI_FORMAT& format, DXGI_SWAP_EFFECT& effect, UINT& bufferCount) noexcept;
 // The swap chain was made R10G10B10A2 this session.
 bool tenBitBackBuffer() noexcept;

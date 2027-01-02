@@ -758,7 +758,7 @@ extern "C" __declspec(dllexport) bool AddonInit(HMODULE addon, HMODULE reshadeMo
     core::initialize(directory, isSupportedGameBuild());
     // The game makes its swap chain and targets next, so the float scene is decided now: HDR output,
     // 16-bit color precision, or HDR switching while the game runs needs it. Without it SDR is the
-    // game's own 8-bit scene.
+    // game's own 8-bit scene. Plain SDR keeps the game's 8-bit swap chain either way.
     if (isSupportedGameBuild())
     {
         const auto settings = core::currentSettings();
