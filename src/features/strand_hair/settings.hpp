@@ -9,7 +9,7 @@ struct StrandHair
 {
     bool on{true};
     // render.hpp's Softness
-    bool hasSoftLight{}; // Without a ray-traced effect alone
+    bool hasSoftLight{true}; // Without a ray-traced effect alone
     bool hasSoftStrands{true};
     bool isSeeThrough{true};
 

@@ -1283,7 +1283,7 @@ dividing by zero.
     keeps their readers on for them alone (`engine_scene::setActive` with `hairModels`, `gi_inputs::setActive` with `onlySkinned`), and
     `poseStrands` poses the hair before the frame's first list with main camera draws runs; with one, the kick does. Nothing of it needs
     Direct3D 12. The lamps then light the strands as the game lights any surface: only the ray-traced lights' pass knows hair.
-  - Three settings soften the strands (`render::Softness`). Soft light, off by default and without a ray-traced effect alone, shades
+  - Three settings soften the strands (`render::Softness`). Soft light, without a ray-traced effect alone, shades
     whole locks from the density where the hair hangs (`InLock` in `strands_vs.hlsl`) and gives side by side hairs one tone
     (`Shading::tones`). Soft strands blends each pixel along and across its strand before the upscaler (`strands_soften.cs.hlsl`),
     less the farther the head is, and the composite's sharpening leaves hair out. Fine, see-through hairs draws the strands again at
