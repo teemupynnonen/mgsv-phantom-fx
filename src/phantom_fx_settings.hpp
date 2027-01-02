@@ -192,6 +192,7 @@ struct Diagnostics
     bool lightBounces{true};  // The hits' bounce ray, the sky's or the cache's light after it
     bool lightHitLight{true}; // The light a hit's own surface and the game's lights give it
     TerrainView groundReliefView{}; // What the ground relief's ground shows in place of its colour
+    bool groundTessellation{};      // The sand's trail moves the terrain's mesh, in place of the parallax march
 };
 
 // Effects a cost measurement's step runs without (performance.hpp), while the settings, PhantomFX.ini

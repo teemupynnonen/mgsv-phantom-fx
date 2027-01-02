@@ -3,6 +3,7 @@
 ## Unreleased
 
 - **Turning on frame generation no longer crashes the game.** 2.1.1 could crash as soon as DLSS or FSR Frame Generation started, in SDR and HDR alike. Plain SDR also goes back to the game's 8-bit swap chain, as in 2.1.0; HDR output and **Switch without a restart** still use the 10-bit one.
+- **Snake now presses his own shape into the sand.** With **POM** on, the ground gives way under whatever part of him touches it: each boot as he walks, his knee when he crouches, and a furrow as wide as his body as he crawls. His horse leaves hoofprints. Only Afghanistan's rippled dune sand does this, and the game's flat footprints are hidden on that map while it is on.
 
 ## 2.1.1
 

@@ -31,7 +31,14 @@ Health health();
 // ---- On the game's threads ----
 // As the game creates a pixel shader, from its own code: the two the feature draws in place of.
 void pixelShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept;
+// And a vertex shader: the one the tessellated sand is drawn behind.
+void vertexShaderCreated(const void* code, std::size_t size, IUnknown* shader) noexcept;
+// A terrain draw into the depth alone: also drawn tessellated into the sand's own depth, which `draw` reads. Always false, as the
+// game draws its own too.
+bool drawDepth(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 // A terrain draw, drawn with the relief in the game's place; false to leave it to the game. The main view's draws write the
 // stones' shadow and occlusion beside the G-buffer (passes/relief_target.hpp).
 bool draw(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
+// Hides the game's flat footprints while the map has sand that keeps real ones.
+bool skipFootprint(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept;
 }

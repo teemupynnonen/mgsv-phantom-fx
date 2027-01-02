@@ -21,6 +21,7 @@ struct TerrainMap
 {
     const char* file;
     std::array<float, 3> worldScale, worldOffset;
+    std::uint32_t sandMaterials{}; // The dune sand that deforms: a bit for each of its materials in the atlas
 };
 
 std::span<const TerrainMap> knownMaps() noexcept;

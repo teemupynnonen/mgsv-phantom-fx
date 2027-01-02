@@ -13,7 +13,9 @@ namespace
 constexpr TerrainMap Maps[]{
     {.file = "afgh.dds",
         .worldScale = {8192.0f, 566.5686f, 8192.0f},
-        .worldOffset = {-4096.0f, 188.44354f, -4096.0f}},
+        .worldOffset = {-4096.0f, 188.44354f, -4096.0f},
+        // Its two rippled sands; the grit between them (2) keeps its shape.
+        .sandMaterials = 1u << 1 | 1u << 9},
     {.file = "mafr.dds",
         .worldScale = {8192.0f, 266.26337f, 8192.0f},
         .worldOffset = {-4096.0f, -32.023075f, -4096.0f}},
