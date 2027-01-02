@@ -763,11 +763,25 @@ uint NextLight(uint4 lights, uint from)
     return GI_MAX_LOCAL_LIGHTS;
 }
 
-// Its diffuse light at a surface of `normal`.
+// Whether the pixel whose rays go out is strand hair's. Its light passes make out by themselves how much hair the light comes
+// through (strand_density.hlsli), without the layers' grain: its rays pass hair as if it were not there.
+static bool g_IsFromStrands = false;
+
+bool IsStrandPixel(float4 packedNormal)
+{
+    return packedNormal.w < 1.0f / 6.0f;
+}
+
+bool IsFoliagePixel(float4 packedNormal)
+{
+    return packedNormal.w < 0.5f && !IsStrandPixel(packedNormal);
+}
+
+// Its diffuse light at a surface of `normal`; hair takes light from every side.
 float3 LocalLightAt(GILocalLight light, float3 world, float3 normal, out float3 toLight, out float lightDistance)
 {
     float3 reaching = LocalLightReaching(light, world, toLight, lightDistance);
-    float cosine = dot(normal, toLight);
+    float cosine = g_IsFromStrands ? 1.0f : dot(normal, toLight);
     return cosine > 0.0f ? reaching * cosine : 0.0f;
 }
 
@@ -922,6 +936,8 @@ bool IsHair(uint row)
 // A ray towards a light passing a layer of hair `distance` along it.
 void PassHair(float distance, inout float transmittance, inout float nearestHair)
 {
+    if (g_IsFromStrands) return;
+
     transmittance *= HairTransmittance;
     nearestHair = min(nearestHair, distance);
 }
@@ -1299,6 +1315,9 @@ PixelSurface PixelSurfaceAt(uint2 pixel, float3 position, float3 gbufferNormal)
     // moved, and it took a hull's wall behind the water by it, the water there lit as that wall (a debug case at
     // Mother Base, 2026-11-05). For the same reason the plane is no other pixel's surface (IsStandIn).
     if (IsSeaPixel(pixel)) return surface;
+
+    // A strand is its own point: the search took the skin behind it, or another strand (ShadowRayStart).
+    if (g_IsFromStrands) return surface;
 
     // Only the stretch around the depth's point: the game hides what comes between the camera and the player
     // (a bush the camera backs into) and the scene keeps it. Searched from the eye, the ray stopped on its

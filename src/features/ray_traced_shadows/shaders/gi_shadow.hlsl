@@ -106,6 +106,7 @@ void TraceSunShadows(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
 
     float3 normal, position;
     PrepareShadows(did, depth, packedNormal, normal, position);
+    g_IsFromStrands = IsStrandPixel(packedNormal);
     // The sun pass gives no sun at all to a pixel whose G-buffer normal faces away from the sun unless it is
     // translucent: its ray would change nothing there, so it takes the shadow a blocked ray gives, for the denoiser
     // too. Only pixels the pack knows to be opaque (alpha 1), and with a margin for the normals' 10 bits and the sun
@@ -162,6 +163,7 @@ void TraceSunShadowsMulti(uint2 gtid : SV_GroupThreadID, uint2 gid : SV_GroupID)
 
     float3 normal, position;
     PrepareShadows(did, depth, packedNormal, normal, position);
+    g_IsFromStrands = IsStrandPixel(packedNormal);
     float light = 1.0f;
     if (FacesAway(packedNormal, normal))
     {

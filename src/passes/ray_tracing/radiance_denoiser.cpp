@@ -342,6 +342,7 @@ void Denoiser::record(ID3D12GraphicsCommandList4& list, const nrd_common::Camera
         nrd::RELAX_MAX_HISTORY_FRAME_NUM);
     relax.diffuseMaxFastAccumulatedFrameNum = relax.specularMaxFastAccumulatedFrameNum;
     relax.diffuseMaxAccumulatedFrameNum = relax.specularMaxAccumulatedFrameNum;
+    relax.minMaterialForDiffuse = 0; // The strand hair apart from the rest (GI_LIGHT_STRAND_MATERIAL)
     relax.historyFixFrameNum = HistoryFixFrames;
     // A lamp a pixel picks and a reflection's sunlit hit make rare bright samples.
     relax.enableAntiFirefly = true;

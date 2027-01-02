@@ -29,11 +29,13 @@ void TraceLocalLightShadows(uint2 did : SV_DispatchThreadID)
     if (depth > 0.0f)
     {
         float3 position = DepthPosition(did, depth);
-        float3 normal = DecodeNormal(g_Normal.Load(int3(did, 0)));
+        float4 packedNormal = g_Normal.Load(int3(did, 0));
+        float3 normal = DecodeNormal(packedNormal);
+        g_IsFromStrands = IsStrandPixel(packedNormal);
         float3 toLight;
         float lightDistance;
         float total = 0.0f;
-        for (uint i = 0; i < g_Frame.localLightCount.x; ++i) total += luminance(LocalLightAt(FrameLight(i, true), position, normal, toLight, lightDistance));
+        for (uint i = 0; i < g_Frame.localLightCount.x && !g_IsFromStrands; ++i) total += luminance(LocalLightAt(FrameLight(i, true), position, normal, toLight, lightDistance));
 
         if (total > 0.0f)
         {
@@ -121,18 +123,21 @@ void FilterLocalLightShadows(uint2 did : SV_DispatchThreadID)
     if (depth > 0.0f)
     {
         float centreDepth = toLinearDepth(depth, g_Frame.nearFar.xy);
-        float3 centreNormal = DecodeNormal(g_Normal.Load(int3(did, 0)));
+        float4 centrePacked = g_Normal.Load(int3(did, 0));
+        float3 centreNormal = DecodeNormal(centrePacked);
         float sum = 0.0f, weights = 0.0f, widest = 0.0f;
-        for (int y = -1; y <= 1; ++y)
+        // The strands' share is 1 (strand_lamps.hlsl has their shadows): not to spread over the skin beside them.
+        for (int y = -1; y <= 1 && !IsStrandPixel(centrePacked); ++y)
             for (int x = -1; x <= 1; ++x)
             {
                 int2 pixel = clamp(int2(did) + int2(x, y) * step, 0, int2(g_Frame.dimensions.xy) - 1);
                 float neighbourDepth = g_Depth.Load(int3(pixel, 0));
-                if (neighbourDepth <= 0.0f) continue;
+                float4 neighbourPacked = g_Normal.Load(int3(pixel, 0));
+                if (neighbourDepth <= 0.0f || IsStrandPixel(neighbourPacked)) continue;
 
                 float2 value = pass == 1 ? g_LocalShadowFirst[pixel] : g_LocalShadowRays[pixel];
                 float surface = exp(-abs(toLinearDepth(neighbourDepth, g_Frame.nearFar.xy) - centreDepth) / (0.02f * centreDepth + 0.01f));
-                surface *= pow(saturate(dot(centreNormal, DecodeNormal(g_Normal.Load(int3(pixel, 0))))), 8.0f);
+                surface *= pow(saturate(dot(centreNormal, DecodeNormal(neighbourPacked))), 8.0f);
                 if (surface > 0.25f) widest = max(widest, value.y);
 
                 float weight = (x == 0 ? 0.5f : 0.25f) * (y == 0 ? 0.5f : 0.25f) * surface;

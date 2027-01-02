@@ -40,6 +40,7 @@ enum class Pass : std::size_t
     SsgiPrefilter, SsgiGather, SsgiAccumulate, SsgiFilter, SsgiResolve,
     FogPass, SkyTables, FogShadow, FogScattering, FogIntegration, Sky,
     SeaWaves, SeaSurface, WaterCaustics, TerrainParallax, ModelParallax, CloudShadow, Clouds,
+    StrandDensity, StrandHair, StrandVelocity,
     GiInputs, GiProbeLight, GiCombine, GiWait, LocalLights, AddDirectLighting, AddReflections,
 
     // On Direct3D 12

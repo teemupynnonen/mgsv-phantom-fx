@@ -18,6 +18,7 @@
 #include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/model_parallax/model_parallax.hpp"
 #include "features/water_caustics/water_caustics.hpp"
+#include "features/strand_hair/render.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/volumetric_fog/atmosphere.hpp"
@@ -396,6 +397,14 @@ fxui::Budget budget(Settings& wanted, const performance::Costs& costs)
             group->state = reports[Effect::DirectLighting].state;
             group->message = reports[Effect::DirectLighting].message;
         }
+    }
+
+    if constexpr (DevTools)
+    {
+        const auto hairFeature = infoOf<StrandHair>();
+        auto [state, message] = reportOf(Effect::Count, !wanted.strandHair.on ? EffectState::Off : !core::enhancementsOn() ? EffectState::Held : EffectState::Running, strand_hair::render::health());
+        add({.id = hairFeature.menuId, .name = hairFeature.name, .section = at(hairFeature.section), .state = state, .toggle = &wanted.strandHair.on, .message = std::move(message)},
+            {{Pass::StrandHair, "Strands into the G-buffer"}, {Pass::StrandDensity, "How dense they are, for light and shadow"}, {Pass::StrandVelocity, "Motion vectors"}});
     }
 
     const auto hdrFeature = infoOf<Hdr>();

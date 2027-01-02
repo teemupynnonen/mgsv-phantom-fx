@@ -224,7 +224,7 @@ This produces `build/release/PhantomFX-<version>.zip` and its `.sha256` checksum
 | `amd_fidelityfx_loader_dx12.dll`, `amd_fidelityfx_upscaler_dx12.dll`, `amd_fidelityfx_framegeneration_dx12.dll` | AMD FSR upscaling and frame generation |
 | `libxess.dll` | Intel XeSS upscaling |
 | `PhantomFX/README.md`, `CHANGELOG.md`, `LICENSE` | Player documentation and the add-on's license |
-| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, Intel XeSS SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Unreal Engine's sky atmosphere, Microsoft Agility SDK |
+| `PhantomFX/*-LICENSE.txt` | NVIDIA DLSS, NVIDIA Streamline, NVIDIA NRD (the global illumination's and the sun's shadows' denoiser), NVIDIA SHaRC (the global illumination's light cache), AMD FSR SDK, Intel XeSS SDK, MinHook, ReShade, Dear ImGui, nlohmann/json (the material rules), AMD FidelityFX (RCAS), Bend Studio (screen-space shadows), three-gtvbao and Intel XeGTAO (GTVBAO), AMD Capsaicin (global illumination), SSRT3 (GTVBAO's sectors), RenoDX, Jolt Physics (strand hair), Unreal Engine's sky atmosphere, Microsoft Agility SDK |
 
 CPack packages only the `addon` component, so SDK headers, static libraries, tests, debug symbols
 and local settings are left out. ReShade is installed separately by the player.
@@ -293,7 +293,7 @@ what draws it, when that is the feature's own.
 | `lamp_soft_shadows/` | `lamp_soft_shadows.*`: the replacement shaders a point or spot light with a shadow map lights with, and their options. `shaders/point_light.ps.hlsl`, `shaders/spot_light.ps.hlsl`: the game's `SSLighting2_Point` and `SSLighting2_Spot` rebuilt, with the light's shadow map filtered by contact-hardening soft shadows |
 | `contact_shadows/` | Settings only: one switch for the sun's and the lamps' contact shadows, and the contrast, reach, thickness and fade of their trace (`passes/contact_shadow_trace.*`) |
 | `ray_traced_shadows/` | `gi_shadow.*`: the sun's shadow rays and NVIDIA NRD's sigma shadow denoiser on Direct3D 12. `shadow_denoiser.*`: NRD's `SIGMA_SHADOW` denoiser without NRI. `shaders/gi_shadow.hlsl`: the rays, their denoiser inputs and the output's unpacking |
-| `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces") |
+| `ray_traced_lights/` | `local_lights.*`: the game's point and spot light draws kept for their stencil, their light drawn again at the sun pass's list with specular and the rays' shadow (see "Ray-traced lights"). `light_choice.*`: which lights a kick gives the rays (each light's reach, the light cap) and each light as the rays take it. `lamp_shadow_rays.*`, `shaders/light_shadows.hlsl`: the lamps' shadow rays and filter, a trace (see "What a kick traces"). `strand_lamp_rays.*`, `shaders/strand_lamps.hlsl`: which lamps reach the strand hair, another; `shaders/light_strands.ps.hlsl`: their light on it |
 | `global_illumination/` | `river_light.*`: a river's own light under the global illumination. `gi_light.*`, `shaders/gi_light.hlsl`: the light on Direct3D 12, its rays, the denoiser's inputs and the render size (see "Global illumination"); their hits' light and the hash grid cache in `passes/ray_tracing/shaders/gi_hit_light.hlsli`. `gi_denoiser.*`: NVIDIA NRD's RELAX denoiser without NRI. `gi_lighting.*`: the game's sky and sun in the light's terms. `light_combine.*`: the traced light in place of the game's probe light at the resolve |
 | `ray_traced_reflections/` | `settings.*`: the **Reflections** switch and its strength, rays, quality and steady rough reflections. `reflections.*`: the traced reflections added at the resolve and blended as the game blends its own (see "Ray-traced reflections"). `shaders/add_reflections.cs.hlsl`, `shaders/reflection_blend.ps.hlsl`, `shaders/reconstruction_guides.cs.hlsl`, `shaders/sky_to_ray_units.cs.hlsl`, `shaders/reflections.hlsl`: those draws. `reflection_rays.*`, `shaders/reflection_denoise.hlsl`: its passes on Direct3D 12, with their packing for `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off. `forward_surfaces.*`, `glass.*`, `water.*`, `shaders/glass_surface.ps.hlsl`, `shaders/glass_surface_color.ps.hlsl`, `shaders/mirror_surface.ps.hlsl`, `shaders/water_surface.ps.hlsl` (and its variants), `shaders/surfaces_composite.ps.hlsl`, `shaders/surface_output.hlsli`: the forward surfaces, their surfaces drawn beside the game's and what they reflect added over the scene (see "Forward surfaces: rivers, liquids and glass"), with or without Ray Reconstruction. `sky_capture.*`: the game's sky drawn again for the rays |
 | `direct_lighting/` | `settings.*`: Traced light's settings under **Sun and lamp light**, lamp rays and self-lit surfaces. `direct_lighting.*`: the lamps' light added at the draw point and the masks' atlas (see "Ray-traced reflections and direct lighting"). `shaders/add_lamp_light.ps.hlsl`, `shaders/mask_copy.cs.hlsl`: those draws. `lamp_rays.*`: its passes on Direct3D 12. `shaders/direct_light.hlsl`: the point and spot lights, and their light back from `passes/ray_tracing/radiance_denoiser.*` when DLSS Ray Reconstruction is off |
@@ -315,7 +315,7 @@ what draws it, when that is the feature's own.
 | File | Purpose |
 | --- | --- |
 | `src/passes/velocity_request.hpp` | An effect's request for the engine's velocity passes (SSGI's temporal accumulation); the motion blur hook reads it and sets the engine's flag |
-| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in; it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
+| `src/passes/sun_light_pass.*` | The game's sun light pass drawn with replacement shaders, with soft shadows, the sun's contact shadows, the ray-traced shadow and the ground relief's stones' shadow composed in, and the strand hair lit as hair (`src/features/strand_hair/shaders/strand_light.hlsli`); it also notes the sun's direction for the ground relief. `src/passes/shaders/sun_light*.ps.hlsl`: the game's sun light shaders rebuilt with them |
 | `src/passes/local_light_pass.*` | The game's point and spot light draws, with the lamps' contact shadows and soft shadows composed in: the marking and lighting draws |
 | `src/passes/contact_shadow_trace.*` | Bend Studio's screen-space shadow trace, for the sun's and the lamps' contact shadows. `src/passes/shaders/contact_shadow_trace.cs.hlsl`: Bend's trace ported to FXC |
 | `third_party/bend_sss/bend_sss_cpu.h` | Bend Studio's dispatch layout, unchanged (Apache License 2.0) |
@@ -1240,6 +1240,57 @@ only inside its pixel shader.
 The normal decode adds `1e-7` inside its `rsqrt`, which the disassembly prints as `0.000000`;
 `fxc /dumpbin /Lx` shows every literal in hex. It keeps a normal that faces the camera exactly from
 dividing by zero.
+
+- **Strand hair** (`src/features/strand_hair`, dev builds). The game's light has no notion of a hair, so the strands' G-buffer draw
+  fills a fourth target with each pixel's strand (its way, its colour, its depth; `shaders/strand_record.hlsli`), and the replacement
+  sun shaders light the pixels whose depth still is the strand's as hair (`shaders/strand_light.hlsli`): the shine off its
+  surface, the light through it and the light off its far side go to the specular target, which the albedo does not multiply, and
+  the light handed from hair to hair to the diffuse one.
+  - The hair of the top does not follow the cards, which are patches that each start somewhere else. Each of its strands grows from a
+    place of its own on the scalp (`growAt`), runs from a parting back to the tie (`Parting` in `comb.hpp`), and then `scruff` breaks
+    it up into pointed locks of uneven length. Over it lie locks traced on the game's own cards (`takeOverlay`), which end short of the
+    tie and stand off at their tips. Starts show at the hairline and the parting only; the rest lies under longer hair.
+  - The thin locks before his ears and over their front edge are the cards' own, picked by where they end (`takeEnding`). They are added
+    after `leaveOutAstray`, which takes out all other hair that crosses an ear.
+  - The eyepatch's straps lie on the scalp in the game's model, so strands bury them. `layStrap` finds their lines in the mesh, and where
+    the game's hair leaves one to be seen (`SnakeStrapShown`) lays a strap woven from threads as high as half the hair there stands,
+    with the hair pressed in under it, but for a few locks. The
+    threads are drawn as the beard is: they shine as a surface, and go with the head.
+  - How much hair the light comes through is measured, not traced: each frame that draws the strands adds them up into a 4 mm grid of
+    their density about the head (`shaders/strands_density.cs.hlsl`), and a light sums it on the way to itself
+    (`shaders/strand_density.hlsli`). The shadow rays halved the light at each ribbon met, one ray a pixel, which left grain in a
+    ponytail lit from behind; from a strand's pixel (the pack's normal alpha 0) they now pass hair and stop at the rest.
+  - The lamps light the strands so too (`light_strands.ps.hlsl`), before the game's shader, and leave it none of their light there;
+    with traced light, which skips the strands' pixels, they are drawn again on the strands alone. Each lamp has its own shadow on
+    them, a bit a pixel (`strand_lamps.hlsl`): by the lamps' one share, a lamp behind the head shone through it onto the beard.
+    The strands' shadow rays leave from the strand itself (`ShadowRayStart`), and a beard's hairs take no light through the face
+    they lie on (`HairOffSkin`). The
+    lamps with ray-traced lights and traced light off, beams and the sky still light the strands from the G-buffer, as the cards.
+  - They are drawn once. The game's velocity draw would draw them all again, so it is one quad instead, about the hair's box
+    (`shaders/strands_velocity_ps.hlsl`): it works each pixel's motion out from the depth and the sway the G-buffer draw left in the
+    record. The G-buffer draw cannot store the motion itself, as the game sets the last frame's matrices for its velocity draws alone.
+    Checked against drawing them again in the same frame, the head shaken and the camera turned: 98.9% of the pixels within one step
+    of 255, 3 at most.
+  - Their ribbons have corners only where a hair bends (`stations.*`), in four levels by how wide a pixel is at the head, two indices
+    a station; the hairs never kept far away are not in the index buffer.
+  - The simulation steps by the game's own time (`game_loop::seconds`), so the hair stands still through a pause and slows down in slow
+    motion; it takes whole steps of 1/360 s and keeps the rest for the next frame (`takeTime`).
+  - Without a ray-traced effect the hair still needs Snake's models, his bones as drawn and the main camera. `ray_tracing::present` then
+    keeps their readers on for them alone (`engine_scene::setActive` with `hairModels`, `gi_inputs::setActive` with `onlySkinned`), and
+    `poseStrands` poses the hair before the frame's first list with main camera draws runs; with one, the kick does. Nothing of it needs
+    Direct3D 12. The lamps then light the strands as the game lights any surface: only the ray-traced lights' pass knows hair.
+  - The ponytail's guides share most of their swing (`Sway::together`), and hair keeps its length as it swings (`Guides::follow`): each
+    on its own, they splayed and crumpled the ponytail at a run.
+  - The game poses Snake less often than it draws: his head stands still for a step or two, then jumps. `FeltHead` evens its way out and
+    limits how fast the hair feels it rise or drop; before, a crouch threw the ponytail up and down by 50 degrees from step to step.
+  - Colliders (`body.cpp`): the body that stands where the head does, whatever Snake wears, gives one convex shape per bone from its
+    points near the neck; they are made anew when the clothes change. The guides collide with them in Jolt, and every loose hair is
+    pushed out of them after (`Simulation::pushOut`), as hair over the nape follows its guides only in part. The shapes stand about 5 mm
+    off the clothes, so hair may sink that far (`hairRadius`). `strand_hair` reports how many points they pushed.
+    The game poses the head before the body, so a reading often has them a pose apart, in some sessions more than in others: in a
+    crouch the shoulders then struck the ponytail from 13 cm off. `HeadLink` hangs them under the hair's head by the body's own head bone.
+  - Cost on an Intel Core Ultra X7 358H's graphics at 1440x810, with the head 0.4, 2.5 and 6 m away (2026-12-30): 6.2, 1.9 and
+    1.4 ms, from 37.9, 15.6 and 7.1. perf files name the passes `StrandDensity`, `StrandHair` and `StrandVelocity`.
 
 ### Sun movement
 
@@ -3590,7 +3641,7 @@ denoiser (see "Ray Reconstruction").
   -0.05) on a pixel without translucency, which the sun pass leaves without sun whatever its shadow: it takes a blocked
   ray's shadow, for the denoiser too. Not without them: the sun passes with the sky reflection light that
   by the same shadow. The G-buffer pack marks those pixels in the normals' alpha (1; 2/3 where the specular
-  target's translucency is set, on the sea, or without that target; 1/3 on foliage).
+  target's translucency is set, on the sea, or without that target; 1/3 on foliage; 0 on the strand hair).
 - **Which faces cast** (`StopsShadowRay`, 2026-10-26). The game draws its shadow maps with front faces
   culled (1,227 of 1,267 shadow map draws in a capture of the prologue's hospital; the main view culls
   back faces), so an opaque surface casts from its back alone, as the light sees it. Rays towards the
@@ -4955,6 +5006,8 @@ and then on `GrCamera`'s position led to the camera selector.
   active requests into `[manager + 8]`. Game time (`0x816A0`, on the time object
   `[0x2B641C8] + 0x228`) steps by zero while any bit is set, and 107 call sites test bits of their
   own. One session had eight requests, most of them `0x7FFFFFFE`: every bit but bit 0.
+  The time object holds the last step at `+8`, its scale at `+0xC` (0.05 in the high speed camera's slow motion) and the sum of
+  step x scale in seconds, a double, at `+0x100` (read in game 2026-12-30: it stood still through a freeze and kept real speed otherwise).
 - **Weather.** The `WeatherManager` update (`0x537DD0`, on the game thread) returns early under bit 8
   (test at `0x537FBF`): the sky then keeps its weather and time, and the weather menu's changes
   never show. Bit 9 only stops the clock (and is passed on to the requests' update). Besides it,

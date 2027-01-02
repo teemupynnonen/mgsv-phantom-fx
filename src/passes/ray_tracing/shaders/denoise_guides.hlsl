@@ -31,6 +31,7 @@ void PrepareDenoiseGuides(uint2 did : SV_DispatchThreadID)
     if (ObjectMotion(int2(did), moved)) motion = JitterUv(g_Frame.jitter.xy) - moved / g_Frame.dimensions.xy;
 
     g_DenoiseMotion[did] = float4(motion, previousViewZ - viewZ, 0.0f);
-    g_DenoiseNormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(normalize(guide.xyz), saturate(guide.w), 0.0f);
+    float material = IsStrandPixel(g_Normal.Load(int3(did, 0))) ? GI_LIGHT_STRAND_MATERIAL : 0.0f;
+    g_DenoiseNormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(normalize(guide.xyz), saturate(guide.w), material);
     g_DenoiseViewZ[did] = viewZ;
 }

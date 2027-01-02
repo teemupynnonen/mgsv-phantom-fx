@@ -174,6 +174,7 @@ struct Model
     std::vector<ModelPart> parts;
     std::uint32_t bones{}; // 0: rigid, placed as a whole (ModelInstance); else posed (CharacterInstance)
     std::vector<DroppedMesh> dropped;
+    bool isReplacing{}; // Takes the place of the model of its hash the scene holds, with the same textures
 };
 
 // One placement of a model, by its hash, and its mesh groups (ModelPart::group, the first 64) the game

@@ -219,7 +219,7 @@ void PrepareGuides(uint2 did : SV_DispatchThreadID)
         }
     }
 
-    bool foliage = packedNormal.w < 0.5f;
+    bool foliage = IsFoliagePixel(packedNormal);
     CountDiagnostic(GI_COUNTER_FOLIAGE, foliage);
     g_Light_ViewZ[did] = viewZ;
     g_Light_NormalRoughness[did] = NRD_FrontEnd_PackNormalAndRoughness(DecodeNormal(packedNormal), 1.0f, foliage ? GI_LIGHT_FOLIAGE_MATERIAL : 0.0f);
@@ -294,7 +294,7 @@ void TraceLight(uint2 did : SV_DispatchThreadID)
     uint rays = clamp(g_Frame.lightRays.x, 1u, 4u);
     // Foliage (the normals' alpha under a half, PrepareGuides) takes twice: swaying and thin, it restarts its
     // denoiser history every few frames, so its light is mostly the frame's rays; shaded grass boiled (2026-10-25).
-    if (g_Normal.Load(int3(pixel, 0)).w < 0.5f) rays *= 2u;
+    if (IsFoliagePixel(g_Normal.Load(int3(pixel, 0)))) rays *= 2u;
     float3 total = 0.0f, weightedDirection = 0.0f, firstDirection = 0.0f;
     float totalLuminance = 0.0f, totalDistance = 0.0f;
     uint lightIndex = did.x + did.y * LightSize().x;
@@ -591,7 +591,7 @@ float3 RememberFoliageLight(uint2 lightPixel, float3 radiance)
     uint2 pixel = RenderPixelOf(lightPixel);
     float depth = g_Depth.Load(int3(pixel, 0));
     float4 packedNormal = g_Normal.Load(int3(pixel, 0));
-    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f || packedNormal.w >= 0.5f) return radiance;
+    if (depth <= 0.0f || dot(packedNormal.xyz, packedNormal.xyz) == 0.0f || !IsFoliagePixel(packedNormal)) return radiance;
 
     Random random = MakeRandom(lightPixel.x + lightPixel.y * LightSize().x + g_Frame.lightLayout.z, g_FrameIndex);
     float3 jitter = float3(random.rand2(), random.rand()) - 0.5f;

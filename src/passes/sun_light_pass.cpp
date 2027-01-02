@@ -6,6 +6,7 @@
 #include "d3d11_helpers.hpp"
 #include "dev/game_shadow.hpp"
 #include "dev_tools.hpp"
+#include "features/strand_hair/render.hpp"
 #include "features/upscaling/upscaler.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "passes/relief_target.hpp"
@@ -40,13 +41,15 @@ constexpr UINT DepthSlot = 2;             // t2 of the light passes
 constexpr UINT RayTracedSlot = 6;         // t6 of the replacement shaders
 constexpr UINT ContactShadowSlot = 7;     // t7 of the replacement shaders
 constexpr UINT ReliefShadowSlot = 13;     // t13 of the replacement shaders
+constexpr UINT StrandHairSlot = 14;       // t14 of the replacement shaders
+constexpr UINT StrandDensitySlot = 16;    // t16 and t17 of the replacement shaders
 constexpr UINT OptionsSlot = 6;           // b6 of the replacement shaders
 constexpr std::uint32_t PatternTurns = 64; // Frames before the soft shadows' samples repeat
 
 // cSunShadows (b6) of the replacement shaders.
 struct ShaderOptions
 {
-    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, reliefShadow, padding;
+    float soft, sunTangent, frame, screenSpace, rayTraced, ownCloudShadow, reliefShadow, strandHair;
 };
 static_assert(sizeof(ShaderOptions) % 16 == 0);
 
@@ -68,7 +71,9 @@ struct Composition
     // carries the sun's direction to them.
     bool reliefShadows{};
 
-    bool any() const { return softShadows || contactShadows || rayTracedShadows || isDirectLighting || isReflecting || sea || reliefShadows; }
+    bool strandHair{}; // The strands take the sun as hair does
+
+    bool any() const { return strandHair || softShadows || contactShadows || rayTracedShadows || isDirectLighting || isReflecting || sea || reliefShadows; }
 };
 
 FrameLatch<Composition> latch;
@@ -194,14 +199,14 @@ void reloadShadersIfSaved()
 
 // Writes the replacement shaders' options on `context`; call with resourceMutex held. With the
 // ray-traced shadow, the shadow map's part is always soft.
-void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow)
+void writeOptions(ID3D11DeviceContext* context, const Composition& composition, bool hasContactShadow, bool rayTraced, bool hasReliefShadow, bool hasStrandHair)
 {
     constexpr float DegreesToRadians = 3.14159265f / 180;
     const ShaderOptions values{composition.softShadows || rayTraced ? 1.0f : 0.0f, std::tan(composition.sun.diameterDegrees * 0.5f * DegreesToRadians),
         turnPattern.load(std::memory_order_relaxed) ? static_cast<float>(frame.load(std::memory_order_relaxed) % PatternTurns) : 0.0f,
         hasContactShadow ? 1.0f : 0.0f, rayTraced ? 1.0f : 0.0f,
         // The rays trace the add-on's clouds' shadow (clouds::shadowTexture) into theirs: the game's cloud texture would shade twice.
-        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, {}};
+        rayTraced && clouds::shadowTexture() ? 1.0f : 0.0f, hasReliefShadow ? 1.0f : 0.0f, hasStrandHair ? 1.0f : 0.0f};
     check(write(context, optionsBuffer.Get(), values), "Writing the sun shadow options");
 }
 
@@ -258,9 +263,17 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
         if (reliefShadow) logOnce("Shadows: the sun pass takes the ground relief's stones' shadow.");
     }
 
+    strand_hair::render::Drawn strandHair;
+    if (composition.strandHair && depth && viewportFillsTarget(context))
+    {
+        const auto size = contact_shadow_trace::depthSize(depth.Get());
+        strandHair = strand_hair::render::drawn(static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
+        if (strandHair) logOnce("Strand hair: the sun pass lights the strands as hair.");
+    }
+
     // Beyond the shadow range there is no shadow map to soften; the sea's sparkles reach past it.
     if (!composition.contactShadows && !(composition.softShadows && sun.isShadowMapped) && !rayTraced && !isDirectLightingPass && !composition.sea
-        && !reliefShadow && !leavesSkyOut)
+        && !reliefShadow && !strandHair && !leavesSkyOut)
         return false;
 
     const auto scene = constant_capture::pixelShaderReads<game_constants::SceneConstants>(context);
@@ -286,12 +299,15 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     // The rays' shadow alone, unless the shadow map's joins it: everything lit as beyond the shadow range.
     if (rayTraced && !composition.rayTraced.withGameShadows) isShadowMapped = false;
 
-    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
-    ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView;
+    writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
+    ComPtr<ID3D11ShaderResourceView> gameView, gameRayTracedView, gameReliefView, gameStrandView;
     ComPtr<ID3D11Buffer> gameOptions;
     context->PSGetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
     context->PSGetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
     context->PSGetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
+    context->PSGetShaderResources(StrandHairSlot, 1, gameStrandView.GetAddressOf());
+    std::array<ID3D11ShaderResourceView*, 2> gameDensity{}, strandDensity{strandHair.density.Get(), strandHair.fromView.Get()};
+    context->PSGetShaderResources(StrandDensitySlot, 2, gameDensity.data());
     context->PSGetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     // While direct lighting's rays have no shadow yet, the game's pass draws in its place.
     const bool reflectsSky = sun.reflectsSky && !leavesSkyOut;
@@ -300,6 +316,8 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShaderResources(ContactShadowSlot, 1, &contactShadow);
     context->PSSetShaderResources(RayTracedSlot, 1, &rayTraced);
     context->PSSetShaderResources(ReliefShadowSlot, 1, reliefShadow.GetAddressOf());
+    context->PSSetShaderResources(StrandHairSlot, 1, strandHair.record.GetAddressOf());
+    context->PSSetShaderResources(StrandDensitySlot, 2, strandDensity.data());
     context->PSSetConstantBuffers(OptionsSlot, 1, optionsBuffer.GetAddressOf());
     if constexpr (DevTools)
     {
@@ -310,7 +328,7 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
                 game_shadow::draw(device.Get(), context, call, static_cast<UINT>(size[0]), static_cast<UINT>(size[1]));
 
             context->PSSetShader(replacements[replacement].Get(), nullptr, 0);
-            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr);
+            writeOptions(context, composition, contactShadow != nullptr, rayTraced != nullptr, reliefShadow != nullptr, static_cast<bool>(strandHair));
         }
     }
 
@@ -321,6 +339,10 @@ bool drawSun(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, co
     context->PSSetShaderResources(ContactShadowSlot, 1, gameView.GetAddressOf());
     context->PSSetShaderResources(RayTracedSlot, 1, gameRayTracedView.GetAddressOf());
     context->PSSetShaderResources(ReliefShadowSlot, 1, gameReliefView.GetAddressOf());
+    context->PSSetShaderResources(StrandHairSlot, 1, gameStrandView.GetAddressOf());
+    context->PSSetShaderResources(StrandDensitySlot, 2, gameDensity.data());
+    for (auto* view : gameDensity)
+        if (view) view->Release();
     context->PSSetConstantBuffers(OptionsSlot, 1, gameOptions.GetAddressOf());
     if (composition.softShadows) logOnce("Shadows: the sun pass draws with soft shadows.");
     if (rayTraced) logOnce("Shadows: the sun pass draws with ray-traced shadows.");
@@ -372,6 +394,7 @@ void configure(const Configuration& configuration) noexcept
         .onlyContactShadows = configuration.diagnostics.onlyScreenSpaceShadows,
         .sea = configuration.effects.runs(Effect::Sea),
         .reliefShadows = configuration.effects.runs(Effect::TerrainParallax) || configuration.effects.runs(Effect::ModelParallax),
+        .strandHair = configuration.settings.strandHair.on && configuration.areEnhancementsOn,
     };
 
     latch.set(composition);

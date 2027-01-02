@@ -13,6 +13,7 @@
 #include <MinHook.h>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <shared_mutex>
@@ -115,6 +116,20 @@ std::string hook() noexcept
             + "); Reflex marks frames at the present and the weather and character menus are unavailable.";
 
     return "The game loop is hooked, for Reflex and the weather and character menus.";
+}
+
+double seconds() noexcept
+{
+    // The step function's (0x816A0) store of the sum of its steps, each times the time's scale: movsd [rdi + 0x100], xmm0.
+    constexpr unsigned char SumCode[]{0xF2, 0x0F, 0x11, 0x87, 0x00, 0x01, 0x00, 0x00};
+    constexpr std::uintptr_t SumCodeRva = 0x817F7, OwnerRva = 0x2B641C8;
+    constexpr std::size_t TimeOffset = 0x228, SumOffset = 0x100;
+    static const bool isKnown = isSupportedGameBuild() && !std::memcmp(game_code::image() + SumCodeRva, SumCode, sizeof(SumCode));
+    if (isKnown)
+        if (const auto* owner = *reinterpret_cast<const std::uint8_t* const volatile*>(game_code::image() + OwnerRva))
+            return *reinterpret_cast<const volatile double*>(owner + TimeOffset + SumOffset);
+
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
 }
 
 std::uint32_t currentFrame() noexcept

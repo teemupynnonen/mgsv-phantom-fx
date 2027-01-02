@@ -10,6 +10,7 @@
 #include "dev_tools.hpp"
 #if PHANTOM_FX_DEV_TOOLS
 #include "dev/sprite_record.hpp"
+#include "features/strand_hair/capture.hpp"
 #endif
 #include "features/global_illumination/gi_lighting.hpp"
 #include "features/direct_lighting/lamp_rays.hpp"
@@ -21,6 +22,7 @@
 #include "features/ray_traced_lights/lamp_shadow_rays.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
+#include "features/strand_hair/render.hpp"
 #include "frame_latch.hpp"
 #include "game_constants.hpp"
 #include "log.hpp"
@@ -106,7 +108,7 @@ struct PackParameters
 {
     float view[3][4];
     std::uint32_t width, height, hasAlbedo, hasSpecular;
-    std::uint32_t hasSea, padding[3];
+    std::uint32_t hasSea, hasStrands, padding[2];
 };
 
 struct GuideParameters
@@ -174,11 +176,14 @@ struct Notes
 using SharedTexture = ComputeTexture;
 
 FrameLatch<Options> latch;
+// `posing`: without it, the strand hair alone is posed each frame (poseStrands).
 // The scene runs (for the light, the shadows or the point and spot lights), the light runs, the sun's
 // shadows run, the point and spot lights' shadows run.
-std::atomic<bool> enabled{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, reflectingFrame{}, failed{};
+std::atomic<bool> enabled{}, posing{}, lighting{}, shadowing{}, localShadowing{}, asksDirectLighting{}, reflectingFrame{}, failed{};
 
 CommandListNotes<Notes> notes;
+std::atomic<bool> wantsStrands{};
+bool arePosed{}; // This frame's strands, with executionMutex
 
 // ---- The immediate context's side, guarded by executionMutex ----
 std::mutex executionMutex;
@@ -319,18 +324,20 @@ void pack(ID3D11ShaderResourceView* depth, const SceneConstants& scene)
     parameters.hasSpecular = specular != nullptr;
     const auto seaDepth = sea::surfaceDepth(width, height);
     parameters.hasSea = seaDepth != nullptr;
+    const auto strands = strand_hair::render::drawn(width, height);
+    parameters.hasStrands = strands ? 1 : 0;
     check(write(immediate.Get(), packParameters.Get(), parameters), "Writing the G-buffer pack's constants");
 
-    ID3D11ShaderResourceView* inputs[]{depth, normals.Get(), hasAlbedo ? albedo.Get() : nullptr, specular.Get(), seaDepth.Get()};
+    ID3D11ShaderResourceView* inputs[]{depth, normals.Get(), hasAlbedo ? albedo.Get() : nullptr, specular.Get(), seaDepth.Get(), strands.record.Get()};
     ID3D11UnorderedAccessView* outputs[]{depthOut.access.Get(), normalOut.access.Get(), albedoOut.access.Get()};
     immediate->CSSetShader(packShader.Get(), nullptr, 0);
     immediate->CSSetConstantBuffers(0, 1, packParameters.GetAddressOf());
-    immediate->CSSetShaderResources(0, 5, inputs);
+    immediate->CSSetShaderResources(0, 6, inputs);
     immediate->CSSetUnorderedAccessViews(0, 3, outputs, nullptr);
     immediate->Dispatch(groups(width), groups(height), 1);
-    ID3D11ShaderResourceView* noInputs[5]{};
+    ID3D11ShaderResourceView* noInputs[6]{};
     ID3D11UnorderedAccessView* noOutputs[3]{};
-    immediate->CSSetShaderResources(0, 5, noInputs);
+    immediate->CSSetShaderResources(0, 6, noInputs);
     immediate->CSSetUnorderedAccessViews(0, 3, noOutputs, nullptr);
     immediate->CSSetShader(nullptr, nullptr, 0);
 }
@@ -762,6 +769,10 @@ void kick(ID3D11ShaderResourceView* depth, const Options& options)
     endStep(ModelsStep);
     gi_textures::update(device.Get(), immediate.Get(), frame.newTextures);
     endStep(TexturesStep);
+#if PHANTOM_FX_DEV_TOOLS
+    strand_hair::capture::observe(engineScene.newModels, device.Get(), immediate.Get());
+    strand_hair::capture::tick(immediate.Get(), *sceneCamera, engineScene.characters);
+#endif
     if (const auto terrain = engine_scene::takeTerrain()) copyTerrain(*terrain, frame);
     if (const auto source = gi_inputs::patchMeshSource()) readPatchMesh(*source);
     for (const auto& drawn : gi_inputs::takeDrawnPatches(*sceneCamera))
@@ -966,7 +977,7 @@ void attach(ID3D11Device* gameDevice, ID3D11DeviceContext* gameImmediate) noexce
 
 void detach() noexcept
 {
-    enabled = false;
+    enabled = posing = false;
     reflectingFrame = false;
     gi_inputs::setActive(false);
     engine_scene::setActive(false);
@@ -1025,6 +1036,7 @@ void configure(const Configuration& configuration) noexcept
 {
     const auto& settings = configuration.settings;
     const auto& diagnostics = configuration.diagnostics;
+    if constexpr (DevTools) wantsStrands = settings.strandHair.on && configuration.areEnhancementsOn && configuration.supportedBuild;
     const Options options{
         .asked = kick_traces::askedBy(configuration),
         .withShadowMap = settings.rayTracedShadows.withGameShadows,
@@ -1083,12 +1095,13 @@ void vertexShaderBound(ID3D11DeviceContext* context, game_shaders::VertexShader 
 
 void note(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call, game_shaders::DrawnShader& shader) noexcept
 {
-    if (!enabled.load(std::memory_order_relaxed)) return;
+    const bool isOn = enabled.load(std::memory_order_relaxed);
     if (call.indexed)
     {
-        gi_inputs::drawIndexed(context, call);
+        if (isOn || posing.load(std::memory_order_relaxed)) gi_inputs::drawIndexed(context, call);
         return;
     }
+    if (!isOn) return;
 
     if (call.count != 3 || call.instances != 1) return;
 
@@ -1448,8 +1461,42 @@ void forget(std::uint64_t contextOrList) noexcept
     notes.forget(contextOrList);
 }
 
+#if PHANTOM_FX_DEV_TOOLS
+namespace
+{
+// The strand hair without the ray-traced scene, before the frame's first list with the main camera's draws runs.
+void poseStrands(std::uint64_t list) noexcept
+{
+    std::lock_guard lock(executionMutex);
+    gi_inputs::executing(list);
+    if (arePosed) return;
+
+    try
+    {
+        const auto camera = gi_inputs::takeCamera();
+        if (!camera) return;
+
+        arePosed = true;
+        engine_scene::Snapshot snake;
+        engine_scene::take(snake, gi_inputs::takeDrawnBones(*camera));
+        ComPtr<ID3D11Device> creator;
+        nativeImmediate->GetDevice(creator.GetAddressOf());
+        strand_hair::capture::observe(snake.newModels, creator.Get(), nativeImmediate);
+        strand_hair::capture::tick(nativeImmediate, *camera, snake.characters);
+    }
+    catch (const std::exception& error)
+    {
+        logOnce(std::string("Strand hair: posing it without ray tracing failed: ") + error.what());
+    }
+}
+}
+#endif
+
 void executing(ID3D11DeviceContext* context, std::uint64_t list) noexcept
 {
+#if PHANTOM_FX_DEV_TOOLS
+    if (posing.load(std::memory_order_relaxed) && context == nativeImmediate) poseStrands(list);
+#endif
     if (!enabled.load(std::memory_order_relaxed)) return;
 
     auto noted = notes.take(list).value_or(Notes{});
@@ -1532,8 +1579,19 @@ void present() noexcept
         lightSignalled = lightWaited = 0;
     }
 
-    gi_inputs::setActive(on);
+    // Without the scene the strand hair still needs Snake: his models, his bones as drawn and the camera.
+    const bool isPosing = !on && wantsStrands.load(std::memory_order_relaxed);
+    posing = isPosing;
+    {
+        std::lock_guard lock(executionMutex);
+        arePosed = false;
+    }
+    gi_inputs::setActive(on || isPosing, isPosing);
+#if PHANTOM_FX_DEV_TOOLS
+    engine_scene::setActive(on || isPosing, isPosing ? strand_hair::capture::hairModels() : std::span<const std::uint64_t>{});
+#else
     engine_scene::setActive(on);
+#endif
     if constexpr (DiagnosticLog)
     {
         if (on) logStatus();

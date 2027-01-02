@@ -1,5 +1,6 @@
 #pragma once
 
+#include "dev_tools.hpp"
 #include "effects.hpp"
 #include "features/ambient_occlusion/settings.hpp"
 #include "features/clouds/settings.hpp"
@@ -19,6 +20,7 @@
 #include "features/sea/settings.hpp"
 #include "features/setting_visitor.hpp"
 #include "features/soft_shadows/settings.hpp"
+#include "features/strand_hair/settings.hpp"
 #include "features/sun/settings.hpp"
 #include "features/upscaling/settings.hpp"
 #include "features/volumetric_fog/settings.hpp"
@@ -54,6 +56,7 @@ struct Settings
     Sea sea;
     WaterCaustics waterCaustics;
     Relief relief;
+    StrandHair strandHair;
     DepthOfField depthOfField;
     MotionBlur motionBlur;
     PhotoMode photoMode;
@@ -86,6 +89,7 @@ template<class Visit> void forEachFeature(Settings& settings, Visit&& visit)
     visit(settings.sea);
     visit(settings.waterCaustics);
     visit(settings.relief);
+    if constexpr (DevTools) visit(settings.strandHair);
     visit(settings.depthOfField);
     visit(settings.motionBlur);
     visit(settings.photoMode);

@@ -21,7 +21,8 @@ namespace phantom_fx::gi_inputs
 // Releases what it holds; only when no Direct3D work can run.
 void detach() noexcept;
 // Inputs are noted only while on; the constant capture keeps all the ray tracing reads.
-void setActive(bool active) noexcept;
+// `onlySkinned`: the camera and the skinned meshes' bones alone.
+void setActive(bool active, bool onlySkinned = false) noexcept;
 
 // ---- Recording, on the game's render and worker threads ----
 void vertexShaderBound(ID3D11DeviceContext* context, game_shaders::VertexShader kind) noexcept;

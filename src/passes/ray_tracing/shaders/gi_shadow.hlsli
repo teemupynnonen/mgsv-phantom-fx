@@ -23,6 +23,16 @@ bool LetsLightThrough(SceneHit hit)
 // face and lit the bumps of a wall in the shadow of its own slope (2026-11-20).
 void ShadowRayStart(PixelSurface surface, float3 toLight, out float3 origin, out float3 facing, out float tolerance)
 {
+    // The strand hair's leave from the strand's own point, a little towards the eye so as to start outside the skin, and pass
+    // hair anyway. From the lit side of a beard's hair, 2 cm off, they started within the chin, whose far side stops none.
+    if (g_IsFromStrands)
+    {
+        facing = toLight;
+        origin = surface.position + normalize(g_Frame.eye.xyz - surface.position) * 0.003f;
+        tolerance = 0.0f;
+        return;
+    }
+
     facing = surface.normal;
     if (dot(surface.normal, toLight) < 0.0f && LetsLightThrough(surface.hit)) facing = -surface.normal;
     PixelRayStart(surface, facing, origin, tolerance);

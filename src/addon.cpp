@@ -31,6 +31,7 @@
 #include "features/photo_mode/photo_mode.hpp"
 #include "features/ray_traced_lights/local_lights.hpp"
 #include "features/sea/sea.hpp"
+#include "features/strand_hair/render.hpp"
 #include "features/sun_contact_shadows/sun_contact_shadows.hpp"
 #include "features/terrain_parallax/terrain_parallax.hpp"
 #include "features/model_parallax/model_parallax.hpp"
@@ -114,6 +115,7 @@ void registerDrawOwners()
     drawIndexedOwners.add(40, "forward water pass", forward_water_pass::draw);
     drawIndexedOwners.add(50, "glass", glass::draw);
     drawIndexedOwners.add(55, "clouds", clouds::draw);
+    drawIndexedOwners.add(56, "strand hair", strand_hair::render::draw);
     drawIndexedOwners.add(57, "terrain parallax", terrain_parallax::draw);
     drawIndexedOwners.add(58, "model parallax", model_parallax::draw);
     drawIndexedOwners.add(59, "relief character mark", relief_target::markCharacter);

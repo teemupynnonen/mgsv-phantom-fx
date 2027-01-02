@@ -30,7 +30,7 @@ using game_shaders::VertexShader;
 constexpr std::size_t MaxDrawnBones = 2048;
 constexpr std::size_t MaxDrawnPatches = 4096;
 
-std::atomic<bool> active{};
+std::atomic<bool> active{}, notesOnlySkinned{};
 
 // What the vertex shader the thread's context bound last draws.
 thread_local ID3D11DeviceContext* boundContext{};
@@ -170,8 +170,9 @@ void detach() noexcept
     }
 }
 
-void setActive(bool on) noexcept
+void setActive(bool on, bool onlySkinned) noexcept
 {
+    notesOnlySkinned = onlySkinned;
     if (on == active.load()) return;
 
     std::lock_guard lock(executedMutex);
@@ -191,6 +192,9 @@ void drawIndexed(ID3D11DeviceContext* context, const ui_redirect::DrawCall& call
 {
     const bool isModelOrTerrain = boundKind == VertexShader::Model || boundKind == VertexShader::Vegetation || boundKind == VertexShader::Terrain;
     if (!active.load(std::memory_order_relaxed) || boundContext != context || !isModelOrTerrain || !call.count) return;
+
+    const bool onlySkinned = notesOnlySkinned.load(std::memory_order_relaxed);
+    if (onlySkinned && boundKind != VertexShader::Model) return;
 
     const HookTimer timer;
     if constexpr (DiagnosticLog) ++workDraws;

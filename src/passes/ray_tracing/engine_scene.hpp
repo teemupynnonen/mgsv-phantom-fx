@@ -9,6 +9,7 @@
 #include <array>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
@@ -23,8 +24,9 @@ namespace phantom_fx::engine_scene
 // Hooks the visibility tests on the supported build, with MinHook initialised; returns what was
 // done, for the log. Without the hooks the scene has none of the game's models.
 std::string hook() noexcept;
-// Snapshots are taken only while on.
-void setActive(bool active) noexcept;
+// Snapshots are taken only while on. With `around`, path hashes of skinned models, they hold only those and the skinned models
+// that stand exactly where one of them does: a head and the body that wears it. Changing it reads all models again.
+void setActive(bool active, std::span<const std::uint64_t> around = {}) noexcept;
 
 // On the game's threads: one of its vegetation draws' material constants (gi_inputs.cpp), with the base texture it
 // drew with (its pixel shader's t0, as the game binds it) and its index range, which name the model's mesh it drew:
