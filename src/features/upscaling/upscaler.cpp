@@ -499,7 +499,7 @@ void ensureHudless()
     D3D11_SHADER_RESOURCE_VIEW_DESC sourceView{hdr::isSceneFloat() ? desc.Format : DXGI_FORMAT_B8G8R8A8_UNORM_SRGB, D3D11_SRV_DIMENSION_TEXTURE2D};
     sourceView.Texture2D.MipLevels = 1;
     // The target holds the back buffer's bits; Streamline reads it as R8G8B8A8_UNORM, as the real swap
-    // chain holds them, or R10G10B10A2_UNORM with the float scene's swap chain (frame_generation.cpp).
+    // chain holds them, or R10G10B10A2_UNORM with an HDR or switchable 10-bit swap chain (frame_generation.cpp).
     D3D11_TEXTURE2D_DESC target = desc;
     target.Width = created->targetWidth;
     target.Height = created->targetHeight;

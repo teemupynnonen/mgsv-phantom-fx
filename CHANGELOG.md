@@ -1,5 +1,9 @@
 # Phantom FX changelog
 
+## Unreleased
+
+- **Frame generation works again in SDR.** 2.1.1 made SDR present through the 10-bit swap chain meant for HDR10, which DLSS Frame Generation does not take for SDR; plain SDR keeps the game's 8-bit swap chain, while HDR output and **Switch without a restart** still use the 10-bit one.
+
 ## 2.1.1
 
 - **Clouds cost much less on Low and Medium.** Each frame now draws a quarter of the clouds' pixels and keeps the rest from the

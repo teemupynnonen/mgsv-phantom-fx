@@ -1950,7 +1950,7 @@ of this is installed and the game presents as in 1.0.0.
   native Direct3D 12 device
   on the same GPU makes its queue and the real flip-model swap chain through Streamline's proxies,
   so Streamline owns presentation. Flip model takes no sRGB formats, so the real swap chain is
-  `R8G8B8A8_UNORM`; the copy moves the same bits. Each present signals a shared fence after the
+  `R8G8B8A8_UNORM` in plain SDR (`R10G10B10A2_UNORM` with HDR output or switching); the copy moves the same bits. Each present signals a shared fence after the
   game's frame; Direct3D 12 copies the back buffer into the swap chain's current one, and Direct3D
   11 waits for the copy before the next frame draws into the same texture. Calls that do not
   concern the back buffer pass on to the real swap chain, and the stand-in reports the game's own
@@ -2060,8 +2060,7 @@ works with either upscaler, and switching between DLSS and FSR frame generation 
   colour drawn through `GammaControl`, and the camera from `camera::streamlineCamera` (position and
   axes in the world, near and far, field of view). FSR generates at present, after Direct3D 11 may
   have drawn the next frame's hudless colour, so it reads a Direct3D 12 copy, made
-  `R8G8B8A8_UNORM` from the typeless SDR texture (`R10G10B10A2_UNORM` with HDR, where the back buffer
-  is PQ).
+  `R8G8B8A8_UNORM` from the typeless SDR texture (`R10G10B10A2_UNORM` with HDR or HDR switching).
 - **Frames.** Each frame configures generation with the game loop's frame number, which must rise by
   one; a gap resets it. Frames without upscaling turn generation off. The generation context follows
   the back buffer's size, format and HDR, and is made again after a resize.
@@ -2559,27 +2558,28 @@ which the upscaler made a grid (issue #28, see "Dither"). The grading is the gam
 and the sky keeps its light (see "TppTonemap out"), so below the tonemap's knee the image is the
 game's but for the steps; above it, glass, particles and the reflections blend over the light before
 the tonemap rather than after it, as with HDR. The image is rounded once, by GammaControl's write
-to the back buffer: the game's `R8G8B8A8_UNORM_SRGB` until 2026-11-27, `R10G10B10A2_UNORM` since
-(see "Swap chain"), with up to half a level either way of white noise (PCG of the pixel, one value
-for the three channels), which turns the steps left into grain too fine to see. The switch to 10
-bits looked the same in SDR (checked by eye in game, 2026-11-27). It costs what HDR's scene costs: about 0.3 ms at 4K on an RTX 5080
+to the back buffer: the game's `R8G8B8A8_UNORM_SRGB`, with up to half a level either way of white
+noise (PCG of the pixel, one value for the three channels), which turns the steps left into grain
+too fine to see. With HDR output or HDR switching the back buffer is `R10G10B10A2_UNORM` (see
+"Swap chain") and the dither is a quarter as wide. The HDR path costs what HDR's scene costs: about 0.3 ms at 4K on an RTX 5080
 (0.03 ms encoding the scene, 0.27 ms decoding its copies). DLSS and FSR run in their HDR modes on
 it. If the GPU cannot read `R16G16B16A16_FLOAT` through unordered access views, or precision is off,
 the scene stays the game's 8-bit one.
 
-- **Swap chain** (whenever the scene is float, HDR output or not, since 2026-11-27). The format and
-  the swap effect are fixed when the swap chain is made, and a resize needs the game's views of the
-  back buffer released, so the swap chain is made for HDR from the start and turning HDR output on
-  or off changes only its colour space and the output shader's encoding. `create_swapchain`:
+- **Swap chain** (when HDR output is on or `hdr_hot=1`). The format and the swap effect are fixed
+  when the swap chain is made, and a resize needs the game's views of the back buffer released, so
+  the swap chain is made for HDR from the start and turning HDR output on or off changes only its
+  colour space and the output shader's encoding. Plain SDR keeps the game's 8-bit swap chain, as
+  DLSS Frame Generation expects R8G8B8A8 for SDR and UINT10 with HDR10 for HDR. `create_swapchain`:
   `R10G10B10A2_UNORM`, flip model (`FLIP_DISCARD`, at least 2 buffers). At `init_swapchain`, and
   at the next `present` after HDR output was turned on or off, the colour space is set on the
   native swap chain (ReShade's proxy skips `SetColorSpace1` once an add-on changed the format):
   `G2084_NONE_P2020` with HDR output when the output's `DXGI_OUTPUT_DESC1` says Windows shows HDR,
   otherwise `G22_NONE_P709`. The display is asked again at each change. ReShade's runtime is told
-  the same with `set_color_space`, in SDR too, as it takes a 10-bit back buffer of unknown colour
-  space for HDR10. The game's `R8G8B8A8_UNORM_SRGB` views of the back buffer become
+  the same with `set_color_space`, in 10-bit SDR too, as it takes a 10-bit back buffer of unknown
+  colour space for HDR10. The game's `R8G8B8A8_UNORM_SRGB` views of the back buffer become
   `R10G10B10A2_UNORM`. With frame generation the presenter makes its swap chain from the changed
-  description, and the hudless texture is `R10G10B10A2_UNORM`.
+  description, and the hudless texture is `R10G10B10A2_UNORM`; in plain SDR both are 8-bit.
 - **Scene targets.** The scene target and its copy are the renderer's first two size-dependent
   targets (renderer `+0x1E8`, `+0x1F4`), made through `0x242620` at start-up (return addresses
   `0x2BA676`, `0x2BA6DF`) and `0x242AC0` in each rebuild (`0x24B2C1`, `0x24B2D9`). `create_resource`
@@ -2633,8 +2633,8 @@ the scene stays the game's 8-bit one.
   100 times the game's white at the display's peak (`hdr_peak_nits`, 0 for the peak the display
   reports) and leaves values well below it nearly unchanged, BT.709 to BT.2020, the game's white at
   `hdr_paper_white_nits` (203), and PQ. In SDR, or without HDR on the display: the brightness, then
-  sRGB clipped at 1, encoded in the shader for the `R10G10B10A2_UNORM` back buffer, with the dither
-  above at a 10-bit step.
+  sRGB clipped at 1, with the dither above at an 8-bit step through the game's sRGB view, or at a
+  10-bit step in the `R10G10B10A2_UNORM` back buffer when HDR output or switching needs it.
 
 Not handled:
 
