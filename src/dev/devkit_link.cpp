@@ -604,6 +604,7 @@ void enhancements(DevKitScript*, std::string_view rest)
 }
 
 // strand_hair [0|1]: the game's cards or the strands, and what the strands did since the last line.
+// strand_hair soft <soft light> <soft strands> <see-through>: each 0 or 1, until the settings change.
 // strand_hair shake <degrees> <metres> <hertz>: moves the hair as if the head turned and went that far either way; 0 0 0 ends it.
 // strand_hair tune <bend compliance> <root pose> <tip pose> <damping> <gravity>: SimulationSettings, until the game closes.
 void strandHair(DevKitScript* script, std::string_view rest)
@@ -613,6 +614,12 @@ void strandHair(DevKitScript* script, std::string_view rest)
     std::string what;
     strand_hair::SimulationSettings settings;
     arguments >> what;
+    if (what == "soft")
+    {
+        strand_hair::render::Softness softness;
+        if (arguments >> softness.hasSoftLight >> softness.hasSoftStrands >> softness.isSeeThrough) strand_hair::render::trySoftness(softness);
+        else say(script, "error: strand_hair soft <soft light> <soft strands> <see-through>\n");
+    }
     if (what == "shake")
     {
         float degrees{}, metres{}, hertz{};

@@ -8,6 +8,10 @@ namespace phantom_fx
 struct StrandHair
 {
     bool on{true};
+    // render.hpp's Softness
+    bool hasSoftLight{}; // Without a ray-traced effect alone
+    bool hasSoftStrands{true};
+    bool isSeeThrough{true};
 
     bool operator==(const StrandHair&) const = default;
 };

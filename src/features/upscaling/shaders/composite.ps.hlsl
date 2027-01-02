@@ -20,6 +20,21 @@ Texture2D<float4> Velocity : register(t2);
 // A debug view over the image, at the render size, by its alpha (ray_tracing::shadowDebug or lightDebug);
 // unbound while none shows.
 Texture2D<float4> ShadowRays : register(t3);
+// How much of a pixel, at the render size, is hair to leave unsharpened; unbound when none is.
+Texture2D<float> Unsharpened : register(t4);
+
+float SharpnessAt(float2 position, float2 size)
+{
+    uint width, height;
+    Unsharpened.GetDimensions(width, height);
+    if (!width) return Sharpness;
+
+    const float2 at = position * float2(width, height) / size - 0.5, part = frac(at);
+    const int3 first = int3(floor(at), 0);
+    const float hair = lerp(lerp(Unsharpened.Load(first), Unsharpened.Load(first + int3(1, 0, 0)), part.x),
+        lerp(Unsharpened.Load(first + int3(0, 1, 0)), Unsharpened.Load(first + int3(1, 1, 0)), part.x), part.y);
+    return Sharpness * (1 - hair);
+}
 
 float3 Load(int2 pixel)
 {
@@ -31,20 +46,22 @@ float3 Load(int2 pixel)
 }
 
 // b, d, f and h are the pixels above, left, right and below e.
-float3 Rcas(float3 b, float3 d, float3 e, float3 f, float3 h)
+float3 Rcas(float3 b, float3 d, float3 e, float3 f, float3 h, float sharpness)
 {
     float3 low = min(min(b, d), min(f, h)), high = max(max(b, d), max(f, h));
     // The lobe at which each channel would clip below 0 or above 1.
     float3 hitMin = min(low, e) / max(4 * high, 1.0 / 65536);
     float3 hitMax = (1 - max(high, e)) / min(4 * low - 4, -1.0 / 65536);
     float3 lobes = max(-hitMin, hitMax);
-    float lobe = max(-(0.25 - 1.0 / 16), min(max(lobes.r, max(lobes.g, lobes.b)), 0)) * Sharpness;
+    float lobe = max(-(0.25 - 1.0 / 16), min(max(lobes.r, max(lobes.g, lobes.b)), 0)) * sharpness;
     return (lobe * (b + d + f + h) + e) / (4 * lobe + 1);
 }
 
 float4 main(float4 position : SV_Position) : SV_Target
 {
     int2 pixel = int2(position.xy);
+    uint width, height;
+    Upscaled.GetDimensions(width, height);
     float3 color = Load(pixel);
     if (ShowMotion)
     {
@@ -57,12 +74,12 @@ float4 main(float4 position : SV_Position) : SV_Target
         color = lerp(color * 0.5, float3(1, 0, 0), used ? 0.6 : 0);
     }
     else if (Sharpness > 0)
-        color = Rcas(Load(pixel + int2(0, -1)), Load(pixel + int2(-1, 0)), color, Load(pixel + int2(1, 0)), Load(pixel + int2(0, 1)));
+        color = Rcas(Load(pixel + int2(0, -1)), Load(pixel + int2(-1, 0)), color, Load(pixel + int2(1, 0)), Load(pixel + int2(0, 1)),
+            SharpnessAt(position.xy, float2(width, height)));
 
     if (Linear && !ShowMotion && !ShowObjectMotion) color = LinearToSrgb(color / max(1 - color, 1.0 / HalfMax));
 
-    uint width, height, raysWidth, raysHeight;
-    Upscaled.GetDimensions(width, height);
+    uint raysWidth, raysHeight;
     ShadowRays.GetDimensions(raysWidth, raysHeight);
     if (raysWidth)
     {

@@ -12,6 +12,7 @@ struct Shading
 {
     std::vector<Vec3> normals;   // Each point's
     std::vector<float> openness; // 1 outermost, towards 0 under more hair
+    std::vector<Vec3> tones;     // The colour of the hair about each point, sRGB
 };
 
 // `middle` is the head's, which fills what the hair on it surrounds; hair behind `tie` hangs free of it.

@@ -3,6 +3,24 @@
 #include "strand_points.hlsli"
 
 StructuredBuffer<float3> g_LastPositions : register(t2);
+Texture3D<float> g_Density : register(t3); // strand_density.hlsli
+SamplerState g_LinearClamp : register(s0);
+
+float HairAt(float3 inHead)
+{
+    return g_Density.SampleLevel(g_LinearClamp, (inHead - g_VolumeLeast) / (g_VolumeSize * g_VolumeCell), 0);
+}
+
+// Out of the lock a point lies in, where the hair hangs now, and in w how open it lies there. By eye against the game's cards.
+float4 InLock(float3 inHead, float3 outward)
+{
+    const float Reach = 0.006, Stops = 0.10;
+    const float3 thinner = float3(HairAt(inHead - float3(Reach, 0, 0)) - HairAt(inHead + float3(Reach, 0, 0)),
+        HairAt(inHead - float3(0, Reach, 0)) - HairAt(inHead + float3(0, Reach, 0)), HairAt(inHead - float3(0, 0, Reach)) - HairAt(inHead + float3(0, 0, Reach)));
+    const float3 way = normalize(normalize(thinner + outward * 1e-3) + outward);
+    const float crossed = HairAt(inHead + way * 0.003) * 0.004 + HairAt(inHead + way * 0.008) * 0.005 + HairAt(inHead + way * 0.014) * 0.007;
+    return float4(way, exp(-crossed * Stops));
+}
 
 float4 Hashed(uint n)
 {
@@ -83,7 +101,7 @@ Interpolants main(uint corner : SV_VertexID)
     // A strand is drawn no thinner than that, and fewer of them as that widens them, so the hair stays as dense.
     // Somewhat under a pixel: the frame's jitter and the antialiasing over frames make a finer line of it.
     // The beard's few hairs finer: they do not lie over each other.
-    const float radiusPerDepth = (isHeadHair ? 0.85 : 0.75) / (abs(g_Scene[5].y) * g_Scene[22].y);
+    const float radiusPerDepth = (isHeadHair ? 0.85 : 0.75) * g_LeastWidth / (abs(g_Scene[5].y) * g_Scene[22].y);
     const float leastRadius = view.z * radiusPerDepth;
     const float rootRadius = ((found.shape >> 18) & 0xFF) / 255.0 * g_WidestRadius;
     const float radius = rootRadius * lerp(1, g_TipShare, fraction * fraction);
@@ -101,14 +119,17 @@ Interpolants main(uint corner : SV_VertexID)
     if (!isKept) output.position = float4(2, 2, 2, 1); // Outside the view: the triangle is dropped
     output.color = lerp(Bytes(found.color), Bytes(following.color), t) / 255.0;
     // No two hairs alike, and those that lie deeper get less light.
-    if (isHeadHair) output.color *= lerp(0.85, 1.1, other.y) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
+    if (isHeadHair) output.color *= lerp(lerp(0.85, 1.1, other.y), lerp(0.95, 1.0, other.y), g_Soft) * lerp(0.93, 1.04, smoothstep(-0.003, 0.003, dot(offset, normalize(inHead - g_HeadCentre))));
     else output.color *= lerp(1.0, 1.4, other.y); // Lone hairs over skin: much darker than the cards they look black, much lighter grey
     // Hairs on a strand's one side face that way a little; much, and each glints apart like wire.
-    const float3 facing = lerp(Bytes(found.normal), Bytes(following.normal), t) / 127.5 - 1 + offset * (isHeadHair ? 60 : 80);
-    output.normal = ToView(float4(Posed(facing, 0) - Posed(0, 0), 0));
+    const float3 facing = lerp(Bytes(found.normal), Bytes(following.normal), t) / 127.5 - 1 + offset * (isHeadHair ? lerp(60, 15, g_Soft) : 80);
+    const float4 inLock = g_Soft && isHeadHair ? InLock(now, normalize(facing)) : float4(facing, 1);
+    output.normal = ToView(float4(Posed(lerp(facing, inLock.xyz, isHeadHair ? g_Soft : 0), 0) - Posed(0, 0), 0));
     const uint uv = t < 0.5 ? found.uv : following.uv; // Not between them: they may lie on two cards
     output.uv = uv == 0xFFFFFFFF ? 0 : float3((uv & 0xFFFF) / 65535.0, (uv >> 16) / 65535.0, 1);
     output.open = isHeadHair ? lerp(found.normal >> 24, following.normal >> 24, t) / 255.0 : BeardOpenness;
+    if (g_Soft && isHeadHair) output.open = lerp(output.open, inLock.w, g_Soft);
+    output.soft = isHeadHair ? g_Soft : 0;
     // By the strand's own way, not the hair's, whose waves would each glint apart.
     output.along = normalize(ViewOf(now + way) - ViewOf(now) + 1e-9);
     // Each hair to a length of its own: ends in a row look cut with scissors.
@@ -118,7 +139,7 @@ Interpolants main(uint corner : SV_VertexID)
     output.toEye = -view;
     output.fade = g_Object[8].w;
     output.isOnSkin = !isHeadHair;
-    output.lean = random.y + other.z - 1;
+    output.lean = (random.y + other.z - 1) * lerp(1, 0.3, output.soft);
     output.sway = now - last;
     return output;
 }

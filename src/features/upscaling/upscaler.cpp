@@ -9,6 +9,7 @@
 #include "features/photo_mode/focus.hpp"
 #include "features/upscaling/frames.hpp"
 #include "features/ray_traced_reflections/forward_surfaces.hpp"
+#include "features/strand_hair/render.hpp"
 #include "features/upscaling/fsr_upscaler.hpp"
 #include "features/upscaling/fxaa.hpp"
 #include "features/upscaling/ray_reconstruction.hpp"
@@ -1159,7 +1160,7 @@ template<class Work> void inOwnState(Work&& work)
 }
 
 // `sceneBeforeDof`, when given, also makes Ray Reconstruction's depth of field guide (dofGuideTarget).
-void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, ID3D11ShaderResourceView* objectVelocity, bool linear,
+void runInputs(const Frame& current, ID3D11ShaderResourceView* scene, const camera::Matrix& previousFromCurrent, ID3D11ShaderResourceView* objectVelocity, bool linear,
     ID3D11ShaderResourceView* sceneBeforeDof, ID3D11ShaderResourceView* glassDepth)
 {
     InputConstants constants{};
@@ -1174,7 +1175,7 @@ void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, 
     constants.dofGuide = sceneBeforeDof != nullptr;
     immediate->UpdateSubresource(inputConstants.Get(), 0, nullptr, &constants, 0, 0);
 
-    ID3D11ShaderResourceView* inputs[]{sceneView.Get(), depthView.Get(), objectVelocity, sceneBeforeDof, glassDepth};
+    ID3D11ShaderResourceView* inputs[]{scene, depthView.Get(), objectVelocity, sceneBeforeDof, glassDepth};
     ID3D11UnorderedAccessView* outputs[]{colorTarget.access.Get(), depthTarget.access.Get(), motionTarget.access.Get(),
         sceneBeforeDof ? dofGuideTarget.access.Get() : nullptr};
     immediate->CSSetShader(inputShader.Get(), nullptr, 0);
@@ -1186,7 +1187,7 @@ void runInputs(const Frame& current, const camera::Matrix& previousFromCurrent, 
 }
 
 void runComposite(ID3D11RenderTargetView* destination, ID3D11ShaderResourceView* objectVelocity, const Diagnostics& options, float sharpness,
-    bool linear)
+    bool linear, ID3D11ShaderResourceView* unsharpened)
 {
     const auto view = options.debugView;
     const bool isShadowView = view == DebugView::ShadowRays || view == DebugView::ShadowStarts;
@@ -1211,7 +1212,7 @@ void runComposite(ID3D11RenderTargetView* destination, ID3D11ShaderResourceView*
                       : view == DebugView::LightHistory || view == DebugView::LightValidation
                           ? ray_tracing::lightDebug(colorTarget.width, colorTarget.height)
                           : nullptr;
-    ID3D11ShaderResourceView* inputs[]{outputTarget.view.Get(), motionTarget.view.Get(), objectVelocity, debugView};
+    ID3D11ShaderResourceView* inputs[]{outputTarget.view.Get(), motionTarget.view.Get(), objectVelocity, debugView, unsharpened};
     immediate->IASetPrimitiveTopology(D3D11_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     immediate->VSSetShader(ensureStretch()->vertex.Get(), nullptr, 0);
     immediate->PSSetShader(compositeShader.Get(), nullptr, 0);
@@ -1347,7 +1348,9 @@ bool upscale(const FxaaPass& pass, const Frame& current)
         auto surface = forward_surfaces::upscalerGuides(immediate.Get(), width, height, guides ? guides->normalAccess.Get() : nullptr,
             guides ? ray_tracing::reflectionDistanceAccess(width, height) : nullptr);
 
-        runInputs(current, reprojection, objectVelocity, linear, sceneBeforeDof.Get(), surface.depth.Get());
+        // Ray Reconstruction takes the light apart by the G-buffer's strands, which softened ones no longer match.
+        const auto strands = guides ? strand_hair::render::Softened{} : strand_hair::render::soften(immediate.Get(), sceneView.Get(), depthView.Get(), width, height);
+        runInputs(current, strands.image ? strands.image.Get() : sceneView.Get(), reprojection, objectVelocity, linear, sceneBeforeDof.Get(), surface.depth.Get());
         timed.next(performance::Pass::Upscaler);
         if (guides)
         {
@@ -1444,7 +1447,7 @@ bool upscale(const FxaaPass& pass, const Frame& current)
         }
 
         timed.next(performance::Pass::UpscalerOutput);
-        runComposite(destination.Get(), objectVelocity, options, wanted.sharpness, linear);
+        runComposite(destination.Get(), objectVelocity, options, wanted.sharpness, linear, strands.share.Get());
     });
     reconstructing = reconstructed;
     focus::depthReady(immediate.Get(), depthTarget.texture.Get(), *current.view);

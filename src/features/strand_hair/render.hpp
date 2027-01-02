@@ -66,11 +66,30 @@ struct Drawn
 // first; else nothing.
 Drawn drawn(std::uint32_t width, std::uint32_t height) noexcept;
 
+// What makes the strands look less like wire.
+struct Softness
+{
+    bool hasSoftLight{};   // Whole locks are shaded, and the hairs in one are more alike: ray-traced light does that by itself
+    bool hasSoftStrands{}; // Each hair is blended with those beside it, and not sharpened
+    bool isSeeThrough{};   // Drawn again thinner than a pixel, over what lies behind
+};
+
+// The lit image softened, and how much of each of its pixels is hair.
+struct Softened
+{
+    Microsoft::WRL::ComPtr<ID3D11ShaderResourceView> image, share;
+};
+
+// The render thread, before the upscaler: of `scene` with its `depth`. Nothing when no look asks for it or no strand is in view.
+// Changes the compute stage's state.
+Softened soften(ID3D11DeviceContext* immediate, ID3D11ShaderResourceView* scene, ID3D11ShaderResourceView* depth, std::uint32_t width, std::uint32_t height) noexcept;
+
 void configure(const Configuration& configuration) noexcept;
 Health health();
 void present() noexcept;
 // Development: the game's cards instead, to compare; and what was drawn since the last call.
 void show(bool strands) noexcept;
+void trySoftness(const Softness& softness) noexcept; // Until the settings change
 std::string takeReport();
 void detach() noexcept;
 }

@@ -544,6 +544,8 @@ set(PHANTOM_FX_SHADERS
     strands_vs|src/features/strand_hair/shaders/strands_vs.hlsl|vs_5_0
     strands_motion_vs|src/features/strand_hair/shaders/strands_motion_vs.hlsl|vs_5_0
     strands_ps|src/features/strand_hair/shaders/strands_ps.hlsl|ps_5_0
+    strands_fine_ps|src/features/strand_hair/shaders/strands_fine_ps.hlsl|ps_5_0
+    strands_soften|src/features/strand_hair/shaders/strands_soften.cs.hlsl|cs_5_0
     strands_velocity_ps|src/features/strand_hair/shaders/strands_velocity_ps.hlsl|ps_5_0
     strands_density|src/features/strand_hair/shaders/strands_density.cs.hlsl|cs_5_0
     strands_density_smooth|src/features/strand_hair/shaders/strands_density_smooth.cs.hlsl|cs_5_0

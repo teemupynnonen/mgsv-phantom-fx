@@ -1279,6 +1279,13 @@ dividing by zero.
     keeps their readers on for them alone (`engine_scene::setActive` with `hairModels`, `gi_inputs::setActive` with `onlySkinned`), and
     `poseStrands` poses the hair before the frame's first list with main camera draws runs; with one, the kick does. Nothing of it needs
     Direct3D 12. The lamps then light the strands as the game lights any surface: only the ray-traced lights' pass knows hair.
+  - Three settings soften the strands (`render::Softness`). Soft light, off by default and without a ray-traced effect alone, shades
+    whole locks from the density where the hair hangs (`InLock` in `strands_vs.hlsl`) and gives side by side hairs one tone
+    (`Shading::tones`). Soft strands blends each pixel along and across its strand before the upscaler (`strands_soften.cs.hlsl`),
+    less the farther the head is, and the composite's sharpening leaves hair out. Fine, see-through hairs draws the strands again at
+    four samples a pixel (`strands_fine_ps.hlsl`), which costs as much as their G-buffer draw; the softening pass lights them by the
+    hair about them. The last two need the upscaler's pass, and
+    Ray Reconstruction goes without them, as it takes the light apart by the G-buffer's strands. `strand_hair soft 1 1 1` tries them out.
   - The ponytail's guides share most of their swing (`Sway::together`), and hair keeps its length as it swings (`Guides::follow`): each
     on its own, they splayed and crumpled the ponytail at a run.
   - The game poses Snake less often than it draws: his head stands still for a step or two, then jumps. `FeltHead` evens its way out and

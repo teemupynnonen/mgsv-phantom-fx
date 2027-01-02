@@ -23,6 +23,7 @@ SamplerState g_ShiftSampler : register(s3);
 // game takes the shine as how much the pixel reflects, of the sky too: more of it looks like metal. The light that goes through
 // a hair is left out: only the albedo could hold it, which would then stay bright in the shade.
 static const float SurfaceLean = -0.10, SurfaceSharpness = 40, SurfaceGain = 0.25;
+static const float SoftSharpness = 18; // Of a lock
 static const float LeanSpread = 0.08; // No two hairs lie alike; alike, they shine as one spot that slides over the head
 
 // How strongly a hair shines whose highlight leans by `lean`; `halfway` in the hair's own axes (across, along, out).
@@ -64,11 +65,11 @@ Targets main(Interpolants input)
     const float lean = shift * g_Material[2].y + input.lean * LeanSpread;
     // Under other hair there is less light to shine with.
     const float light = pow(saturate(length_ * 10), 4) * g_Work[3].w * input.open;
-    const float highlight = Shine(halfway, SurfaceLean + lean, SurfaceSharpness) * light * specular.x * SurfaceGain;
+    const float highlight = Shine(halfway, SurfaceLean + lean, lerp(SurfaceSharpness, SoftSharpness, input.soft)) * light * specular.x * SurfaceGain;
     const float edge = pow(max(saturate(1 - dot(normal, toEye)), 1e-4), g_Material[3].x) * highlight * g_Material[4].w;
 
     Targets output;
-    output.albedo = float4(lerp(input.color * lerp(0.55, 1.0, pow(input.open, 1.2)), g_Material[4].xyz, saturate(edge)), 1);
+    output.albedo = float4(lerp(input.color * lerp(lerp(0.55, 1.0, pow(input.open, 1.2)), lerp(0.45, 1.3, input.open), input.soft), g_Material[4].xyz, saturate(edge)), 1);
     output.normal = float4(normal.xy * 0.5 + 0.5, sqrt(saturate(normal.z * 0.5 + 0.5)), specular.z);
     output.material = float4(specular.y, saturate(highlight), g_Material[0].x, translucency);
     Strand strand;
