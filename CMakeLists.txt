@@ -41,6 +41,9 @@ endif()
 # Compile HLSL at run time, from the checkout, so a shader edit needs no rebuild. Off, the add-on ships
 # only the bytecode fxc made at build time and cannot compile a shader at run time.
 option(PHANTOM_DEV_SHADERS "Compile HLSL at run time (development only)" OFF)
+if(PHANTOM_FX_DEV_TOOLS)
+    set(PHANTOM_DEV_SHADERS ON) # Always in a dev build, whatever it was configured with
+endif()
 
 include(FetchContent)
 FetchContent_Declare(minhook
@@ -352,6 +355,14 @@ set(PHANTOM_FX_FEATURES src/features/upscaling/settings.cpp src/features/frame_g
 # The parts every add-on links: its own CMake project, so a second add-on builds it too.
 set(PHANTOM_FX_CORE_TESTS ON)
 add_subdirectory(src/core)
+if(PHANTOM_DEV_SHADERS AND PHANTOM_HOT_SOURCE_DIR)
+    # As for the kernels above: the container's path to the shaders is not the game's.
+    foreach(definitions COMPILE_DEFINITIONS INTERFACE_COMPILE_DEFINITIONS)
+        get_target_property(core_definitions phantom_fx_core ${definitions})
+        string(REGEX REPLACE "PHANTOM_DEV_SHADER_ROOT=\"[^\"]*\"" "PHANTOM_DEV_SHADER_ROOT=\"${PHANTOM_HOT_SOURCE_DIR}/src\"" core_definitions "${core_definitions}")
+        set_target_properties(phantom_fx_core PROPERTIES ${definitions} "${core_definitions}")
+    endforeach()
+endif()
 include("${PHANTOM_FX_CORE_CMAKE_DIR}/phantom_shaders.cmake")
 
 # The add-on uses ReShade's ImGui through the overlay function table, so none is linked.
@@ -543,6 +554,13 @@ add_custom_command(TARGET phantom_fx POST_BUILD
         ${DLSS_FILES} ${STREAMLINE_FILES} ${FIDELITYFX_FILES} ${XESS_FILES} "$<TARGET_FILE_DIR:phantom_fx>"
     COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${AGILITY_SDK_DIR}/build/native/bin/x64/D3D12Core.dll" "$<TARGET_FILE_DIR:phantom_fx>/PhantomFX/D3D12/D3D12Core.dll"
 )
+
+set(PHANTOM_D3DCOMPILER "" CACHE FILEPATH "Microsoft's d3dcompiler_47.dll, for a game under Proton, whose own is not relied on for the shaders")
+if(PHANTOM_DEV_SHADERS AND PHANTOM_D3DCOMPILER)
+    # Beside the add-on, so it is installed with a dev build's other DLLs. Never part of a release.
+    add_custom_command(TARGET phantom_fx POST_BUILD
+        COMMAND "${CMAKE_COMMAND}" -E copy_if_different "${PHANTOM_D3DCOMPILER}" "$<TARGET_FILE_DIR:phantom_fx>/d3dcompiler_47.dll")
+endif()
 
 # The add-on and its DLLs go beside mgsvtpp.exe; documentation and licenses into PhantomFX/.
 install(TARGETS phantom_fx RUNTIME DESTINATION . COMPONENT addon)

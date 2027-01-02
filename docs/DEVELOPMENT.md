@@ -118,7 +118,7 @@ To add a shader:
 4. Create it with `pixelShader(device, X, "name")`, `computeShader(device, X, "name")` or `vertexShader(device, X, "name")`
    (`src/d3d11_helpers.hpp`).
 
-`PHANTOM_DEV_SHADERS` (set by the `dev` preset; `-DPHANTOM_DEV_SHADERS=ON` turns it on for any preset)
+`PHANTOM_DEV_SHADERS` (always on with the development tools; `-DPHANTOM_DEV_SHADERS=ON` turns it on for any preset)
 makes the helpers compile `Shader::source` from the checkout at run time (`src/shader_source.cpp`):
 includes are found next to the file, then from `src/`. A shader edit then shows within a second, without
 a build or a restart (`src/core/shader_reload.cpp`): a worker thread watches every shader the helpers
@@ -462,6 +462,7 @@ Into the game folder (`steamapps\common\MGS_TPP`), beside `mgsvtpp.exe`:
 | `nvngx_dlss.dll`, `nvngx_dlssd.dll` | This build (the DLSS SDK's, copied beside the add-on) |
 | `PhantomFX/D3D12/D3D12Core.dll` | This build (the Agility SDK's), for opacity micromaps |
 | `DevKit.addon64` | The `dev` or `tools` build, for the command files, F9 and the developer tools |
+| `d3dcompiler_47.dll` | Under Proton only: a `dev` or `tools` cross-build's (`tools/cross`), which compiles its shaders in the game |
 
 ReShade writes `ReShade.log`, the add-on `PhantomFX.log` and `PhantomFX.ini`. Uninstall by deleting
 these files.
